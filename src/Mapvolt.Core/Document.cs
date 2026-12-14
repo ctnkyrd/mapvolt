@@ -41,6 +41,7 @@ public enum OverviewMode
     Fixed,
 }
 
+/// <summary>What a client may do with a layer: look at it on a map, take its features, or both.</summary>
 [Flags]
 public enum LayerRights : byte
 {
@@ -66,11 +67,20 @@ public sealed record LayerDefinition(
     TimeSpan? Refresh,
     OverviewMode Overview,
     int? FinestLevel,
-    FrozenDictionary<string, LayerRights> Access
+    FrozenDictionary<string, LayerRights> Access // client or Public, by ordinal name; last and required, so no code forgets it
 )
 {
+    /// <summary>The name in <see cref="Access"/> of what everybody has, with a key or without.</summary>
     public const string Public = "public";
 
-    // Stub of the acceptance tests of part A1: not written yet.
-    public LayerRights RightsOf(string? client) => LayerRights.None;
+    /// <summary>
+    /// What everybody has, plus what this client has, so a client never has less than somebody without a key. No
+    /// entries: nobody. Ask for one right with <c>HasFlag</c>: a client with <see cref="LayerRights.Map"/> alone may
+    /// not take features. An unknown client has what everybody has: whether it exists is asked elsewhere.
+    /// </summary>
+    public LayerRights RightsOf(string? client) =>
+        Access.GetValueOrDefault(Public) | (client is null ? LayerRights.None : Access.GetValueOrDefault(client));
 }
+
+/// <summary>The mark of a route whose module asks <see cref="LayerDefinition.RightsOf"/> before it answers.</summary>
+public sealed class AsksRights;

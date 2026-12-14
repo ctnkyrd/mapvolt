@@ -179,6 +179,13 @@ internal sealed class Canonical
 
         c.Int(d.Refresh?.Ticks).Int((long)d.Overview).Int(d.FinestLevel);
 
+        // A mapping again: the order of its entries means nothing.
+        c.Int(d.Access.Count);
+        foreach (var (client, rights) in d.Access.OrderBy(a => a.Key, StringComparer.Ordinal))
+        {
+            c.Str(client).Int((long)rights);
+        }
+
         // Styles are a mapping: their order means nothing, except that without one called "default" the first is used.
         c.Str(styles.Any(s => s.Name == "default") || styles.IsEmpty ? null : styles[0].Name);
         foreach (var style in styles.OrderBy(s => s.Name, StringComparer.Ordinal))
