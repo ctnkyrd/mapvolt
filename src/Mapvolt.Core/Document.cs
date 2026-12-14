@@ -75,7 +75,8 @@ public sealed record LayerDefinition(
 
     /// <summary>
     /// What everybody has, plus what this client has, so a client never has less than somebody without a key. No
-    /// entries: nobody. A name in other letters is another name and opens nothing.
+    /// entries: nobody. Ask for one right with <c>HasFlag</c>: a client with <see cref="LayerRights.Map"/> alone may
+    /// not take features. An unknown client has what everybody has: whether it exists is asked elsewhere.
     /// </summary>
     public LayerRights RightsOf(string? client) =>
         Access.GetValueOrDefault(Public) | (client is null ? LayerRights.None : Access.GetValueOrDefault(client));

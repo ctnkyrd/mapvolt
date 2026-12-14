@@ -19,7 +19,10 @@ public sealed record Snapshot(
     /// </summary>
     public ImmutableArray<UnavailableLayer> Unavailable { get; init; } = [];
 
-    /// <summary>The names of the clients in the document. Empty: no key is ever needed.</summary>
+    /// <summary>
+    /// The names of the clients in the document. Empty: no key is ever needed, because every layer is public. Never a
+    /// reason to skip <see cref="LayerDefinition.RightsOf"/>.
+    /// </summary>
     public FrozenSet<string> Clients { get; init; } = [];
 }
 
