@@ -25,7 +25,12 @@ internal sealed class ReadSession(
     private const int FirstStaging = 64 * 1024;
     private const int CopyBuffer = 16 * 1024;
 
+    // What the driver does for this request gets this token, not ct. See DriverToken.
+    private readonly DriverToken _driver = new(ct);
+
     private MapQuery?[]? _statements;
+    private Task<RawChunk>? _step;
+    private bool _givenUp; // a step was left behind, whether it has ended by now or not
     private ConnectionLease? _connection;
     private NpgsqlBatch? _batch;
     private NpgsqlDataReader? _reader;
@@ -60,12 +65,17 @@ internal sealed class ReadSession(
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (_statements is null)
+            var step = _step = StepAsync();
+            if (!await DriverToken.FinishedAsync(step, ct).ConfigureAwait(false))
             {
-                await StartAsync().ConfigureAwait(false);
+                // The database does not answer. The step runs on until the driver gives up, and the disposal waits for it.
+                // Not for IsCompleted: the step may end before the disposal looks, and then its chunk is still ours.
+                _givenUp = true;
+                memory.BlocksMayStay(); // the step still holds blocks, and they come back after the lease is closed
+                throw new OperationCanceledException("The request was cancelled while the database was silent.", ct);
             }
 
-            return await ReadChunkAsync().ConfigureAwait(false);
+            return await step.ConfigureAwait(false);
         }
         catch (Exception error) when (ct.IsCancellationRequested && error is not MapvoltException)
         {
@@ -79,7 +89,71 @@ internal sealed class ReadSession(
 
     public async ValueTask DisposeAsync()
     {
-        await CloseAsync().ConfigureAwait(false);
+        if (_givenUp)
+        {
+            // The driver did not give the step back in time, and the step uses the connection, the buffers and the
+            // memory. All of it stays until the step ends. The connection also keeps its place in the pool of the
+            // source, so the limit of connections holds while it closes.
+            _ = FinishLaterAsync(_step!);
+            return;
+        }
+
+        if (_connection is not null)
+        {
+            var close = CloseOnOwnThread();
+            if (!await DriverToken.FinishedAsync(close, ct).ConfigureAwait(false))
+            {
+                // Only the connection stays, with its place, until it is closed. Nothing else uses it any more.
+                _driver.DisposeAfter(close);
+                Free();
+                return;
+            }
+        }
+
+        _driver.Dispose();
+        Free();
+    }
+
+    /// <summary>
+    /// The cancel request of the driver waits for the server, and a server that went silent never answers. That
+    /// wait belongs on a thread that nobody else needs, not on the caller and not on a pool thread.
+    /// </summary>
+    private Task CloseOnOwnThread() =>
+        Task
+            .Factory.StartNew(
+                () => CloseAsync().AsTask(),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default
+            )
+            .Unwrap();
+
+    private async Task FinishLaterAsync(Task<RawChunk> step)
+    {
+        try
+        {
+            (await step.ConfigureAwait(false)).Dispose();
+        }
+        catch (Exception)
+        {
+            // Nobody waits for this chunk. The step ended with the error of a request that was given up.
+        }
+
+        try
+        {
+            await CloseOnOwnThread().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The connection is closed or broken, and the pool does not take a broken one back.
+        }
+
+        _driver.Dispose();
+        Free();
+    }
+
+    private void Free()
+    {
         _staging?.Dispose();
         _staging = null;
         if (_copy is not null)
@@ -93,6 +167,16 @@ internal sealed class ReadSession(
         ArrayPool<int>.Shared.Return(_rules);
     }
 
+    private async Task<RawChunk> StepAsync()
+    {
+        if (_statements is null)
+        {
+            await StartAsync().ConfigureAwait(false);
+        }
+
+        return await ReadChunkAsync().ConfigureAwait(false);
+    }
+
     private async ValueTask StartAsync()
     {
         if (!queries.Any(MapQuery.HasActiveRule))
@@ -102,7 +186,7 @@ internal sealed class ReadSession(
         }
 
         _connection = await database.OpenAsync(ct).ConfigureAwait(false);
-        var statements = await build(_connection.Connection, ct).ConfigureAwait(false);
+        var statements = await build(_connection.Connection, _driver.Token).ConfigureAwait(false);
         if (statements.Any(s => s is not null))
         {
             _batch = _connection.Connection.CreateBatch();
@@ -122,7 +206,9 @@ internal sealed class ReadSession(
                 _batch.BatchCommands.Add(command);
             }
 
-            _reader = await _batch.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct).ConfigureAwait(false);
+            _reader = await _batch
+                .ExecuteReaderAsync(CommandBehavior.SequentialAccess, _driver.Token)
+                .ConfigureAwait(false);
         }
 
         _statements = statements;
@@ -141,10 +227,10 @@ internal sealed class ReadSession(
         {
             if (_results++ > 0)
             {
-                await reader.NextResultAsync(ct).ConfigureAwait(false);
+                await reader.NextResultAsync(_driver.Token).ConfigureAwait(false);
             }
 
-            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+            _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
             _layerOpen = true;
         }
 
@@ -153,7 +239,9 @@ internal sealed class ReadSession(
         {
             if (!_geometryKnown)
             {
-                _geometry = await reader.IsDBNullAsync(0, ct).ConfigureAwait(false) ? null : reader.GetStream(0);
+                _geometry = await reader.IsDBNullAsync(0, _driver.Token).ConfigureAwait(false)
+                    ? null
+                    : reader.GetStream(0);
                 _geometryKnown = true;
             }
 
@@ -190,7 +278,7 @@ internal sealed class ReadSession(
             _keys[_rows] = await ReadKeyAsync(reader, statement, _staging, _offsets[_rows], (int)length)
                 .ConfigureAwait(false);
             _offsets[++_rows] = _bytes;
-            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+            _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
         }
 
         if (_rows == 0)
@@ -218,7 +306,7 @@ internal sealed class ReadSession(
             _geometryKnown = false;
             var rule = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
             var key = await ReadKeyAsync(reader, statement, block, at, length).ConfigureAwait(false);
-            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+            _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
             var chunk = new PostGisChunk(block, length)
             {
                 Layer = _layer,
@@ -323,7 +411,7 @@ internal sealed class ReadSession(
         while (length > 0)
         {
             var part = Math.Min(length, _copy.Length);
-            await source.ReadExactlyAsync(_copy.AsMemory(0, part), ct).ConfigureAwait(false);
+            await source.ReadExactlyAsync(_copy.AsMemory(0, part), _driver.Token).ConfigureAwait(false);
             _copy.AsSpan(0, part).CopyTo(target.Span[at..]);
             at += part;
             length -= part;
@@ -341,7 +429,7 @@ internal sealed class ReadSession(
     {
         UInt128 HashOfGeometry() => block is null ? default : XxHash128.HashToUInt128(block.Span.Slice(at, length));
 
-        if (statement.SortKey == SortKey.Geometry || await reader.IsDBNullAsync(2, ct).ConfigureAwait(false))
+        if (statement.SortKey == SortKey.Geometry || await reader.IsDBNullAsync(2, _driver.Token).ConfigureAwait(false))
         {
             return HashOfGeometry();
         }
@@ -372,11 +460,11 @@ internal sealed class ReadSession(
     /// </summary>
     private async ValueTask<ReadOnlyMemory<byte>> ReadSmallAsync(NpgsqlDataReader reader, int column)
     {
-        await reader.IsDBNullAsync(column, ct).ConfigureAwait(false);
+        await reader.IsDBNullAsync(column, _driver.Token).ConfigureAwait(false);
         var stream = reader.GetStream(column);
         _copy ??= ArrayPool<byte>.Shared.Rent(CopyBuffer);
         var bytes = _copy.AsMemory(0, checked((int)stream.Length));
-        await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(bytes, _driver.Token).ConfigureAwait(false);
         return bytes;
     }
 
@@ -400,7 +488,7 @@ internal sealed class ReadSession(
     private async ValueTask<UInt128> HashOfTextAsync(Stream text)
     {
         _copy ??= ArrayPool<byte>.Shared.Rent(CopyBuffer);
-        var read = await text.ReadAtLeastAsync(_copy, _copy.Length, throwOnEndOfStream: false, ct)
+        var read = await text.ReadAtLeastAsync(_copy, _copy.Length, throwOnEndOfStream: false, _driver.Token)
             .ConfigureAwait(false);
         if (read < _copy.Length)
         {
@@ -411,7 +499,7 @@ internal sealed class ReadSession(
         while (read > 0)
         {
             hash.Append(_copy.AsSpan(0, read));
-            read = await text.ReadAsync(_copy, ct).ConfigureAwait(false);
+            read = await text.ReadAsync(_copy, _driver.Token).ConfigureAwait(false);
         }
 
         return hash.GetCurrentHashAsUInt128();
