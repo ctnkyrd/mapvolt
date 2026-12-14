@@ -1,28 +1,33 @@
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using Mapvolt.Core;
 
 namespace Mapvolt.Protocols.Wms;
 
 /// <summary>What the Capabilities show of a layer, whether it can be drawn now or not.</summary>
+/// <param name="Extent">The area of use of each CRS if it is not known.</param>
 internal sealed record OfferedLayer(
     LayerDefinition Definition,
     ImmutableArray<CompiledStyle> Styles,
-    LayerExtent Extent
+    LayerExtent Extent,
+    bool IsExtentKnown,
+    bool IsLost
 );
 
+/// <summary>All layers in one version, one after the other, and behind them the end of the document.</summary>
+/// <param name="Places">Where each layer starts in the bytes, and last where the end of the document starts.</param>
+internal sealed record SharedLayers(ReadOnlyMemory<byte> Bytes, ImmutableArray<int> Places);
+
 /// <summary>
-/// What the Capabilities of one snapshot say, in every version. Everything but the public address is worked out
-/// once, in the constructor. Boxes are east first here; the writer of each version puts them in its own order.
-/// Only the start of a document holds the address. It is written for each request. The rest is written once per
-/// version, at its first use, and shared by all requests.
+/// What the Capabilities of one snapshot say, in every version. Boxes are east first here; the writer of each version
+/// puts them in its own order. Only the start of a document holds the address and the box around all layers that the
+/// client sees. It is written for each request. The layers are written once per version, at their first use, and shared
+/// by all requests.
 /// </summary>
 internal sealed class Capabilities
 {
     public string Title { get; }
     public int PictureSide { get; }
     public ImmutableArray<Crs> Crs { get; }
-    public LayerExtent Root { get; }
 
     /// <summary>
     /// The layers of WMS in the order of the configuration document, also those that cannot be drawn now: a client
@@ -30,15 +35,9 @@ internal sealed class Capabilities
     /// </summary>
     public ImmutableArray<OfferedLayer> Layers { get; }
 
-    /// <summary>
-    /// A layer cannot be drawn now, so nobody should keep this document. An unknown extent does not count: it stays
-    /// unknown until the server inspects the layer again.
-    /// </summary>
-    public bool IsTemporary { get; }
-
     private readonly Lock _writing = new();
-    private StrongBox<ReadOnlyMemory<byte>>? _rest130;
-    private StrongBox<ReadOnlyMemory<byte>>? _rest111;
+    private SharedLayers? _layers130;
+    private SharedLayers? _layers111;
 
     public Capabilities(Snapshot snapshot, int pictureSide)
     {
@@ -47,58 +46,86 @@ internal sealed class Capabilities
         Crs = snapshot.PublishedCrs;
 
         // A layer that can be drawn has no number. It takes the next place that no unavailable layer has.
-        var offered = new List<(LayerDefinition Definition, ImmutableArray<CompiledStyle> Styles, LayerExtent? Extent)>(
-            snapshot.InOrder.Select(layer => (layer.Definition, layer.Styles, (LayerExtent?)layer.Extent))
-        );
+        var everywhere = WmsExtents.Around([], Crs);
+        OfferedLayer Offer(
+            LayerDefinition definition,
+            ImmutableArray<CompiledStyle> styles,
+            LayerExtent? extent,
+            bool lost
+        ) =>
+            new(
+                definition,
+                styles,
+                extent is null ? everywhere : WmsExtents.WithArea(extent),
+                extent is not null,
+                lost
+            );
+
+        var offered = snapshot.InOrder.Select(l => Offer(l.Definition, l.Styles, l.Extent, lost: false)).ToList();
         foreach (var layer in snapshot.Unavailable)
         {
-            offered.Insert(layer.Index, (layer.Definition, layer.Styles, layer.Extent));
+            offered.Insert(layer.Index, Offer(layer.Definition, layer.Styles, layer.Extent, lost: true));
         }
-        offered.RemoveAll(layer => !IsWms(layer.Definition));
-
-        var everywhere = WmsExtents.Around([], Crs);
-        Layers =
-        [
-            .. offered.Select(layer => new OfferedLayer(
-                layer.Definition,
-                layer.Styles,
-                layer.Extent is { } extent ? WmsExtents.WithArea(extent) : everywhere
-            )),
-        ];
-        // A layer whose extent nobody can ask for now must not make "zoom to all" show the world.
-        Root = WmsExtents.Around([.. Layers.Where((_, i) => offered[i].Extent is not null).Select(l => l.Extent)], Crs);
-        IsTemporary = snapshot.Unavailable.Any(layer => IsWms(layer.Definition));
+        Layers = [.. offered.Where(layer => layer.Definition.Services.HasFlag(LayerServices.Wms))];
     }
 
-    private static bool IsWms(LayerDefinition layer) => layer.Services.HasFlag(LayerServices.Wms);
-
+    /// <summary>
+    /// The document for one client, in pieces: a start of its own, and the shared bytes without the layers that it may
+    /// not see. Nothing in it tells that there are others, and nothing of it is kept.
+    /// </summary>
     /// <param name="address">Public address of the server without a slash at the end.</param>
-    public byte[] Head(string address, WmsVersion version) =>
-        version == WmsVersion.V130 ? Capabilities130.Head(this, address) : Capabilities111.Head(this, address);
-
-    /// <summary>The bytes after <see cref="Head"/>. Never changed and never copied: they go to the response as they are.</summary>
-    public ReadOnlyMemory<byte> Rest(WmsVersion version) =>
-        version == WmsVersion.V130
-            ? Once(ref _rest130, Capabilities130.Rest)
-            : Once(ref _rest111, Capabilities111.Rest);
+    /// <param name="isTemporary">
+    /// One of these layers cannot be drawn now, so nobody should keep this document. An unknown extent does not count:
+    /// it stays unknown until the server inspects the layer again.
+    /// </param>
+    public List<ReadOnlyMemory<byte>> Write(string address, WmsVersion version, string? client, out bool isTemporary)
+    {
+        var (bytes, places) =
+            version == WmsVersion.V130
+                ? Once(ref _layers130, Capabilities130.Layers)
+                : Once(ref _layers111, Capabilities111.Layers);
+        // A layer whose extent nobody can ask for now must not make "zoom to all" show the world.
+        var known = Layers.Where(layer => layer.IsExtentKnown && layer.Definition.IsSeenBy(client));
+        var root = WmsExtents.Around(known.Select(layer => layer.Extent), Crs);
+        List<ReadOnlyMemory<byte>> document =
+        [
+            version == WmsVersion.V130
+                ? Capabilities130.Head(this, address, root)
+                : Capabilities111.Head(this, address, root),
+        ];
+        isTemporary = false;
+        var next = places[0];
+        for (var i = 0; i < Layers.Length; i++)
+        {
+            if (Layers[i].Definition.IsSeenBy(client))
+            {
+                isTemporary |= Layers[i].IsLost;
+                continue;
+            }
+            if (next < places[i])
+            {
+                document.Add(bytes[next..places[i]]);
+            }
+            next = places[i + 1];
+        }
+        document.Add(bytes[next..]);
+        return document;
+    }
 
     /// <summary>Not <see cref="Lazy{T}"/>: it would keep an exception, such as too little memory, for all later requests.</summary>
-    private ReadOnlyMemory<byte> Once(
-        ref StrongBox<ReadOnlyMemory<byte>>? place,
-        Func<Capabilities, ReadOnlyMemory<byte>> write
-    )
+    private SharedLayers Once(ref SharedLayers? place, Func<Capabilities, SharedLayers> write)
     {
         if (Volatile.Read(ref place) is { } known)
         {
-            return known.Value;
+            return known;
         }
         lock (_writing)
         {
             if (place is null)
             {
-                Volatile.Write(ref place, new(write(this)));
+                Volatile.Write(ref place, write(this));
             }
-            return place!.Value;
+            return place!;
         }
     }
 

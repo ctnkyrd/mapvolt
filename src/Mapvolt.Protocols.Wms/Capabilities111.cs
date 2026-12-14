@@ -17,22 +17,25 @@ internal static class Capabilities111
 
     public const string PlainXml = "text/xml";
 
-    /// <summary>The start of the document, up to the root layer. It holds every address, so it is written per request.</summary>
-    public static byte[] Head(Capabilities content, string address) => Write(content, address, toTheEnd: false).Bytes;
+    /// <summary>The start of the document, up to the first layer below the root. It holds every address.</summary>
+    /// <param name="root">The box around the layers that this document will have.</param>
+    public static byte[] Head(Capabilities content, string address, LayerExtent root) =>
+        Write(content, address, root, places: null);
 
-    /// <summary>The rest, from the root layer on. It holds no address, so all requests share it.</summary>
-    public static ReadOnlyMemory<byte> Rest(Capabilities content)
+    /// <summary>The rest for a client that sees everything. It holds no address and no box of the root.</summary>
+    public static SharedLayers Layers(Capabilities content)
     {
-        var (bytes, cut) = Write(content, "", toTheEnd: true);
-        return bytes.AsMemory(cut);
+        var places = new List<int>();
+        var bytes = Write(content, "", WmsExtents.Around([], content.Crs), places);
+        return new SharedLayers(bytes, [.. places]);
     }
 
-    private static (byte[] Bytes, int Cut) Write(Capabilities content, string address, bool toTheEnd)
+    /// <param name="places">Gets the places of <see cref="SharedLayers"/>. Null: only the start is written.</param>
+    private static byte[] Write(Capabilities content, string address, LayerExtent root, List<int>? places)
     {
         // Only names of EPSG: CRS:84 came with 1.3.0.
         var published = content.Crs.Where(IsSrs).ToImmutableArray();
         using var buffer = new MemoryStream();
-        var cut = 0;
         var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
         using (var xml = XmlWriter.Create(buffer, settings))
         {
@@ -65,29 +68,31 @@ internal static class Capabilities111
             Text(xml, "Format", ServiceExceptionReport.ContentType(WmsVersion.V111));
             xml.WriteEndElement();
 
-            // The cut. The writer has not yet written the line break before the next element, so the rest starts with it.
-            xml.Flush();
-            cut = (int)buffer.Length;
-            if (!toTheEnd)
-            {
-                return (buffer.ToArray(), cut);
-            }
-
             // Without a name, so it cannot be drawn. Its SRSs and boxes are inherited.
             xml.WriteStartElement("Layer");
             xml.WriteAttributeString("queryable", "0");
             Text(xml, "Title", content.Title);
-            SrsAndBoxes(xml, published, content.Root);
+            SrsAndBoxes(xml, published, root);
+
+            // The cuts. The writer has not yet written the line break before the next element, so each piece starts with it.
+            xml.Flush();
+            if (places is null)
+            {
+                return buffer.ToArray();
+            }
+            places.Add((int)buffer.Length);
             foreach (var layer in content.Layers)
             {
                 Layer(xml, published, layer);
+                xml.Flush();
+                places.Add((int)buffer.Length);
             }
             xml.WriteEndElement();
 
             xml.WriteEndElement();
             xml.WriteEndElement();
         }
-        return (buffer.ToArray(), cut);
+        return buffer.ToArray();
     }
 
     private static bool IsSrs(Crs crs) => crs.Id.StartsWith("EPSG:", StringComparison.Ordinal);

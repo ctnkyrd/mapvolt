@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Mapvolt.Core;
 using Mapvolt.Engine;
@@ -11,7 +13,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wms;
 
-/// <summary>Answers one WMS request. Holds no state but the Capabilities of the active snapshot.</summary>
+/// <summary>Answers one WMS request. Holds no state but what it has worked out for the active snapshot.</summary>
 internal sealed partial class WmsHandler
 {
     private const string RetryAfterSeconds = "5";
@@ -23,6 +25,7 @@ internal sealed partial class WmsHandler
     private readonly ILogger _logger;
     private readonly GetMapReader _reader;
     private readonly PerSnapshot<Capabilities> _capabilities;
+    private readonly PerSnapshot<StrongBox<bool>> _isPublic = new(snapshot => new(snapshot.HasPublicLayer()));
 
     public WmsHandler(
         ISnapshotProvider snapshots,
@@ -51,11 +54,12 @@ internal sealed partial class WmsHandler
                     "The server is starting and has no active configuration yet. Try again in a few seconds."
                 );
             context.Response.Headers["Mapvolt-Revision"] = snapshot.Revision.ToString(CultureInfo.InvariantCulture);
+            var client = ReadClient(context, snapshot);
             parameters.Check();
             await (
                 ReadOperation(parameters) == Operation.GetMap
-                    ? SendMapAsync(context, snapshot, parameters, started)
-                    : SendCapabilitiesAsync(context, snapshot, parameters, started)
+                    ? SendMapAsync(context, snapshot, client, parameters, started)
+                    : SendCapabilitiesAsync(context, snapshot, client, parameters, started)
             );
         }
         catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
@@ -71,6 +75,32 @@ internal sealed partial class WmsHandler
         {
             await SendErrorAsync(context, parameters.ErrorForm, e);
         }
+    }
+
+    /// <summary>Who asks, or null for nobody. Refuses who cannot get anything here, whatever the request says.</summary>
+    private string? ReadClient(HttpContext context, Snapshot snapshot)
+    {
+        if (snapshot.Clients.Count == 0)
+        {
+            return null; // no key has a meaning, so a wrong one does no harm either
+        }
+        var client = _options.Client(context);
+        if (client is null)
+        {
+            return _isPublic.Get(snapshot).Value
+                ? null
+                : throw new MapvoltException(
+                    ErrorKind.Unauthenticated,
+                    "This service needs an access key. Send it as the password of HTTP Basic or as a Bearer token."
+                );
+        }
+        return snapshot.Clients.Contains(client)
+            ? client
+            : throw new MapvoltException(
+                ErrorKind.Forbidden,
+                "The access key is valid, but the active configuration does not name its client. "
+                    + "Ask the operator of this server."
+            );
     }
 
     private enum Operation
@@ -109,9 +139,15 @@ internal sealed partial class WmsHandler
         };
     }
 
-    private async Task SendMapAsync(HttpContext context, Snapshot snapshot, WmsParameters parameters, long started)
+    private async Task SendMapAsync(
+        HttpContext context,
+        Snapshot snapshot,
+        string? client,
+        WmsParameters parameters,
+        long started
+    )
     {
-        var request = _reader.Read(parameters, snapshot, _options.PictureSide(snapshot));
+        var request = _reader.Read(parameters, snapshot, _options.PictureSide(snapshot), client);
         var parsed = Stopwatch.GetElapsedTime(started);
 
         using var map = await _renderer.RenderAsync(snapshot, request, context.RequestAborted);
@@ -136,18 +172,29 @@ internal sealed partial class WmsHandler
     /// 7.1.3.1). There is no updateSequence in the document, so a client that sends one gets the document too
     /// (OGC 06-042, 7.2.3.5, table 4).
     /// </summary>
-    private Task SendCapabilitiesAsync(HttpContext context, Snapshot snapshot, WmsParameters parameters, long started)
+    private Task SendCapabilitiesAsync(
+        HttpContext context,
+        Snapshot snapshot,
+        string? client,
+        WmsParameters parameters,
+        long started
+    )
     {
         var version = WmsVersions.Negotiate(
             parameters.Optional(WmsParameter.Version) ?? parameters.Optional(WmsParameter.WmtVer)
         );
-        var content = _capabilities.Get(snapshot);
-        var head = content.Head(_options.PublicAddress(context, snapshot.Server), version);
-        context.Response.Headers["Server-Timing"] = ServerTiming(Stopwatch.GetElapsedTime(started), []);
+        var address = _options.PublicAddress(context, snapshot.Server);
+        var document = _capabilities.Get(snapshot).Write(address, version, client, out var isTemporary);
+        if (snapshot.Clients.Count == 0)
+        {
+            // With clients the time would tell how many layers this one may not see.
+            context.Response.Headers["Server-Timing"] = ServerTiming(Stopwatch.GetElapsedTime(started), []);
+        }
         // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
-        // public_url the addresses come from the request, so only the client may keep the document.
+        // public_url the addresses come from the request, so only the client may keep the document. While clients
+        // exist, the same address has another document for the next one.
         context.Response.Headers.CacheControl =
-            content.IsTemporary ? "no-store"
+            isTemporary || snapshot.Clients.Count > 0 ? "no-store"
             : snapshot.Server.PublicUrl is null ? "private, max-age=60"
             : "max-age=60";
         // 1.3.0 is always text/xml (OGC 06-042, 7.2.3.1). 1.1.1 has its own type, and text/xml for who asks for it.
@@ -157,12 +204,7 @@ internal sealed partial class WmsHandler
                 parameters.Optional(WmsParameter.Format),
                 StringComparison.OrdinalIgnoreCase
             );
-        return SendAsync(
-            context,
-            plain ? Capabilities111.PlainXml : Capabilities111.ContentType,
-            head,
-            content.Rest(version)
-        );
+        return SendAsync(context, plain ? Capabilities111.PlainXml : Capabilities111.ContentType, document);
     }
 
     private async Task SendErrorAsync(HttpContext context, WmsVersion form, Exception error)
@@ -189,6 +231,9 @@ internal sealed partial class WmsHandler
         {
             null => StatusCodes.Status500InternalServerError,
             ErrorKind.Busy or ErrorKind.SourceUnavailable => StatusCodes.Status503ServiceUnavailable,
+            // Clients ask their user for a key only after this status.
+            ErrorKind.Unauthenticated => StatusCodes.Status401Unauthorized,
+            ErrorKind.Forbidden => StatusCodes.Status403Forbidden,
             // Looks wrong, but QGIS shows our text only for a status without an error (design, section 3).
             _ => StatusCodes.Status200OK,
         };
@@ -212,7 +257,7 @@ internal sealed partial class WmsHandler
             await SendAsync(
                 context,
                 ServiceExceptionReport.ContentType(form),
-                ServiceExceptionReport.Write(form, code, text)
+                [ServiceExceptionReport.Write(form, code, text)]
             );
         }
         catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
@@ -221,37 +266,40 @@ internal sealed partial class WmsHandler
         }
     }
 
-    /// <summary>Sends two pieces of bytes as one body, so that a shared part needs no copy.</summary>
-    private async Task SendAsync(
-        HttpContext context,
-        string contentType,
-        ReadOnlyMemory<byte> body,
-        ReadOnlyMemory<byte> more = default
-    )
+    /// <summary>Sends many pieces as one body, so that shared bytes need no copy of their own.</summary>
+    private async Task SendAsync(HttpContext context, string contentType, List<ReadOnlyMemory<byte>> body)
     {
         context.Response.ContentType = contentType;
-        context.Response.ContentLength = (long)body.Length + more.Length;
+        context.Response.ContentLength = body.Sum(part => (long)part.Length);
         if (!HttpMethods.IsHead(context.Request.Method))
         {
-            await SendBodyAsync(context, async writer =>
-            {
-                await CopyAsync(body, writer, context.RequestAborted);
-                await CopyAsync(more, writer, context.RequestAborted);
-            });
+            await SendBodyAsync(context, writer => CopyAsync(body, writer, context.RequestAborted));
         }
     }
 
-    private static async ValueTask CopyAsync(ReadOnlyMemory<byte> body, PipeWriter writer, CancellationToken ct)
+    /// <summary>Flushes after each <see cref="Piece"/>, however short the parts are.</summary>
+    private static async ValueTask CopyAsync(List<ReadOnlyMemory<byte>> body, PipeWriter writer, CancellationToken ct)
     {
-        while (!body.IsEmpty)
+        var waiting = 0;
+        foreach (var part in body)
         {
-            var piece = body[..Math.Min(Piece, body.Length)];
-            if ((await writer.WriteAsync(piece, ct)).IsCompleted)
+            for (var rest = part; !rest.IsEmpty; )
             {
-                return; // the client is gone
+                var piece = rest[..Math.Min(Piece - waiting, rest.Length)];
+                writer.Write(piece.Span);
+                rest = rest[piece.Length..];
+                waiting += piece.Length;
+                if (waiting == Piece)
+                {
+                    if ((await writer.FlushAsync(ct)).IsCompleted)
+                    {
+                        return; // the client is gone
+                    }
+                    waiting = 0;
+                }
             }
-            body = body[piece.Length..];
         }
+        await writer.FlushAsync(ct);
     }
 
     /// <summary>Sends a body and disconnects a client that takes it too slowly. Returns in that case too.</summary>

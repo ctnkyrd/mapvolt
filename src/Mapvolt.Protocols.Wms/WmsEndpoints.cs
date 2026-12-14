@@ -23,7 +23,8 @@ public sealed class WmsOptions
 
     /// <summary>
     /// The name of the client that the host found for this request. Null: the request names nobody. Throws
-    /// <see cref="ErrorKind.Unauthenticated"/> if the request has a key that is not valid. Nothing asks for it yet.
+    /// <see cref="ErrorKind.Unauthenticated"/> if the request has a key that is not valid. Asked once for a request, and only
+    /// if its snapshot has clients.
     /// </summary>
     public Func<HttpContext, string?> Client { get; init; } = _ => null;
 
@@ -45,6 +46,8 @@ public static class WmsEndpoints
             options,
             services.GetRequiredService<ILogger<WmsHandler>>()
         );
-        return endpoints.MapMethods("/wms", [HttpMethods.Get, HttpMethods.Head], handler.HandleAsync);
+        return endpoints
+            .MapMethods("/wms", [HttpMethods.Get, HttpMethods.Head], handler.HandleAsync)
+            .WithMetadata(new AsksRights());
     }
 }
