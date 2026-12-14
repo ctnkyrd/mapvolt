@@ -6,7 +6,7 @@ namespace Mapvolt.Acceptance.Tests.Support;
 
 /// <summary>
 /// Passes connections on to the test database. A test can cut them, which looks to the server like a database that
-/// went away, and can count the connections that carried something.
+/// went away, or silence them, which looks like one that hangs, and can count the connections that carried something.
 /// </summary>
 public sealed class DatabaseRelay : IAsyncDisposable
 {
@@ -17,6 +17,9 @@ public sealed class DatabaseRelay : IAsyncDisposable
     private readonly int _port;
     private readonly List<Passage> _passages = [];
     private readonly Lock _gate = new();
+    private TaskCompletionSource? _silence; // null: everything passes
+    private long _answersLeft; // bytes of the database that still pass before the silence
+    private long _answered;
     private TcpListener? _listener;
     private Task _accepting = Task.CompletedTask;
 
@@ -56,9 +59,33 @@ public sealed class DatabaseRelay : IAsyncDisposable
         _accepting = AcceptAsync(_listener);
     }
 
+    /// <summary>
+    /// The database hangs: connections stay open and new ones are accepted, but after <paramref name="answers"/> more
+    /// bytes of the database nothing passes in either direction. What was sent waits in the relay.
+    /// </summary>
+    public void Silence(long answers = 0)
+    {
+        lock (_gate)
+        {
+            _answersLeft = answers;
+            _silence ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    /// <summary>Everything that waited passes now, and everything after it.</summary>
+    public void Resume()
+    {
+        lock (_gate)
+        {
+            _silence?.SetResult();
+            _silence = null;
+        }
+    }
+
     /// <summary>Ends every connection and refuses new ones.</summary>
     public async Task CutAsync()
     {
+        Resume();
         _listener?.Stop();
         await _accepting;
         Passage[] passages;
@@ -72,6 +99,9 @@ public sealed class DatabaseRelay : IAsyncDisposable
         }
         await Task.WhenAll(passages.Select(passage => passage.Finished));
     }
+
+    /// <summary>Bytes of the database so far, over all connections.</summary>
+    public long Answered => Interlocked.Read(ref _answered);
 
     /// <summary>Bytes sent to the database so far, per connection.</summary>
     public long[] Sent()
@@ -107,20 +137,37 @@ public sealed class DatabaseRelay : IAsyncDisposable
             }
             lock (_gate)
             {
-                _passages.Add(new Passage(client, _host, _port));
+                _passages.Add(new Passage(this, client, _host, _port));
             }
+        }
+    }
+
+    /// <summary>How many of the bytes pass before the silence, and when the rest may follow.</summary>
+    private (int Now, Task Later) Pass(int bytes, bool fromServer)
+    {
+        lock (_gate)
+        {
+            _answered += fromServer ? bytes : 0;
+            if (_silence is null || (!fromServer && _answersLeft > 0))
+            {
+                return (bytes, Task.CompletedTask);
+            }
+            var now = fromServer ? (int)Math.Min(bytes, _answersLeft) : 0;
+            _answersLeft -= now;
+            return (now, now == bytes ? Task.CompletedTask : _silence.Task);
         }
     }
 
     private sealed class Passage
     {
+        private readonly DatabaseRelay _relay;
         private readonly TcpClient _client;
         private readonly TcpClient _server = new();
         private long _sent;
 
-        public Passage(TcpClient client, string host, int port)
+        public Passage(DatabaseRelay relay, TcpClient client, string host, int port)
         {
-            _client = client;
+            (_relay, _client) = (relay, client);
             Finished = RunAsync(host, port);
         }
 
@@ -140,8 +187,8 @@ public sealed class DatabaseRelay : IAsyncDisposable
                 (_client.NoDelay, _server.NoDelay) = (true, true);
                 await _server.ConnectAsync(host, port);
                 var (client, server) = (_client.GetStream(), _server.GetStream());
-                var up = PumpAsync(client, server, count: true);
-                var down = PumpAsync(server, client, count: false);
+                var up = PumpAsync(client, server, fromServer: false);
+                var down = PumpAsync(server, client, fromServer: true);
                 await Task.WhenAny(up, down);
                 Cut();
                 await Task.WhenAll(up, down);
@@ -152,7 +199,7 @@ public sealed class DatabaseRelay : IAsyncDisposable
             }
         }
 
-        private async Task PumpAsync(NetworkStream from, NetworkStream to, bool count)
+        private async Task PumpAsync(NetworkStream from, NetworkStream to, bool fromServer)
         {
             var buffer = new byte[64 * 1024];
             try
@@ -160,11 +207,14 @@ public sealed class DatabaseRelay : IAsyncDisposable
                 int read;
                 while ((read = await from.ReadAsync(buffer)) > 0)
                 {
-                    if (count)
+                    var (now, later) = _relay.Pass(read, fromServer);
+                    await to.WriteAsync(buffer.AsMemory(0, now));
+                    await later;
+                    if (!fromServer)
                     {
                         Interlocked.Add(ref _sent, read);
                     }
-                    await to.WriteAsync(buffer.AsMemory(0, read));
+                    await to.WriteAsync(buffer.AsMemory(now, read - now));
                 }
             }
             catch (Exception error) when (IsClosed(error))
