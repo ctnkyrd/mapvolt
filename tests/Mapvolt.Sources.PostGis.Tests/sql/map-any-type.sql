@@ -9,7 +9,7 @@ SELECT ST_AsTWKB(CASE WHEN ST_GeometryType("geom") IN ('ST_Point', 'ST_LineStrin
                    ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 3)]) END, $2),
        0,
        "id"
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($3, $4, $5, $6)
 
 -- $1 Double: 0.05

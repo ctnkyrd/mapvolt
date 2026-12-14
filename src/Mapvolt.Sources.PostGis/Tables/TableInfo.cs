@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Mapvolt.Core;
 
 namespace Mapvolt.Sources.PostGis.Tables;
@@ -76,6 +77,26 @@ internal sealed record TableInfo(
 )
 {
     public string QuotedName => $"{SqlName.Quote(Schema)}.{SqlName.Quote(Name)}";
+
+    /// <summary>The table of every statement that reads rows for a client, under the name of <see cref="Alias"/>.</summary>
+    public string From(ImmutableArray<string> key) => $"FROM {QuotedName} AS {Alias(key)}";
+
+    /// <summary>
+    /// A name that is no column: t, or else t1, t2 and so on. In PostgreSQL a bare name that is no column can mean the
+    /// table, and then it is the whole row. So a column that was dropped after the inspection must never have the name
+    /// by which the statement calls the table: its filter would let every row through, and its place in a page would
+    /// show all columns. Without an alias that name is the one of the table.
+    /// </summary>
+    public string Alias(ImmutableArray<string> key)
+    {
+        var alias = "t";
+        for (var i = 1; Find(alias) is not null || (!key.IsDefault && key.Contains(alias)); i++)
+        {
+            alias = string.Create(CultureInfo.InvariantCulture, $"t{i}");
+        }
+
+        return alias;
+    }
 
     public ColumnInfo? Find(string column) => Columns.FirstOrDefault(c => c.Name == column);
 }

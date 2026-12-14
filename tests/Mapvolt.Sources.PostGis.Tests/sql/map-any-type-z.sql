@@ -9,7 +9,7 @@ SELECT ST_AsBinary(CASE WHEN ST_GeometryType("geom") IN ('ST_Point', 'ST_LineStr
                    ST_CollectionExtract(ST_CurveToLine(ST_Force2D("geom"), $1, 1, 1), 3)]) END),
        0,
        "id"
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($2, $3, $4, $5)
 
 -- $1 Double: 0.05

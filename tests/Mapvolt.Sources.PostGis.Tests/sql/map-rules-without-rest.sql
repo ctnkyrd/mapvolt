@@ -1,7 +1,7 @@
 SELECT ST_AsTWKB("geom", $1),
        CASE WHEN ("lanes" >= $2 AND "lanes" < $3 AND "width" <> $4) THEN 0 WHEN "class" IS NULL THEN 1 END,
        "id"
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($5, $6, $7, $8)
   AND (("lanes" >= $9 AND "lanes" < $10 AND "width" <> $11) OR "class" IS NULL)
 

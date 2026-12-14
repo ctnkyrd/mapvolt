@@ -73,7 +73,7 @@ internal sealed record MapQuery(
         sql.Add(",\n       ");
         AppendRule(sql, rules, query.Layer, table);
         var key = AppendKey(sql, facts, table);
-        sql.Add("\nFROM ").Add(table.QuotedName).Add("\nWHERE ");
+        sql.Add("\n").Add(table.From(facts.Key)).Add("\nWHERE ");
         AppendConditions(sql, query, rules, table);
         return new MapQuery(
             sql.ToString(),
