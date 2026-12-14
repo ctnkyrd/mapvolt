@@ -39,29 +39,51 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
     /// </summary>
     public async ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct)
     {
-        TableInfo? table = null;
+        // The work runs on its own task, so that a database that does not answer cannot hold the caller past ct.
+        // The connection and its place in the pool stay with the work until the driver gives it up.
+        var driver = new DriverToken(ct);
+        var work = InspectOnConnectionAsync(layer, ct, driver.Token);
+        driver.DisposeAfter(work);
         try
         {
-            await using var lease = await _database.OpenAsync(ct).ConfigureAwait(false);
-            var catalog = new Catalog(lease.Connection, ct);
-            table = await catalog.FindTableAsync(layer).ConfigureAwait(false);
-            var facts = await _inspector.InspectAsync(catalog, layer, table).ConfigureAwait(false);
-            _tables[(layer.Table, layer.Geometry)] = table;
-            return facts;
+            if (!await DriverToken.FinishedAsync(work, ct).ConfigureAwait(false))
+            {
+                throw new OperationCanceledException("The inspection was cancelled while the database was silent.", ct);
+            }
+
+            return await work.ConfigureAwait(false);
         }
         catch (Exception error) when (ct.IsCancellationRequested && error is not MapvoltException)
         {
             throw new OperationCanceledException("The inspection was cancelled.", error, ct);
+        }
+        catch (Exception error) when (Database.IsDriverError(error))
+        {
+            throw _database.Translate(error, layer.Name);
+        }
+    }
+
+    private async Task<LayerFacts> InspectOnConnectionAsync(
+        LayerDefinition layer,
+        CancellationToken ct,
+        CancellationToken driver
+    )
+    {
+        TableInfo? table = null;
+        try
+        {
+            await using var lease = await _database.OpenAsync(ct).ConfigureAwait(false);
+            var catalog = new Catalog(lease.Connection, driver);
+            table = await catalog.FindTableAsync(layer).ConfigureAwait(false);
+            var facts = await _inspector.InspectAsync(catalog, layer, table).ConfigureAwait(false);
+            _tables[(layer.Table, layer.Geometry)] = table;
+            return facts;
         }
         catch (PostgresException error)
             when (table is not null && error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
             // Only once the table is known. Before that, the same code is about the connection or the catalogs.
             throw Catalog.RefuseUnreadable(layer, table, error);
-        }
-        catch (Exception error) when (Database.IsDriverError(error))
-        {
-            throw _database.Translate(error, layer.Name);
         }
     }
 
