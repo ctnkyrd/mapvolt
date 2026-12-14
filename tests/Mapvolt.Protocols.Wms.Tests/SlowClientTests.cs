@@ -189,7 +189,7 @@ public sealed class SlowClientTests
 
         Assert.Equal(server.Renderer.Picture, body);
         Assert.InRange(Stopwatch.GetElapsedTime(started).TotalSeconds, 0, 5);
-        Assert.Equal(1, server.Renderer.DisposedMaps);
+        await server.Renderer.GivesBackAsync(1);
     }
 
     /// <summary>Waits at most 12 s and returns how long it took.</summary>
