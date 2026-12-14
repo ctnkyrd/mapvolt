@@ -57,6 +57,26 @@ public sealed class ErrorTests
         );
     }
 
+    /// <summary>No configuration can do this today. A wrong name would put every feature in a wrong place.</summary>
+    [Theory]
+    [InlineData("ESRI:102100")]
+    [InlineData("CRS:84")]
+    [InlineData("EPSG:")]
+    public async Task A_system_without_a_number_of_epsg_is_an_error_and_never_another_system(string id)
+    {
+        await using var server = TestServer.Start();
+        server.Snapshots.Current = Samples.Snapshot(null, Samples.Layer("a", Samples.Tm30 with { Id = id }));
+
+        await server.GetErrorAsync(TestServer.GetCapabilities, 500);
+
+        await TestServer.UntilAsync(
+            () => server.Log.OfMapvolt.Any(line => line.Text.Contains($"{id} is no", StringComparison.Ordinal)),
+            "a line in the log with the name of the system"
+        );
+        server.Snapshots.Current = Samples.Full(); // the failure is not kept
+        await server.GetDocumentAsync();
+    }
+
     [Theory]
     [InlineData(ErrorKind.Busy)]
     [InlineData(ErrorKind.SourceUnavailable)]

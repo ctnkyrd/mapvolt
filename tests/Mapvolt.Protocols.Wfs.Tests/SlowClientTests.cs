@@ -65,7 +65,8 @@ public sealed class SlowClientTests
         Assert.Equal(promised, received);
     }
 
-    private static async Task<Socket> AskAsync(TestServer server)
+    /// <summary>A client that has sent its request and has read nothing yet.</summary>
+    internal static async Task<Socket> AskAsync(TestServer server, string host = "x")
     {
         var ct = TestContext.Current.CancellationToken;
         var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
@@ -73,7 +74,7 @@ public sealed class SlowClientTests
             ReceiveBufferSize = 8 * 1024,
         };
         await client.ConnectAsync(server.Address.Host, server.Address.Port, ct);
-        var request = $"GET /wfs?{TestServer.GetCapabilities} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        var request = $"GET /wfs?{TestServer.GetCapabilities} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n";
         await client.SendAsync(Encoding.ASCII.GetBytes(request), ct);
         return client;
     }

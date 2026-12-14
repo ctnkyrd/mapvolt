@@ -93,6 +93,19 @@ public sealed class FeatureTypeTests
         }
     }
 
+    /// <summary>Nobody knows the key during an outage. The operator has read the warning about it before.</summary>
+    [Fact]
+    public async Task A_layer_without_a_key_is_listed_only_while_it_cannot_be_read()
+    {
+        await using var server = TestServer.Start();
+
+        var off = NamesOf(await server.GetCapabilitiesAsync(Full().Without(["notes"])));
+        var back = NamesOf(await server.GetCapabilitiesAsync(Full()));
+
+        Assert.Equal(Names(["lakes", "ponds", "notes", "parcels", "offices", "roads"]), off);
+        Assert.Equal(Names(Offered), back);
+    }
+
     [Fact]
     public async Task An_unavailable_layer_keeps_what_is_known_about_it()
     {
