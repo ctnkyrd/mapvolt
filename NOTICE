@@ -3,7 +3,12 @@ Copyright 2026 The Mapvolt authors
 
 This product is licensed under the Apache License, Version 2.0. See LICENSE.
 
-It uses software developed by others. THIRD-PARTY-NOTICES.md lists it with its licences.
+It uses software developed by others. THIRD-PARTY-NOTICES.md lists it with its licences. A built archive also contains
+the .NET runtime and ASP.NET Core (MIT licence, (c) .NET Foundation and Contributors), and the folder licenses/ of the
+archive holds the texts of them and of every package inside.
+
+Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.
+This software is based in part on the work of the Independent JPEG Group.
 
 OGC and OpenGIS are trademarks of the Open Geospatial Consortium. QGIS, GDAL, ArcGIS, GeoServer,
 Leaflet, OpenLayers, MapLibre and other product names belong to their owners. Using a name states a fact and
