@@ -6,12 +6,9 @@
 </h1>
 
 [![CI](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/ctnkyrd/mapvolt?include_prereleases&label=release&color=e2f03a&labelColor=17211e)](https://github.com/ctnkyrd/mapvolt/releases)
-[![Homebrew: with alpha.2](https://img.shields.io/badge/homebrew-with_alpha.2-e2f03a?labelColor=17211e&logo=homebrew&logoColor=white)](#state)
-[![Status: early development](https://img.shields.io/badge/status-early_development-e2f03a?labelColor=17211e)](#state)
-[![WMS 1.1.1 and 1.3.0](https://img.shields.io/badge/WMS-1.1.1_%7C_1.3.0-e2f03a?labelColor=17211e)](#state)
-[![.NET 10](https://img.shields.io/badge/.NET-10-e2f03a?labelColor=17211e)](global.json)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-e2f03a?labelColor=17211e)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/ctnkyrd/mapvolt?include_prereleases&label=release&color=2f81f7&labelColor=17211e)](https://github.com/ctnkyrd/mapvolt/releases)
+[![Homebrew: with alpha.2](https://img.shields.io/badge/homebrew-with_alpha.2-fbb040?labelColor=17211e&logo=homebrew&logoColor=white)](#state)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?labelColor=17211e)](global.json)
 
 Mapvolt is an open source map server written in .NET 10. It reads PostGIS and serves maps over WMS; features
 over WFS come next. It implements the operations GetCapabilities and GetMap of OGC WMS 1.3.0 and 1.1.1.
