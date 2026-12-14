@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:mapvolt="urn:mapvolt:features" xsi:schemaLocation="urn:mapvolt:features https://maps.example/wfs?SERVICE=WFS&amp;VERSION=2.0.0&amp;REQUEST=DescribeFeatureType&amp;TYPENAMES=mapvolt:tracks http://www.opengis.net/wfs/2.0 http://schemas.opengis.net/wfs/2.0/wfs.xsd" timeStamp="2026-12-14T09:30:00Z" numberMatched="1" numberReturned="1">
+<wfs:member><mapvolt:tracks gml:id="tracks.1"><mapvolt:geom><gml:LineString gml:id="tracks.1.g" srsName="urn:ogc:def:crs:EPSG::4326"><gml:posList>39.12345679 32.123456789 36.2 27 -0.5 0 89.5 180</gml:posList></gml:LineString></mapvolt:geom></mapvolt:tracks></wfs:member>
+</wfs:FeatureCollection>

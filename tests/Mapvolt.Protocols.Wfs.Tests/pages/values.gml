@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:mapvolt="urn:mapvolt:features" xsi:schemaLocation="urn:mapvolt:features https://maps.example/wfs?SERVICE=WFS&amp;VERSION=2.0.0&amp;REQUEST=DescribeFeatureType&amp;TYPENAMES=mapvolt:samples http://www.opengis.net/wfs/2.0 http://schemas.opengis.net/wfs/2.0/wfs.xsd" timeStamp="2026-12-14T09:30:00Z" numberMatched="5" numberReturned="5">
+<wfs:member><mapvolt:samples gml:id="samples.1"><mapvolt:boolean>true</mapvolt:boolean><mapvolt:int32>-2147483648</mapvolt:int32><mapvolt:int64>9223372036854775807</mapvolt:int64><mapvolt:decimal>1234567890123456.00000001</mapvolt:decimal><mapvolt:double>1.6777216e+07</mapvolt:double><mapvolt:text>Ağrı &amp; "Van" &lt;1&gt; ]]&gt; 🗺</mapvolt:text><mapvolt:date>12026-01-01</mapvolt:date><mapvolt:time>23:59:59.999999</mapvolt:time><mapvolt:local>2026-12-14T09:30:00.5</mapvolt:local><mapvolt:instant>2026-12-14T09:30:00Z</mapvolt:instant><mapvolt:duration>P1Y2M3DT4H5M6S</mapvolt:duration><mapvolt:bytes>3q2+7w==</mapvolt:bytes><mapvolt:json>{"a": [1, 2.50],
+ "b": "x &lt; y"}</mapvolt:json><mapvolt:geom><gml:Point gml:id="samples.1.g" srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>39.25 32.5</gml:pos></gml:Point></mapvolt:geom></mapvolt:samples></wfs:member>
+<wfs:member><mapvolt:samples gml:id="samples.2"></mapvolt:samples></wfs:member>
+<wfs:member><mapvolt:samples gml:id="samples.3"><mapvolt:double>NaN</mapvolt:double></mapvolt:samples></wfs:member>
+<wfs:member><mapvolt:samples gml:id="samples.4"><mapvolt:double>INF</mapvolt:double></mapvolt:samples></wfs:member>
+<wfs:member><mapvolt:samples gml:id="samples.5"><mapvolt:double>-INF</mapvolt:double></mapvolt:samples></wfs:member>
+</wfs:FeatureCollection>
