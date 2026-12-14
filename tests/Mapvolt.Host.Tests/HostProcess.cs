@@ -33,6 +33,9 @@ internal sealed partial class HostProcess : IAsyncDisposable
 
     public int Port { get; private set; }
 
+    /// <summary>The number of the process, to look at it from outside.</summary>
+    public int Id => _process.Id;
+
     /// <summary>Everything the program wrote so far, standard output and error together.</summary>
     public string Output
     {

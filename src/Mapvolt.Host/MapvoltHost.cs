@@ -79,6 +79,10 @@ public static class MapvoltHost
             {
                 ContentRootPath = AppContext.BaseDirectory,
                 EnvironmentName = Environments.Production,
+                // Not the command line of the program: one fixed setting of the framework. The builder reads
+                // appsettings.json beside the program and watches it for changes, before ForgetForeignSettings runs.
+                // A place that forbids file watchers (the sandbox of Homebrew) then stops the start without a word.
+                Args = ["--hostBuilder:reloadConfigOnChange=false"],
             }
         );
         ForgetForeignSettings(builder.Configuration);
