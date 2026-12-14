@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipelines;
 
-namespace Mapvolt.Protocols.Wms;
+namespace Mapvolt.Engine;
 
 /// <summary>
 /// The body of one answer, under a <see cref="SlowClientRule"/>. Whoever writes flushes piece by piece; a flush that
@@ -22,7 +22,7 @@ namespace Mapvolt.Protocols.Wms;
 /// </para>
 /// </remarks>
 /// <param name="cut">Ends the connection. Never called after the flush that was waiting has returned.</param>
-internal sealed class PacedWriter(PipeWriter inner, SlowClientRule rule, Action cut) : PipeWriter
+public sealed class PacedWriter(PipeWriter inner, SlowClientRule rule, Action cut) : PipeWriter
 {
     private readonly long _started = Stopwatch.GetTimestamp();
     private long _bytes;

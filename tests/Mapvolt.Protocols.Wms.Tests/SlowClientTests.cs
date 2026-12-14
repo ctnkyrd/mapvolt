@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Net.Sockets;
 using System.Text;
 using Mapvolt.Core;
+using Mapvolt.Engine;
 
 namespace Mapvolt.Protocols.Wms.Tests;
 
