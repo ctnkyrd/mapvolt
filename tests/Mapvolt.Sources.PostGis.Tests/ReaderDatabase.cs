@@ -8,10 +8,16 @@ using Npgsql;
 
 namespace Mapvolt.Sources.PostGis.Tests;
 
-/// <summary>The schema <c>reader_tests</c>: created before the first test, dropped after the last one.</summary>
+/// <summary>
+/// The schema <c>reader_tests</c>: created before the first test, dropped after the last one. An advisory lock keeps a
+/// second test run on the same database waiting until this one is finished, because it would drop the schema.
+/// </summary>
 public sealed class ReaderDatabase : IAsyncLifetime
 {
     public const string Schema = "reader_tests";
+    private const long RunLock = 7_203_114_002; // the acceptance tests have a schema and a number of their own
+
+    private NpgsqlConnection? _run;
 
     public async ValueTask InitializeAsync()
     {
@@ -20,6 +26,18 @@ public sealed class ReaderDatabase : IAsyncLifetime
             return; // every test that needs the database skips itself with a reason
         }
 
+        // No pool: closing ends the session and with it the lock.
+        _run = new NpgsqlConnection($"{TestDatabase.ConnectionString()};Pooling=false");
+        await _run.OpenAsync();
+        await using (
+            var wait = new NpgsqlCommand($"SET lock_timeout = '10min'; SELECT pg_advisory_lock({RunLock})", _run)
+            {
+                CommandTimeout = 0,
+            }
+        )
+        {
+            await wait.ExecuteNonQueryAsync();
+        }
         await RunAsync(
             $"DROP SCHEMA IF EXISTS {Schema} CASCADE; CREATE SCHEMA {Schema}; SET search_path = {Schema}, public; {Seed}"
         );
@@ -30,6 +48,10 @@ public sealed class ReaderDatabase : IAsyncLifetime
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestDatabase.Variable)))
         {
             await RunAsync($"DROP SCHEMA IF EXISTS {Schema} CASCADE");
+        }
+        if (_run is not null)
+        {
+            await _run.DisposeAsync();
         }
     }
 
