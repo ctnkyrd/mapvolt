@@ -1,0 +1,163 @@
+using System.Diagnostics;
+using System.Xml.Linq;
+using Mapvolt.Core;
+using Mapvolt.Engine;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Mapvolt.Protocols.Wfs.Tests;
+
+/// <summary>What an error says. The form of the answer is checked while it is read.</summary>
+internal sealed record OwsError(string Code, string? Locator, string Text);
+
+/// <summary>The endpoint in a real Kestrel on a free port.</summary>
+internal sealed class TestServer : IAsyncDisposable
+{
+    public const string GetCapabilities = "SERVICE=WFS&REQUEST=GetCapabilities";
+    public const string DefaultAddress = "https://maps.example.org/gis";
+
+    private readonly WebApplication _app;
+    private int _finished;
+
+    public FakeSnapshots Snapshots { get; } = new();
+    public LogLines Log { get; } = new();
+    public HttpClient Client { get; }
+    public Uri Address { get; }
+
+    /// <summary>What the host does for the module: the public address of a request.</summary>
+    public Func<HttpContext, ServerSettings, string> PublicAddress { get; set; } = (_, _) => DefaultAddress;
+
+    /// <summary>Requests that the server is done with. A client has its answer a moment before.</summary>
+    public int Finished => Volatile.Read(ref _finished);
+
+    private TestServer(SlowClientRule? slowClients, MinDataRate? rateOfKestrel)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        // The .NET container images set ASPNETCORE_HTTP_PORTS. Beside an address it causes a warning in the log.
+        builder.WebHost.UseSetting(WebHostDefaults.HttpPortsKey, "");
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.Limits.MaxRequestLineSize = 40 * 1024; // as in the host
+            kestrel.Limits.MinResponseDataRate = rateOfKestrel;
+        });
+        if (slowClients is not null)
+        {
+            // Small buffers in the system: what a client does not read stops the server soon.
+            builder.WebHost.UseSockets(sockets =>
+                sockets.CreateBoundListenSocket = endpoint =>
+                {
+                    var socket = SocketTransportOptions.CreateDefaultBoundListenSocket(endpoint);
+                    socket.SendBufferSize = 32 * 1024;
+                    return socket;
+                }
+            );
+        }
+        builder.Logging.ClearProviders().AddProvider(Log).SetMinimumLevel(LogLevel.Trace);
+        builder.Services.AddSingleton<ISnapshotProvider>(Snapshots);
+        _app = builder.Build();
+        _app.Use(
+            async (context, next) =>
+            {
+                try
+                {
+                    await next(context);
+                }
+                finally
+                {
+                    Interlocked.Increment(ref _finished);
+                }
+            }
+        );
+        _app.MapWfs(
+            new WfsOptions
+            {
+                PublicAddress = (context, settings) => PublicAddress(context, settings),
+                SlowClients = slowClients ?? SlowClientRule.Default,
+            }
+        );
+        _app.Start();
+        Address = new Uri(_app.Urls.Single());
+        Client = new HttpClient { BaseAddress = Address };
+    }
+
+    /// <param name="rateOfKestrel">The rule that Kestrel has by itself. Null: it never cuts a slow client.</param>
+    public static TestServer Start(SlowClientRule? slowClients = null, MinDataRate? rateOfKestrel = null) =>
+        new(slowClients, rateOfKestrel);
+
+    public Task<HttpResponseMessage> GetAsync(string query) => SendAsync(HttpMethod.Get, query);
+
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string query, string? host = null)
+    {
+        using var request = new HttpRequestMessage(method, $"/wfs?{query}");
+        request.Headers.Host = host;
+        return await Client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>The text of a Capabilities document, after the checks that hold for each of them.</summary>
+    public async Task<string> GetDocumentAsync(string query = GetCapabilities, string? host = null)
+    {
+        using var response = await SendAsync(HttpMethod.Get, query, host);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(200 == (int)response.StatusCode, $"{(int)response.StatusCode} for {query}\n{body}");
+        Assert.Equal("text/xml", response.Content.Headers.GetValues("Content-Type").Single()); // OGC 06-121r3, 7.3.5
+        return body;
+    }
+
+    /// <summary>The document as a tree, checked against the schemas of the standard.</summary>
+    public async Task<XElement> GetCapabilitiesAsync(Snapshot? snapshot = null)
+    {
+        Snapshots.Current = snapshot ?? Snapshots.Current;
+        return SchemaRules.Check(await GetDocumentAsync());
+    }
+
+    /// <summary>Checks everything that all errors have in common and returns what is special.</summary>
+    public async Task<OwsError> GetErrorAsync(string query, int status = 400)
+    {
+        using var response = await GetAsync(query);
+        return await ReadErrorAsync(response, status, query);
+    }
+
+    public static async Task<OwsError> ReadErrorAsync(HttpResponseMessage response, int status, string query = "")
+    {
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(status == (int)response.StatusCode, $"{(int)response.StatusCode} for {query}\n{body}");
+        Assert.Equal("application/xml", response.Content.Headers.GetValues("Content-Type").Single());
+        Assert.NotNull(response.Content.Headers.ContentLength);
+        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        Assert.Equal(status == 503 ? "5" : null, response.Headers.RetryAfter?.ToString());
+
+        // Clients search for this text instead of reading the XML.
+        Assert.Contains("<ows:ExceptionReport", body, StringComparison.Ordinal);
+        var report = SchemaRules.Check(body);
+        Assert.Equal("2.0.0", report.Attribute("version")?.Value);
+        var exception = Assert.Single(report.Elements());
+        var text = Assert.Single(exception.Elements()).Value;
+        Assert.NotEqual("", text.Trim());
+        return new OwsError(exception.Attribute("exceptionCode")!.Value, exception.Attribute("locator")?.Value, text);
+    }
+
+    /// <summary>For what the server does after its answer. The time is only the limit for a broken server.</summary>
+    public static async Task UntilAsync(Func<bool> done, string what)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (!done())
+        {
+            Assert.True(Stopwatch.GetElapsedTime(started).TotalSeconds < 60, $"Not after 60 s: {what}");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await _app.StopAsync(CancellationToken.None);
+        await _app.DisposeAsync();
+    }
+}
