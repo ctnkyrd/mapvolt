@@ -4,4 +4,7 @@
     <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
     <ProjectReference Include="..\Mapvolt.Engine\Mapvolt.Engine.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mapvolt.Protocols.Wfs.Tests" />
+  </ItemGroup>
 </Project>

@@ -21,6 +21,7 @@
     <Project Path="tests/Mapvolt.Render.Tests/Mapvolt.Render.Tests.csproj" />
     <Project Path="tests/Mapvolt.Engine.Tests/Mapvolt.Engine.Tests.csproj" />
     <Project Path="tests/Mapvolt.Protocols.Wms.Tests/Mapvolt.Protocols.Wms.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Protocols.Wfs.Tests/Mapvolt.Protocols.Wfs.Tests.csproj" />
     <Project Path="tests/Mapvolt.Host.Tests/Mapvolt.Host.Tests.csproj" />
   </Folder>
 </Solution>
