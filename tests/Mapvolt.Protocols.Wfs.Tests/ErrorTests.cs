@@ -60,7 +60,6 @@ public sealed class ErrorTests
     /// <summary>No configuration can do this today. A wrong name would put every feature in a wrong place.</summary>
     [Theory]
     [InlineData("ESRI:102100")]
-    [InlineData("CRS:84")]
     [InlineData("EPSG:")]
     public async Task A_system_without_a_number_of_epsg_is_an_error_and_never_another_system(string id)
     {

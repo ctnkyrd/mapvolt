@@ -19,8 +19,8 @@ internal static class CapabilitiesWriter
     private const string Instance = "http://www.w3.org/2001/XMLSchema-instance";
     private const string Ows = OwsExceptionReport.Namespace;
 
-    private const string GmlFormat = "application/gml+xml; version=3.2";
-    private const string GeoJsonFormat = "application/geo+json";
+    public const string GmlFormat = "application/gml+xml; version=3.2";
+    public const string GeoJsonFormat = "application/geo+json";
 
     private static readonly string[] _implemented = ["KVPEncoding", "ImplementsResultPaging"];
 
@@ -232,10 +232,12 @@ internal static class CapabilitiesWriter
             {
                 Text(xml, "wfs", Wfs, "Abstract", definition.Abstract);
             }
-            var system = Urn(type.CrsId);
+            // Only the form as a URN: QGIS takes the form from here and swaps the axes by the definition.
+            var system = CrsNames.Urn(type.CrsId);
             Text(xml, "wfs", Wfs, "DefaultCRS", system);
-            foreach (var other in new[] { Urn("EPSG:4326"), Urn("EPSG:3857"), "urn:ogc:def:crs:OGC:1.3:CRS84" })
+            foreach (var id in new[] { "EPSG:4326", "EPSG:3857", CrsNames.Crs84 })
             {
+                var other = CrsNames.Urn(id);
                 if (other != system)
                 {
                     Text(xml, "wfs", Wfs, "OtherCRS", other);
@@ -296,11 +298,4 @@ internal static class CapabilitiesWriter
         xml.WriteElementString(prefix, element, ns, RequestText.ForXml(value));
 
     private static string Number(double value) => value.ToString("R", CultureInfo.InvariantCulture);
-
-    /// <summary>Only the form as a URN: QGIS takes the form from here and swaps the axes by the definition.</summary>
-    private static string Urn(string id) =>
-        id.StartsWith("EPSG:", StringComparison.Ordinal)
-        && int.TryParse(id.AsSpan(5), CultureInfo.InvariantCulture, out var code)
-            ? $"urn:ogc:def:crs:EPSG::{code}"
-            : throw new InvalidOperationException($"{id} is no system of EPSG, so it has no URN here.");
 }

@@ -143,7 +143,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
 
         var (status, code, locator, text) = error switch
         {
-            WfsException wfs => (StatusCodes.Status400BadRequest, wfs.Code, wfs.Locator, wfs.Message),
+            WfsException wfs => (wfs.Status, wfs.Code, wfs.Locator, wfs.Message),
             MapvoltException { Kind: ErrorKind.Busy or ErrorKind.SourceUnavailable } known => (
                 StatusCodes.Status503ServiceUnavailable,
                 WfsException.NoApplicableCode,
