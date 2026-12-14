@@ -58,7 +58,8 @@ public sealed class ActiveDocumentEndTests
         world.Delay = _ =>
         {
             clock.Advance(TimeSpan.FromSeconds(1)); // what each question costs
-            return TimeSpan.Zero;
+            // The news of the end takes a moment. Nobody may ask 50 more questions in it, as no real clock allows.
+            return clock.GetUtcNow() - DateTimeOffset.UnixEpoch < _limit ? TimeSpan.Zero : _never;
         };
 
         var text = Head + string.Concat(names.Select(n => Layer(n)));
