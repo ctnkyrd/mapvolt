@@ -103,6 +103,16 @@ public sealed class MemoryBudget : IMemoryBudget
         return new MapMemory(pixelLease, rows);
     }
 
+    /// <summary>The most bytes that one page of features may have: half of its share.</summary>
+    internal long LargestPage => throw new NotImplementedException();
+
+    /// <summary>
+    /// The admission of a page, or of a count. Null: not free within <paramref name="patience"/>. The lease may grow to
+    /// the whole share and never waits for that.
+    /// </summary>
+    internal ValueTask<MemoryLease?> OpenFeaturesAsync(long first, TimeSpan patience, CancellationToken ct) =>
+        throw new NotImplementedException();
+
     internal bool FitsAlone(long pixels) => pixels * BytesPerPixel + WorkBytes <= _maps.Size;
 
     /// <summary>
