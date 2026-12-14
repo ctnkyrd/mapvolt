@@ -229,28 +229,43 @@ public sealed class Criterion09_ErrorTests(TestDatabase database, Criterion09_Er
         Assert.Equal(Pixel.Of("#d02010"), map[60, 36]);
     }
 
-    /// <summary>For now the server tries again every 5 s, and is not ready until then.</summary>
+    /// <summary>Section 1.4, "Start": the server is ready and degraded, and it asks the database again every 5 s.</summary>
     [Fact]
-    public async Task A_database_that_is_down_at_the_start_keeps_the_server_waiting_not_failing()
+    public async Task A_database_that_is_down_at_the_start_gives_503_for_its_maps_until_it_answers()
     {
         await using var relay = DatabaseRelay.Closed(database);
-        await using var server = await TestServer.StartAsync(
-            Documents.WithLayers(Layers, variable: relay.Variable),
-            waitUntilReady: false
-        );
+        await using var server = await TestServer.StartAsync(Documents.WithLayers(Layers, variable: relay.Variable));
 
         using (var live = await server.Client.GetAsync("/health/live", TestContext.Current.CancellationToken))
         using (var ready = await server.Client.GetAsync("/health/ready", TestContext.Current.CancellationToken))
         {
             Assert.Equal(HttpStatusCode.OK, live.StatusCode);
-            Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
-            Wms.AssertNothingFromInside(await ready.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+            var state = await ready.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("degraded", state, StringComparison.Ordinal);
+            Wms.AssertNothingFromInside(state);
         }
+        var error = await server.GetErrorAsync(MapQuery.Of("compass"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, error.Status);
+        Assert.Null(error.Code);
+        Assert.Contains("city", error.Text, StringComparison.Ordinal);
+
         relay.Open();
-        await server.UntilReadyAsync();
+        await UntilStateIsAsync(server, "ready");
 
         var map = await server.GetMapAsync(MapQuery.Of("compass"));
         Assert.Equal(Pixel.Of("#d02010"), map[60, 36]);
+    }
+
+    private static async Task UntilStateIsAsync(TestServer server, string state)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        string body;
+        while (!(body = await server.Client.GetStringAsync("/health/ready")).Contains($"\"{state}\""))
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"The state was not {state} after 30 s: {body}");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
     }
 
     /// <param name="mentions">Parts of the text, separated by a bar; one of them must be there.</param>

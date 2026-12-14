@@ -86,7 +86,8 @@ shows it. Use a database role that can only read what may be public.
 Open `http://127.0.0.1:8080/` for the address of the service, and add that address to a WMS client. The
 server listens on `127.0.0.1:8080`. Change it with `--listen` or `MAPVOLT_LISTEN`, for example
 `--listen 0.0.0.0:8080`. **There is no login**, so open other addresses only on a network you trust.
-`/health/live` answers when the process runs, `/health/ready` when the layers are loaded.
+`/health/live` answers when the process runs, `/health/ready` when every layer was checked once. A database that
+is down does not stop the start: the state is `degraded`, its layers answer 503, and they come back with it.
 
 Or build the image and run it. The top of the `Dockerfile` has both commands. Give the container
 1 GB of memory, and 15 seconds to stop (`--stop-timeout 15`): a running map may take up to 10 seconds, and Docker

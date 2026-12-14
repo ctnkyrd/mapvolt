@@ -161,7 +161,8 @@ public sealed class LoaderTests
         );
 
         await rig.StartAsync();
-        await rig.UntilAsync(() => rig.State.IsReady);
+        // Ready comes after the first round; the layer is drawn after the first round that gets an answer.
+        await rig.UntilAsync(() => rig.State.Current?.Layers.Count == 1);
 
         Assert.Equal(3, rig.Sources.Calls);
         Assert.Equal(0, rig.Outcome.ExitCode);
@@ -169,19 +170,24 @@ public sealed class LoaderTests
     }
 
     [Fact]
-    public async Task A_source_that_does_not_answer_is_tried_again_and_the_server_is_not_ready_until_it_does()
+    public async Task A_source_that_does_not_answer_is_tried_again_and_the_server_is_ready_and_degraded_meanwhile()
     {
+        var answers = false;
         var rig = new Rig(
-            new Sources(call => call < 4 ? Task.FromException<LayerFacts>(Down()) : Task.FromResult(Facts()))
+            new Sources(_ =>
+                Volatile.Read(ref answers) ? Task.FromResult(Facts()) : Task.FromException<LayerFacts>(Down())
+            )
         );
 
         await rig.StartAsync();
-        await rig.UntilAsync(() => rig.Sources.Calls >= 2);
-        Assert.False(rig.State.IsReady);
-        Assert.Equal("starting", rig.State.Status);
-        await rig.UntilAsync(() => rig.State.IsReady);
+        await rig.UntilAsync(() => rig.Sources.Calls >= 3);
+        Assert.True(rig.State.IsReady);
+        Assert.Equal("degraded", rig.State.Status);
+        Assert.Empty(rig.State.Current!.Layers);
+        Volatile.Write(ref answers, true);
+        await rig.UntilAsync(() => rig.State.Current.Layers.Count == 1);
 
-        Assert.Equal(4, rig.Sources.Calls);
+        Assert.Equal("ready", rig.State.Status);
         Assert.Equal(0, rig.Outcome.ExitCode);
     }
 
