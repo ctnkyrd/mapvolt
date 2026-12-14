@@ -69,8 +69,7 @@ public sealed class Capabilities111Tests
         }
     }
 
-    private static XDocument Write(Snapshot snapshot) =>
-        XDocument.Load(new MemoryStream(new Capabilities(snapshot, 4096).Write("http://example.org", WmsVersion.V111)));
+    private static Task<XDocument> WriteAsync(Snapshot snapshot) => TestServer.DocumentOfAsync(snapshot, "1.1.1");
 
     private static XElement LayerOf(XDocument document, string name) =>
         document.Descendants("Layer").Single(layer => layer.Element("Name")?.Value == name);
@@ -148,7 +147,7 @@ public sealed class Capabilities111Tests
     }
 
     [Fact]
-    public void Every_box_is_east_first_and_only_names_of_epsg_are_listed()
+    public async Task Every_box_is_east_first_and_only_names_of_epsg_are_listed()
     {
         var crs84 = FakeProjection.Wgs84 with { Id = "CRS:84", NorthFirst = false };
         var snapshot = Samples.WithCrs(
@@ -174,7 +173,7 @@ public sealed class Capabilities111Tests
             ],
         };
 
-        var document = Write(snapshot);
+        var document = await WriteAsync(snapshot);
 
         CheckForm(document.Root!);
         foreach (var layer in document.Descendants("Layer"))
@@ -192,10 +191,10 @@ public sealed class Capabilities111Tests
 
     /// <summary>A client asks for the box it found, in the same version. It must come back as the same box.</summary>
     [Fact]
-    public void A_map_of_the_box_in_the_document_shows_the_extent_of_the_layer()
+    public async Task A_map_of_the_box_in_the_document_shows_the_extent_of_the_layer()
     {
         var snapshot = Samples.WithCrs(Samples.Snapshot(), FakeProjection.Tm30, FakeProjection.Wgs84);
-        var layer = LayerOf(Write(snapshot), "roads");
+        var layer = LayerOf(await WriteAsync(snapshot), "roads");
 
         foreach (
             var (srs, expected) in new[]
@@ -222,9 +221,9 @@ public sealed class Capabilities111Tests
     [Theory]
     [InlineData(0, 25000, 0, 9.8994949)]
     [InlineData(1000, 50000, 0.39597980, 19.7989899)]
-    public void The_scale_hint_is_the_diagonal_of_a_pixel(double from, double to, double min, double max)
+    public async Task The_scale_hint_is_the_diagonal_of_a_pixel(double from, double to, double min, double max)
     {
-        var document = Write(Samples.Snapshot(null, Scaled(from, to)));
+        var document = await WriteAsync(Samples.Snapshot(null, Scaled(from, to)));
 
         CheckForm(document.Root!);
         var hint = LayerOf(document, "scaled").Element("ScaleHint")!;
@@ -235,9 +234,9 @@ public sealed class Capabilities111Tests
     [Theory]
     [InlineData(0)]
     [InlineData(1000)]
-    public void Without_an_upper_limit_there_is_no_scale_hint(double from)
+    public async Task Without_an_upper_limit_there_is_no_scale_hint(double from)
     {
-        var document = Write(Samples.Snapshot(null, Scaled(from, double.PositiveInfinity)));
+        var document = await WriteAsync(Samples.Snapshot(null, Scaled(from, double.PositiveInfinity)));
 
         Assert.Empty(document.Descendants("ScaleHint"));
     }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE WMT_MS_Capabilities SYSTEM "http://schemas.opengis.net/wms/1.1.1/WMS_MS_Capabilities.dtd">
+<WMT_MS_Capabilities version="1.1.1">
+  <Service>
+    <Name>OGC:WMS</Name>
+    <Title>İzmir &lt;&amp;&gt; "ılık" ]]&gt; ?</Title>
+    <OnlineResource xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://maps.example.org/" />
+  </Service>
+  <Capability>
+    <Request>
+      <GetCapabilities>
+        <Format>application/vnd.ogc.wms_xml</Format>
+        <Format>text/xml</Format>
+        <DCPType>
+          <HTTP>
+            <Get>
+              <OnlineResource xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://maps.example.org/wms?" />
+            </Get>
+          </HTTP>
+        </DCPType>
+      </GetCapabilities>
+      <GetMap>
+        <Format>image/png</Format>
+        <DCPType>
+          <HTTP>
+            <Get>
+              <OnlineResource xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://maps.example.org/wms?" />
+            </Get>
+          </HTTP>
+        </DCPType>
+      </GetMap>
+    </Request>
+    <Exception>
+      <Format>application/vnd.ogc.se_xml</Format>
+    </Exception>
+    <Layer queryable="0">
+      <Title>İzmir &lt;&amp;&gt; "ılık" ]]&gt; ?</Title>
+      <SRS>EPSG:4326</SRS>
+      <SRS>EPSG:5254</SRS>
+      <LatLonBoundingBox minx="43.99995" miny="39.99995" maxx="44.00005" maxy="40.00005" />
+      <BoundingBox SRS="EPSG:4326" minx="43.99995" miny="39.99995" maxx="44.00005" maxy="40.00005" />
+      <BoundingBox SRS="EPSG:5254" minx="250000" miny="4000000" maxx="750000" maxy="4600000" />
+      <Layer queryable="0">
+        <Name>lakes</Name>
+        <Title>lakes</Title>
+        <SRS>EPSG:4326</SRS>
+        <SRS>EPSG:5254</SRS>
+        <LatLonBoundingBox minx="-180" miny="-90" maxx="180" maxy="90" />
+        <BoundingBox SRS="EPSG:4326" minx="-180" miny="-90" maxx="180" maxy="90" />
+        <BoundingBox SRS="EPSG:5254" minx="200000" miny="3900000" maxx="800000" maxy="4700000" />
+        <Style>
+          <Name>default</Name>
+          <Title>default</Title>
+        </Style>
+        <Style>
+          <Name>depth</Name>
+          <Title>depth</Title>
+        </Style>
+        <ScaleHint min="0" max="19.79898987322333" />
+      </Layer>
+      <Layer queryable="0">
+        <Name>ponds</Name>
+        <Title>Göller &lt;küçük&gt; &amp; İğdır</Title>
+        <Abstract>Satır ?</Abstract>
+        <SRS>EPSG:4326</SRS>
+        <SRS>EPSG:5254</SRS>
+        <LatLonBoundingBox minx="43.99995" miny="39.99995" maxx="44.00005" maxy="40.00005" />
+        <BoundingBox SRS="EPSG:4326" minx="43.99995" miny="39.99995" maxx="44.00005" maxy="40.00005" />
+        <BoundingBox SRS="EPSG:5254" minx="250000" miny="4000000" maxx="750000" maxy="4600000" />
+        <Style>
+          <Name>first</Name>
+          <Title>first</Title>
+        </Style>
+        <Style>
+          <Name>second</Name>
+          <Title>second</Title>
+        </Style>
+        <ScaleHint min="0.1979898987322333" max="27.718783812411395" />
+      </Layer>
+    </Layer>
+  </Capability>
+</WMT_MS_Capabilities>

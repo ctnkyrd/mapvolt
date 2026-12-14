@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Xml.Linq;
@@ -22,11 +23,16 @@ internal sealed class TestServer : IAsyncDisposable
     public FakeRenderer Renderer { get; } = new();
     public FakeProjection Projection { get; } = new();
     public LogLines Log { get; } = new();
+
+    /// <summary>What the host answers when it is asked for the largest picture side of a snapshot.</summary>
+    public Func<int> PictureSide { get; set; }
+
     public HttpClient Client { get; }
     public Uri Address { get; }
 
     private TestServer(int pictureSide, SlowClientRule? slowClients)
     {
+        PictureSide = () => pictureSide;
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         // The .NET container images set ASPNETCORE_HTTP_PORTS. Beside an address it causes a warning in the log.
@@ -53,7 +59,7 @@ internal sealed class TestServer : IAsyncDisposable
         builder.Services.AddSingleton<IProjection>(Projection);
         _app = builder.Build();
         _app.MapWms(
-            new WmsOptions { PictureSide = _ => pictureSide, SlowClients = slowClients ?? SlowClientRule.Default }
+            new WmsOptions { PictureSide = _ => PictureSide(), SlowClients = slowClients ?? SlowClientRule.Default }
         );
         _app.Start();
         Address = new Uri(_app.Urls.Single());
@@ -65,6 +71,25 @@ internal sealed class TestServer : IAsyncDisposable
 
     public Task<HttpResponseMessage> GetAsync(string query) =>
         Client.GetAsync($"/wms?{query}", TestContext.Current.CancellationToken);
+
+    /// <summary>With a Host header of the client's choice. Without a configured address it stands in the document.</summary>
+    public async Task<HttpResponseMessage> AskAsync(string query, string? host = null, bool head = false)
+    {
+        using var request = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, $"/wms?{query}");
+        request.Headers.Host = host;
+        return await Client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>The Capabilities of a server that has only this snapshot.</summary>
+    public static async Task<XDocument> DocumentOfAsync(Snapshot snapshot, string version, int pictureSide = 4096)
+    {
+        await using var server = Start(pictureSide);
+        return await server.ReadCapabilitiesAsync(snapshot, version);
+    }
+
+    /// <summary>Compares the meaning of Cache-Control, not the order of its parts.</summary>
+    public static void AssertCache(string? expected, HttpResponseMessage response) =>
+        Assert.Equal(expected is null ? null : CacheControlHeaderValue.Parse(expected), response.Headers.CacheControl);
 
     /// <summary>Checks everything that all errors have in common and returns code and text.</summary>
     public async Task<(string? Code, string Text)> GetErrorAsync(string query, int status = 200)

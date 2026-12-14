@@ -5,4 +5,7 @@
     <ProjectReference Include="..\..\src\Mapvolt.Engine\Mapvolt.Engine.csproj" />
     <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="documents\*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
