@@ -21,6 +21,12 @@ public sealed class WmsOptions
     /// <summary>The address that clients use for this server, without a slash at the end.</summary>
     public Func<HttpContext, ServerSettings, string> PublicAddress { get; init; } = Wms.PublicAddress.Of;
 
+    /// <summary>
+    /// The name of the client that the host found for this request. Null: the request names nobody. Throws
+    /// <see cref="ErrorKind.Unauthenticated"/> if the request has a key that is not valid. Nothing asks for it yet.
+    /// </summary>
+    public Func<HttpContext, string?> Client { get; init; } = _ => null;
+
     /// <summary>Not a setting of the server. Tests use shorter times.</summary>
     internal SlowClientRule SlowClients { get; init; } = SlowClientRule.Default;
 }
