@@ -170,6 +170,15 @@ internal sealed class LogLines : ILoggerProvider
         }
     }
 
+    public void Clear()
+    {
+        lock (_lines)
+        {
+            _lines.Clear();
+            _lines.TrimExcess();
+        }
+    }
+
     public ILogger CreateLogger(string categoryName) => new Logger(this);
 
     public void Dispose() { }
