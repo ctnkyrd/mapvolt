@@ -24,11 +24,12 @@ internal sealed class GetMapReader
     // 0.04096 m on 4,096 pixels is the limit itself. A division may end one bit below it.
     private const double Rounding = 1e-9;
 
+    /// <param name="client">A client of the snapshot. Null: nobody, who gets only what is public.</param>
     /// <exception cref="MapvoltException">The request cannot be answered. The text says what to change.</exception>
-    public MapRequest Read(WmsParameters parameters, Snapshot snapshot, int pictureSide)
+    public MapRequest Read(WmsParameters parameters, Snapshot snapshot, int pictureSide, string? client = null)
     {
         var version = ReadVersion(parameters);
-        var layers = ReadLayers(parameters, snapshot, out var unavailable);
+        var layers = ReadLayers(parameters, snapshot, client, out var unavailable);
         var crs = ReadCrs(parameters, version, snapshot.PublishedCrs);
         var size = new PixelSize(
             ReadSide(parameters, WmsParameter.Width, pictureSide),
@@ -71,6 +72,7 @@ internal sealed class GetMapReader
     private static ImmutableArray<MapLayer> ReadLayers(
         WmsParameters parameters,
         Snapshot snapshot,
+        string? client,
         out UnavailableLayer? unavailable
     )
     {
@@ -91,19 +93,27 @@ internal sealed class GetMapReader
         {
             var name = names[i];
             var style = styles is null ? "" : styles[i];
-            if (
-                snapshot.Layers.TryGetValue(name, out var layer) && layer.Definition.Services.HasFlag(LayerServices.Wms)
-            )
+            // The right comes first: a wrong style or the reason of an outage would prove that a hidden layer exists.
+            if (snapshot.Layers.TryGetValue(name, out var layer) && layer.Definition.IsSeenBy(client))
             {
                 layers.Add(new MapLayer(layer, FindStyle(layer.Definition, layer.Styles, style)));
             }
-            else if (FindUnavailable(snapshot, name) is { } off && off.Definition.Services.HasFlag(LayerServices.Wms))
+            else if (FindUnavailable(snapshot, name) is { } off && off.Definition.IsSeenBy(client))
             {
                 if (style.Length > 0)
                 {
                     FindStyle(off.Definition, off.Styles, style); // only to refuse a style that does not exist
                 }
                 unavailable ??= off;
+            }
+            else if (client is null && snapshot.Clients.Count > 0)
+            {
+                throw new MapvoltException(
+                    ErrorKind.Unauthenticated,
+                    $"LAYERS contains {RequestText.Quote(name)}, which is not a public layer of this service. Send an "
+                        + "access key as the password of HTTP Basic or as a Bearer token, or use the names listed by "
+                        + "GetCapabilities; upper and lower case matter."
+                );
             }
             else
             {

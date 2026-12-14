@@ -31,28 +31,32 @@ internal static class WmsExtents
             ]
         );
 
-    /// <summary>The box around all layers, for the root. Without layers: the area of use of each published CRS.</summary>
-    public static LayerExtent Around(IReadOnlyCollection<LayerExtent> layers, ImmutableArray<Crs> published)
+    /// <summary>
+    /// The box around all layers, for the root. Without layers: the area of use of each published CRS. Runs for each
+    /// Capabilities, so it goes through the layers once and makes no object for them.
+    /// </summary>
+    public static LayerExtent Around(IEnumerable<LayerExtent> layers, ImmutableArray<Crs> published)
     {
         Box? geographic = null;
+        var boxes = new Box?[published.Length];
         foreach (var layer in layers)
         {
             geographic = Join(geographic, layer.Geographic);
-        }
-
-        var boxes = ImmutableArray.CreateBuilder<PublishedBox>(published.Length);
-        foreach (var crs in published)
-        {
-            Box? box = null;
-            foreach (var part in layers.SelectMany(layer => layer.Published).Where(part => part.Crs.Id == crs.Id))
+            foreach (var part in layer.Published)
             {
-                box = Join(box, part.Box);
+                for (var i = 0; i < boxes.Length; i++)
+                {
+                    if (published[i].Id == part.Crs.Id)
+                    {
+                        boxes[i] = Join(boxes[i], part.Box);
+                    }
+                }
             }
-
-            boxes.Add(new PublishedBox(crs, box ?? crs.AreaOfUse));
         }
-
-        return new LayerExtent(geographic ?? _world, boxes.ToImmutable());
+        return new LayerExtent(
+            geographic ?? _world,
+            [.. published.Select((crs, i) => new PublishedBox(crs, boxes[i] ?? crs.AreaOfUse))]
+        );
     }
 
     private static Box WithArea(Box box, double half, Box area)
