@@ -58,8 +58,6 @@ public sealed class OperationTests
 
     /// <summary>Delete each row with the part that builds the operation. A missing version counts as 2.0.0.</summary>
     [Theory]
-    [InlineData("DescribeFeatureType", "&VERSION=2.0.0")]
-    [InlineData("DescribeFeatureType", "")]
     [InlineData("GetFeature", "&VERSION=2.0.0")]
     [InlineData("GetFeature", "")]
     public async Task Operations_that_are_not_built_yet_say_so(string operation, string version)
@@ -83,6 +81,7 @@ public sealed class OperationTests
 
         Assert.Equal(("MissingParameterValue", "request"), (error.Code, error.Locator));
         Assert.Contains("GetCapabilities", error.Text, StringComparison.Ordinal);
+        Assert.Contains("DescribeFeatureType", error.Text, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -113,6 +112,8 @@ public sealed class OperationTests
 
     [Theory]
     [InlineData(TestServer.GetCapabilities, 200)]
+    [InlineData("REQUEST=DescribeFeatureType", 200)] // a missing version counts as 2.0.0
+    [InlineData(TestServer.DescribeFeatureType + "&TYPENAMES=nothing", 400)]
     [InlineData("REQUEST=GetCapabilities&VERSION=1.1.0", 400)]
     [InlineData("REQUEST=Transaction", 400)]
     public async Task Head_gives_the_headers_of_get_without_a_body(string query, int status)

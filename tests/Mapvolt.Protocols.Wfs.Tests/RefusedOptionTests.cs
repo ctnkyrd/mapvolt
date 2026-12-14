@@ -103,8 +103,6 @@ public sealed class RefusedOptionTests
         var all = string.Concat(_names.Select(name => $"&{name}=1")) + "&RESOLVE=all";
 
         await server.GetDocumentAsync(TestServer.GetCapabilities + all);
-        var error = await server.GetErrorAsync($"SERVICE=WFS&VERSION=2.0.0&REQUEST=DescribeFeatureType{all}");
-
-        Assert.NotEqual("OptionNotSupported", error.Code);
+        Assert.Equal(await server.GetSchemaAsync(), await server.GetSchemaAsync(all));
     }
 }
