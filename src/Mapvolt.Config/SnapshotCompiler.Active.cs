@@ -13,7 +13,17 @@ public sealed record ActiveResult(
     Snapshot Snapshot,
     ImmutableArray<string> Unchecked,
     ImmutableArray<ConfigurationError> Warnings
-);
+)
+{
+    /// <summary>The layers whose table does not fit, all of them, in the order of the document.</summary>
+    public ImmutableArray<string> Misfits { get; init; } = [];
+
+    /// <summary>
+    /// What does not fit, as <see cref="CompileResult.Errors"/> says it of a new document. <see cref="Warnings"/> has it
+    /// too, as far as its limit allows, but between harmless ones.
+    /// </summary>
+    public ImmutableArray<ConfigurationError> Errors { get; init; } = [];
+}
 
 public static partial class SnapshotCompiler
 {
@@ -21,7 +31,10 @@ public static partial class SnapshotCompiler
     /// Compiles a document that was accepted before, whatever its sources say now. It never refuses the document: a
     /// layer that cannot be drawn now is in <see cref="Snapshot.Unavailable"/>.
     /// </summary>
-    /// <param name="known">Facts by the name of the layer, of this same document.</param>
+    /// <param name="known">
+    /// Facts by the name of the layer, of this same document. Leave out a layer whose table did not fit: if its source
+    /// is silent now, it would be drawn on these facts again.
+    /// </param>
     /// <param name="ask">The names of the layers to ask for; null: all.</param>
     /// <param name="time">The clock that ends a round after 30 s; null: the one of the system.</param>
     public static async ValueTask<ActiveResult> CompileActiveAsync(
@@ -48,7 +61,19 @@ public static partial class SnapshotCompiler
         var warnings = new ErrorList();
         WarnAboutSources(model, outcomes, fates, warnings);
         var offered = CheckCrs(model, warnings);
-        return Compose(document, revision, projection, outcomes, fates, offered, warnings);
+        var result = Compose(document, revision, projection, outcomes, fates, offered, warnings);
+
+        var errors = new ErrorList();
+        foreach (var problem in fates.Where(f => f.IsMisfit).SelectMany(f => f.Problems))
+        {
+            errors.Add(problem.At, problem.Path, problem.Message);
+        }
+
+        return result with
+        {
+            Misfits = [.. layers.Where((_, i) => fates[i].IsMisfit).Select(l => l.Definition.Name)],
+            Errors = errors.ToSorted(),
+        };
     }
 
     /// <summary>
@@ -254,6 +279,8 @@ public static partial class SnapshotCompiler
     )
     {
         public bool Refuses => Use is null && Reason is null;
+
+        public bool IsMisfit => Reason == DoesNotFit;
     }
 
     private static string CannotBeRead(string source) => $"Source {source} cannot be read at the moment.";
