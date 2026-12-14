@@ -40,7 +40,13 @@ public sealed class CompilerTests
     // ---- columns ----
 
     [Theory]
-    [InlineData("    filter: { clas: x }", 8, 15, "layers.a.filter.clas", "no column \"clas\". Did you mean \"class\"")]
+    [InlineData(
+        "    filter: { clas: x }",
+        8,
+        15,
+        "layers.a.filter.clas",
+        "no column \"clas\" that the server may read. Did you mean \"class\""
+    )]
     [InlineData("    key: [lanes, nope]", 8, 18, "layers.a.key[1]", "no column \"nope\"")]
     [InlineData("    properties: [class, nope]", 8, 25, "layers.a.properties[1]", "no column \"nope\"")]
     [InlineData(
