@@ -3,7 +3,8 @@
 # Rules of this file:
 # - Only actions from GitHub itself (actions/*), each pinned by the full hash of a commit, with the version
 #   beside it. Update a hash and its version together, and read the hash from the tag in the action's repository.
-# - No secrets, and read-only access to the repository. Nothing is published or pushed anywhere.
+# - No secrets, and read-only access to the repository. Nothing is published or pushed anywhere. The release workflow
+#   (release.yml) calls this file with workflow_call, so that a release runs the same tests, and publishes in its own jobs.
 # - No text that a pull request writes (title, branch name, description) is used in a command. Pull request code
 #   runs with the read-only token only: the trigger is pull_request, never pull_request_target.
 # - The tests run on the free runners for public repositories, on x86-64 and on arm64.
@@ -18,6 +19,7 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md", LICENSE, NOTICE, .gitignore]
+  workflow_call:
 
 permissions:
   contents: read

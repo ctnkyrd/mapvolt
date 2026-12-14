@@ -6,6 +6,11 @@
 !Directory.Packages.props
 !.editorconfig
 !src/**
+!LICENSE
+!NOTICE
+!THIRD-PARTY-NOTICES.md
+!packaging/collect-licenses.sh
+!packaging/licenses/**
 
 # Build output and local files inside src
 **/bin/
