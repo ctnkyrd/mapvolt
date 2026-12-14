@@ -11,6 +11,7 @@ internal sealed class TestLease : IMemoryLease
 {
     private long _rented;
     private int _blocks;
+    private int _blocksMayStay;
 
     public long Rented => Interlocked.Read(ref _rented);
     public int Blocks => Volatile.Read(ref _blocks);
@@ -35,7 +36,18 @@ internal sealed class TestLease : IMemoryLease
         return new Block(this, bytes);
     }
 
-    public void Dispose() => Assert.Equal(0, Rented);
+    /// <summary>The source said that a call it gave up still holds blocks. They may come back after the lease is closed.</summary>
+    public bool BlocksMayStayCalled => Volatile.Read(ref _blocksMayStay) != 0;
+
+    public void BlocksMayStay() => Volatile.Write(ref _blocksMayStay, 1);
+
+    public void Dispose()
+    {
+        if (!BlocksMayStayCalled)
+        {
+            Assert.Equal(0, Rented);
+        }
+    }
 
     private sealed class Block : INativeBlock
     {

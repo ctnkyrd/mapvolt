@@ -44,6 +44,7 @@ internal sealed class MemoryLease : IMemoryLease
     private int _blocks;
     private int _unfinished; // pieces of work of this request that will still return blocks
     private bool _closed;
+    private volatile bool _blocksMayStay;
     private TaskCompletionSource? _changed;
 
     /// <summary>The caller has taken <paramref name="minimum"/> bytes from the share already.</summary>
@@ -246,6 +247,9 @@ internal sealed class MemoryLease : IMemoryLease
         }
     }
 
+    /// <inheritdoc />
+    public void BlocksMayStay() => _blocksMayStay = true;
+
     public void Dispose()
     {
         int open;
@@ -260,7 +264,7 @@ internal sealed class MemoryLease : IMemoryLease
             GiveBack(_held - _rented);
             Wake();
         }
-        if (open > 0 && _failOnOpenBlocks)
+        if (open > 0 && _failOnOpenBlocks && !_blocksMayStay)
         {
             throw new InvalidOperationException($"A lease was closed while {open} of its blocks were still rented.");
         }
