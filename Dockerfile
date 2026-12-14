@@ -1,5 +1,5 @@
 # Build:  docker buildx build --platform linux/amd64,linux/arm64 -t mapvolt .
-# Run:    docker run --rm -p 8080:8080 -v ./mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro \
+# Run:    docker run --rm -p 127.0.0.1:8080:8080 -v ./mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro \
 #           -e CITY_DB="Host=...;Username=...;Password=..." mapvolt serve --config /etc/mapvolt/mapvolt.yaml
 
 # Both images are pinned by tag and by digest of the multi-architecture index, so a build today and a build next
@@ -41,6 +41,12 @@ RUN dotnet publish src/Mapvolt.Host/Mapvolt.Host.csproj \
       --configuration Release --no-restore -p:UseAppHost=false -p:ContinuousIntegrationBuild=true \
       --output /out
 
+# The licence texts of the packages that the program holds (Skia, Npgsql, YamlDotNet and the others). The .NET runtime
+# is in the base image, which carries its own text in /usr/share/dotnet.
+COPY packaging/collect-licenses.sh packaging/collect-licenses.sh
+COPY packaging/licenses/ packaging/licenses/
+RUN packaging/collect-licenses.sh /out "${NUGET_PACKAGES:-${HOME}/.nuget/packages}" /out/licenses
+
 # ---- natives: keeps the Skia library of the target and drops the others ----
 FROM --platform=$BUILDPLATFORM ${SDK_IMAGE} AS app
 ARG TARGETARCH
@@ -53,12 +59,24 @@ RUN set -eu; \
     esac; \
     test -d "/app/runtimes/$rid/native"; \
     find /app/runtimes -mindepth 1 -maxdepth 1 ! -name "$rid" -exec rm -rf {} +; \
-    find /app -name '*.pdb' -delete
+    find /app -name '*.pdb' -delete; \
+    find /app/licenses -mindepth 1 -maxdepth 1 -name 'SkiaSharp.NativeAssets.*' ! -name 'SkiaSharp.NativeAssets.Linux.*' \
+      -exec rm -rf {} +
 
 # ---- the image ----
 FROM ${RUNTIME_IMAGE} AS final
-WORKDIR /app
+
+# Labels that never change. "source" also links the image to this repository on GitHub, which lets the release workflow
+# publish it with its own token. The release adds version, revision and created (--label), because only it knows them.
+LABEL org.opencontainers.image.title="Mapvolt" \
+      org.opencontainers.image.description="Map server for PostGIS, with WMS" \
+      org.opencontainers.image.source="https://github.com/ctnkyrd/mapvolt" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=app /app/ /app/
+COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /app/
+# WORKDIR comes after the COPY on purpose. It creates /app for the user of the base image if the folder is not there, and
+# the program could then replace its own files. Now /app belongs to root and the process of the image cannot write to it.
+WORKDIR /app
 
 # The image listens on all addresses, because a container is reached from outside by definition. A bare start
 # outside a container listens on 127.0.0.1 only (there is no login, so the address is the only guard).
