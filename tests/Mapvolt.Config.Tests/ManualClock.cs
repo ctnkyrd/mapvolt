@@ -1,6 +1,9 @@
 namespace Mapvolt.Config.Tests;
 
-/// <summary>A clock that stands still until a test moves it. Its timers fire once, inside <see cref="Advance"/>.</summary>
+/// <summary>
+/// A clock that stands still until a test moves it. Its timers fire once, inside <see cref="Advance"/>. The tests of
+/// <c>Host</c> use this file too.
+/// </summary>
 internal sealed class ManualClock : TimeProvider
 {
     private readonly Lock _lock = new();
@@ -8,6 +11,18 @@ internal sealed class ManualClock : TimeProvider
     private long _now;
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    /// <summary>For each timer that waits: the time it was set to, not what is left of it.</summary>
+    public TimeSpan[] Waits
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _due.Keys.Select(t => t.Length)];
+            }
+        }
+    }
 
     public override long GetTimestamp() => Interlocked.Read(ref _now);
 
@@ -35,6 +50,8 @@ internal sealed class ManualClock : TimeProvider
 
     private sealed class Timer(ManualClock clock, Action fire) : ITimer
     {
+        public TimeSpan Length { get; private set; }
+
         public void Fire() => fire();
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
@@ -44,6 +61,7 @@ internal sealed class ManualClock : TimeProvider
                 clock._due.Remove(this);
                 if (dueTime != Timeout.InfiniteTimeSpan)
                 {
+                    Length = dueTime;
                     clock._due[this] = clock._now + dueTime.Ticks;
                 }
             }

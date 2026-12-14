@@ -20,7 +20,10 @@ internal sealed class ServerState : ISnapshotProvider
     /// <summary>Names from the document of the sources that did not answer at their last use, in order.</summary>
     public string[] DownSources => _down.IsEmpty ? [] : [.. _down.Keys.Order(StringComparer.Ordinal)];
 
-    public bool IsDegraded => !_down.IsEmpty;
+    /// <summary>How many layers of the document cannot be drawn now.</summary>
+    public int UnavailableLayers => Current?.Unavailable.Length ?? 0;
+
+    public bool IsDegraded => !_down.IsEmpty || UnavailableLayers > 0;
 
     public string Status =>
         !IsReady ? "starting"
