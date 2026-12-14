@@ -28,6 +28,24 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         // columns are checked after it. EXPLAIN only plans, it reads no row.
         var planned = await catalog.EstimateRowsAsync(table).ConfigureAwait(false);
         CheckRights(layer, table, key, unreadable);
+        var forWfs = layer.Services.HasFlag(LayerServices.Wfs);
+        if (forWfs && !key.IsEmpty && !await catalog.HasOrderAsync(table, key).ConfigureAwait(false))
+        {
+            warnings.Add(
+                $"Key ({string.Join(", ", key)}) of {table.Schema}.{table.Name} has a column whose type has no order, "
+                    + "such as json, xml or point, so the layer cannot be offered over WFS. Name another key."
+            );
+            (key, unique) = ([], false);
+            CheckRights(layer, table, key, unreadable); // a map then reads the place of each row
+        }
+        else if (!unique && !key.IsEmpty)
+        {
+            warnings.Add(
+                $"No unique index shows that key ({string.Join(", ", key)}) is unique and never NULL"
+                    + (forWfs ? ", so pages of WFS can repeat or skip rows with equal keys." : ".")
+            );
+        }
+
         var rows =
             table.CountedRows >= 0 && table.Kind is not (TableKind.View or TableKind.Foreign)
                 ? (long)table.CountedRows
@@ -46,6 +64,21 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             );
         }
 
+        ColumnInfo[] attributes =
+        [
+            .. table.Columns.Where(c => c.Class is not (ColumnClass.Geometry or ColumnClass.Geography)),
+        ];
+        if (layer.Properties is null && forWfs)
+        {
+            foreach (var hidden in attributes.Where(c => unreadable.Contains(c.Name)))
+            {
+                warnings.Add(
+                    $"Layer {layer.Name}: the server may not read column {hidden.Name}, so WFS does not publish it. "
+                        + "Grant SELECT on it, or list the wanted columns in `properties`."
+                );
+            }
+        }
+
         // Nothing may be asked after this: the connection can be closed.
         var extent = layer.Extent ?? await FindExtentAsync(catalog, table, crs, rows, warnings).ConfigureAwait(false);
         return new LayerFacts(
@@ -57,11 +90,13 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             extent,
             PolygonsOverlap: null,
             [
-                .. table
-                    .Columns.Where(c => c.Class is not (ColumnClass.Geometry or ColumnClass.Geography))
+                .. attributes
+                    .Where(c => !unreadable.Contains(c.Name))
                     .Select(c => new AttributeColumn(c.Name, c.Attribute)),
             ],
-            warnings.ToImmutable()
+            warnings.ToImmutable(),
+            table.GeometryColumn.Name,
+            !table.GeometryColumn.Geometry.IsSingle
         );
     }
 
@@ -238,15 +273,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
                 }
             }
 
-            var unique = indexes.Any(i => i.IsUnique && i.Columns.All(layer.Key.Contains));
-            if (!unique)
-            {
-                warnings.Add(
-                    $"No unique index shows that key ({string.Join(", ", layer.Key)}) is unique and never NULL."
-                );
-            }
-
-            return (layer.Key, unique);
+            return (layer.Key, indexes.Any(i => i.IsUnique && i.Columns.All(layer.Key.Contains)));
         }
 
         var chosen = indexes.FirstOrDefault(i => i.IsUnique && i.Columns.Length > 0);
@@ -262,7 +289,8 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         return ([], false);
     }
 
-    private async Task<Box> FindExtentAsync(
+    /// <summary>Null with a warning: nobody knows it. An area that nobody measured must not look like an extent.</summary>
+    private async Task<Box?> FindExtentAsync(
         Catalog catalog,
         TableInfo table,
         Crs crs,
@@ -285,10 +313,10 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
 
         warnings.Add(
-            $"The extent of {table.Schema}.{table.Name} is not known, so the area of use of {crs.Id} is announced. "
-                + "Set extent for this layer."
+            $"The extent of {table.Schema}.{table.Name} is not known, so WMS announces the area of use of {crs.Id} and "
+                + "WFS no box. Set extent for this layer."
         );
-        return crs.AreaOfUse;
+        return null;
     }
 
     /// <summary>Null for a table with too many rows, without geometries, or too slow to read.</summary>

@@ -152,6 +152,7 @@ public sealed class SqlTests
         yield return ("catalog-indexes", CatalogSql.Indexes);
         yield return ("catalog-partition-indexes", CatalogSql.PartitionsWithSpatialIndex);
         yield return ("catalog-key-without-null", CatalogSql.HasNull(Table(), ["id", "class"]));
+        yield return ("catalog-key-order", CatalogSql.KeyOrder(Table(), ["id", "class"]));
         yield return ("catalog-rows", CatalogSql.EstimateRows(Table()));
         yield return ("catalog-srids", CatalogSql.SampleSrids(Table()));
         yield return ("catalog-unreadable-columns", CatalogSql.UnreadableColumns);
