@@ -1,6 +1,7 @@
 using System.Text;
 using System.Xml;
 using Mapvolt.Engine;
+using Microsoft.AspNetCore.Http;
 
 namespace Mapvolt.Protocols.Wfs;
 
@@ -22,7 +23,8 @@ internal sealed class WfsException(string code, string? locator, string message)
     public string? Locator { get; } = locator;
 
     /// <summary>The status of HTTP, from table D.2 of OGC 09-025r2.</summary>
-    public int Status => throw new NotImplementedException();
+    public int Status =>
+        Code == OperationProcessingFailed ? StatusCodes.Status500InternalServerError : StatusCodes.Status400BadRequest;
 }
 
 /// <summary>Errors as a client of WFS expects them. Clients search the text, so the prefix is part of the contract.</summary>
