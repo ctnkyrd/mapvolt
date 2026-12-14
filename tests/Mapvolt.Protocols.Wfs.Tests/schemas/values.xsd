@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mapvolt="urn:mapvolt:features" targetNamespace="urn:mapvolt:features" elementFormDefault="qualified" version="1.0">
+<xsd:import namespace="http://www.opengis.net/gml/3.2" schemaLocation="http://schemas.opengis.net/gml/3.2.1/gml.xsd"/>
+<xsd:complexType name="samplesType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="boolean" type="xsd:boolean" minOccurs="0"/>
+<xsd:element name="int32" type="xsd:int" minOccurs="0"/>
+<xsd:element name="int64" type="xsd:long" minOccurs="0"/>
+<xsd:element name="decimal" type="xsd:decimal" minOccurs="0"/>
+<xsd:element name="double" type="xsd:double" minOccurs="0"/>
+<xsd:element name="text" type="xsd:string" minOccurs="0"/>
+<xsd:element name="date" type="xsd:date" minOccurs="0"/>
+<xsd:element name="time" type="xsd:time" minOccurs="0"/>
+<xsd:element name="local" type="xsd:dateTime" minOccurs="0"/>
+<xsd:element name="instant" type="xsd:dateTime" minOccurs="0"/>
+<xsd:element name="duration" type="xsd:string" minOccurs="0"/>
+<xsd:element name="bytes" type="xsd:string" minOccurs="0"/>
+<xsd:element name="json" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geom" type="gml:PointPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="samples" type="mapvolt:samplesType" substitutionGroup="gml:AbstractFeature"/>
+</xsd:schema>

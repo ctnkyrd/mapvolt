@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mapvolt="urn:mapvolt:features" targetNamespace="urn:mapvolt:features" elementFormDefault="qualified" version="1.0">
+<xsd:import namespace="http://www.opengis.net/gml/3.2" schemaLocation="http://schemas.opengis.net/gml/3.2.1/gml.xsd"/>
+<xsd:complexType name="visitsType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="_x0032_nd" type="xsd:int" minOccurs="0"/>
+<xsd:element name="a_x0020_b" type="xsd:string" minOccurs="0"/>
+<xsd:element name="a_x005F_xb" type="xsd:string" minOccurs="0"/>
+<xsd:element name="a.b" type="xsd:string" minOccurs="0"/>
+<xsd:element name="İlçe" type="xsd:string" minOccurs="0"/>
+<xsd:element name="_x0001F600_" type="xsd:string" minOccurs="0"/>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="description" type="xsd:string" minOccurs="0"/>
+<xsd:element name="identifier" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geometry" type="xsd:string" minOccurs="0"/>
+<xsd:element name="İlçe_x0020_Sınırı" type="xsd:string" minOccurs="0"/>
+<xsd:element name="a_x005F_x0020_b" type="xsd:string" minOccurs="0"/>
+<xsd:element name="_x0022__x003C__x0026_" type="xsd:string" minOccurs="0"/>
+<xsd:element name="the_x0020_geom" type="gml:PointPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="visits" type="mapvolt:visitsType" substitutionGroup="gml:AbstractFeature"/>
+</xsd:schema>

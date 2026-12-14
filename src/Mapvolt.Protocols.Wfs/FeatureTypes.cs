@@ -4,11 +4,26 @@ using Mapvolt.Core;
 namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>
-/// What WFS shows of a layer. <see cref="CrsId"/> is the system of the table, or for a layer that cannot be read
-/// now the best guess (see <see cref="FeatureTypes.Visible"/>). <see cref="Geographic"/> has longitude first; null
-/// means that nobody knows it.
+/// What WFS shows of a layer. <see cref="Layer"/> is null while it cannot be read. <see cref="CrsId"/> is the system of
+/// the table, or for such a layer the best guess (see <see cref="FeatureTypes.Visible"/>). <see cref="Geographic"/> has
+/// longitude first; null means that nobody knows it. Only <see cref="FeatureTypes"/> makes one.
 /// </summary>
-internal sealed record FeatureType(LayerDefinition Definition, string CrsId, Box? Geographic, bool IsAvailable);
+internal sealed record FeatureType(LayerDefinition Definition, CompiledLayer? Layer, string CrsId, Box? Geographic)
+{
+    public bool IsAvailable => Layer is not null;
+
+    /// <summary>The published columns in the order of the schema, without the geometry. Empty if the layer is away.</summary>
+    public ImmutableArray<AttributeColumn> Columns => throw new NotImplementedException();
+
+    /// <summary>The name of the geometry column in the table. It is always the last element.</summary>
+    public string? Geometry => throw new NotImplementedException();
+
+    /// <summary>The only way from a name of a client to a column. Null: there is no such property, whatever the reason.</summary>
+    public Property? Find(string name) => throw new NotImplementedException();
+}
+
+/// <summary>The name is that of the table. Type null: the geometry.</summary>
+internal readonly record struct Property(string Name, AttributeType? Type);
 
 /// <summary>
 /// The only way from a name to a layer and the only list of layers that WFS offers. Every operation uses these two,
@@ -63,16 +78,16 @@ internal static class FeatureTypes
         IsWfs(layer.Definition) && !layer.Facts.Key.IsDefaultOrEmpty
             ? new(
                 layer.Definition,
+                layer,
                 layer.Facts.Crs.Id,
-                layer.Facts.Extent is null ? null : layer.Extent.Geographic,
-                IsAvailable: true
+                layer.Facts.Extent is null ? null : layer.Extent.Geographic
             )
             : null;
 
     /// <summary>The same for a layer that cannot be read now. Nobody knows its key, so it stays in the list.</summary>
     private static FeatureType? Offer(UnavailableLayer layer, ServerSettings server) =>
         IsWfs(layer.Definition)
-            ? new(layer.Definition, GuessCrs(layer.Definition, server), layer.Extent?.Geographic, IsAvailable: false)
+            ? new(layer.Definition, Layer: null, GuessCrs(layer.Definition, server), layer.Extent?.Geographic)
             : null;
 
     /// <summary>The system of the document if WFS offers it for every layer: the two defaults and server.crs.</summary>

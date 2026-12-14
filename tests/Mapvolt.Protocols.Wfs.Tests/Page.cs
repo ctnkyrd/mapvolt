@@ -86,6 +86,6 @@ internal sealed record Page(PageLayout Layout, Row[] Rows, bool More = false)
         }
     }
 
-    public static string Stored(string file) =>
-        Text(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "pages", file)));
+    public static string Stored(string file, string folder = "pages") =>
+        Text(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, folder, file)));
 }
