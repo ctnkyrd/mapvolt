@@ -9,6 +9,7 @@ using Mapvolt.Protocols.Wms;
 using Mapvolt.Render;
 using Mapvolt.Sources.PostGis;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -71,7 +72,13 @@ public static class MapvoltHost
         ThreadPool.SetMinThreads(Math.Max(workers, slots.MinThreads), Math.Max(io, slots.MinThreads));
 
         var builder = WebApplication.CreateSlimBuilder(
-            new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory }
+            // The name is fixed: in Development the framework answers a failed request with a page that holds the stack
+            // trace, the query and every header. Nothing of ours reads the name.
+            new WebApplicationOptions
+            {
+                ContentRootPath = AppContext.BaseDirectory,
+                EnvironmentName = Environments.Production,
+            }
         );
         builder.WebHost.UseUrls(line.ListenUrl);
         builder.WebHost.ConfigureKestrel(Kestrel);
@@ -82,6 +89,12 @@ public static class MapvoltHost
                     sockets.CreateBoundListenSocket = endpoint =>
                         ListenSocket.Create(endpoint, loggers.CreateLogger(typeof(ListenSocket).FullName!))
             );
+        // ASPNETCORE_FORWARDEDHEADERS_ENABLED makes the framework take the sender and the host from any client. The
+        // trusted proxies of the document are the only judge (PublicAddress), so no variable may switch this on.
+        // PostConfigure runs after every other setting, from whatever source.
+        builder.Services.PostConfigure<ForwardedHeadersOptions>(options =>
+            options.ForwardedHeaders = ForwardedHeaders.None
+        );
         builder.Logging.ClearProviders();
         builder.Logging.AddFilter("Microsoft", LogLevel.Warning).AddFilter("System", LogLevel.Warning);
         // No access log at the default level: it would hold every query string. Start and stop messages stay.

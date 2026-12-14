@@ -73,6 +73,8 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
     /// <summary>The category of the one line that is not value-filtered: the open addresses.</summary>
     public const string ListeningCategory = "Mapvolt.Host.Listening";
 
+    private const string FrameworkCategory = "Microsoft.AspNetCore";
+
     private static bool IsOurs(string category) => category == ListeningCategory;
 
     // The loopback addresses are no secret. Every other address that a driver names stays masked.
@@ -117,7 +119,11 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+        // Below Warning the framework writes the path, the query, the request line or a header of a request. This
+        // holds whatever the filters of the environment say, because a key may come in a query one day.
+        public bool IsEnabled(LogLevel logLevel) =>
+            logLevel != LogLevel.None
+            && (logLevel >= LogLevel.Warning || !category.StartsWith(FrameworkCategory, StringComparison.Ordinal));
 
         public void Log<TState>(
             LogLevel logLevel,
