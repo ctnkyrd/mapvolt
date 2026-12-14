@@ -104,7 +104,7 @@ public sealed class ErrorTableTests
             { "cors:", "  cors: [\"*\", \"https://a.org\"]", 9, "server.cors", "allows every origin" },
             { "crs:", "  crs: [\"EPSG\"]", 9, "server.crs[0]", "not a coordinate system" },
             // wfs, limits
-            { "namespace:", "  namespace: a b", 14, "wfs.namespace", "not an absolute address" },
+            { "namespace:", "  namespace: a b", 14, "wfs.namespace", "cannot be a namespace" },
             { "namespace:", "  namespce: https://a.org", 3, "wfs.namespce", "Did you mean \"namespace\"" },
             { "deadline:", "  deadline: soon", 13, "limits.deadline", "not a usable duration" },
             { "deadline:", "  deadline: 10", 13, "limits.deadline", "not a usable duration" },
