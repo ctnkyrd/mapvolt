@@ -127,10 +127,10 @@ public sealed class UnavailableLayerCapabilitiesTests
         await CheckCacheAsync(Full().Without(_all), "no-store");
     }
 
-    /// <summary>Decided on 14 December 2026: an unknown extent counts, also that of a layer that can be drawn.</summary>
+    /// <summary>An empty table has no extent, and that stays so while the server runs. It is no outage.</summary>
     [Fact]
-    public Task An_unknown_extent_of_a_layer_that_can_be_drawn_counts_too() =>
-        CheckCacheAsync(Samples.Snapshot(null, Samples.Layer("odd", FakeProjection.Tm30, null, "a")), "no-store");
+    public Task An_unknown_extent_of_a_layer_that_can_be_drawn_does_not_count() =>
+        CheckCacheAsync(Samples.Snapshot(null, Samples.Layer("odd", FakeProjection.Tm30, null, "a")), Normal);
 
     /// <summary>Decided on 14 December 2026: a layer only for WFS does not count, the document does not show it.</summary>
     [Fact]

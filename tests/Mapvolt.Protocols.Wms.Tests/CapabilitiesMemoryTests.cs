@@ -87,7 +87,7 @@ public sealed class CapabilitiesMemoryTests(ITestOutputHelper output)
 
             var growth = Growth(server, before, document, $"{Clients} clients that do not read");
 
-            Assert.InRange(growth, -1, 5);
+            Assert.True(growth <= 5, $"{growth:0.00} documents are held."); // a fall comes from earlier tests
         }
         finally
         {
@@ -97,7 +97,9 @@ public sealed class CapabilitiesMemoryTests(ITestOutputHelper output)
 
     /// <summary>
     /// The small things count too: what is kept for an address may be less than a document. So the limit is 500 bytes
-    /// per host. The client reads in small pieces, because large buffers of its own would hide the server.
+    /// per host. The client reads in small pieces, because large buffers of its own would hide the server. Buffers that
+    /// earlier tests left in the shared pool are let go at any moment, and a fall would hide a growth. So there are two
+    /// rounds, and the larger growth counts.
     /// </summary>
     [Theory]
     [InlineData("1.3.0"), InlineData("1.1.1")]
@@ -107,13 +109,17 @@ public sealed class CapabilitiesMemoryTests(ITestOutputHelper output)
         await using var server = TestServer.Start();
         server.Snapshots.Current = Large(50);
         await AskAllAsync("warm"); // connections and pools of buffers
-        server.Snapshots.Current = Large(50); // and nothing is kept of the first round
-        var document = await LengthAsync(server, version);
-        var before = Held(server);
 
-        await AskAllAsync("host");
-
-        Assert.InRange(Growth(server, before, document, $"{Hosts} hosts") * document / Hosts, -500, 500);
+        var most = double.MinValue;
+        foreach (var round in new[] { "first", "second" })
+        {
+            server.Snapshots.Current = Large(50); // nothing is kept of the round before
+            var document = await LengthAsync(server, version);
+            var before = Held(server);
+            await AskAllAsync(round);
+            most = Math.Max(most, Growth(server, before, document, $"{Hosts} hosts, {round} round") * document / Hosts);
+        }
+        Assert.True(most <= 500, $"{most:0} bytes are kept per host.");
 
         Task AskAllAsync(string name) =>
             Parallel.ForEachAsync(
