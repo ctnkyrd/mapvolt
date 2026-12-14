@@ -21,7 +21,9 @@ and their `copyright` files in `/usr/share/doc`.
 files of every package and runtime pack that it contains, one folder for each. The container image holds the same for
 the packages in `/app/licenses/`. `packaging/collect-licenses.sh` copies them from the packages that were published,
 so a package that is updated brings its own text. Npgsql and YamlDotNet put no text in their packages, so the
-repository holds theirs in `packaging/licenses/`. Update that text when the package changes its licence.
+repository holds theirs in `packaging/licenses/`, in a file named for the package and its version
+(`Npgsql-10.0.4.txt`). The script stops when the published version has no such file. Then read the licence of the new
+version, and rename the file (same text) or replace it (new text).
 
 The tests use further tools, which are installed by whoever runs them and are never part of a build:
 xunit.v3, csharpier, and the packages in the lock files of `tests/clients`.
