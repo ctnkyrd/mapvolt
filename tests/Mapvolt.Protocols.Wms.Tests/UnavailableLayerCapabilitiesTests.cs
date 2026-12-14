@@ -103,7 +103,10 @@ public sealed class UnavailableLayerCapabilitiesTests
 
     // ---- Cache-Control: QGIS keeps a document without an expiry date for 24 hours ----
 
-    private static async Task CheckCacheAsync(Snapshot snapshot, string? expected)
+    /// <summary>Without <c>server.public_url</c> the addresses come from the request, so only the client may keep them.</summary>
+    private const string Normal = "private, max-age=60";
+
+    private static async Task CheckCacheAsync(Snapshot snapshot, string expected)
     {
         await using var server = TestServer.Start();
         server.Snapshots.Current = snapshot;
@@ -111,14 +114,14 @@ public sealed class UnavailableLayerCapabilitiesTests
         {
             using var response = await server.GetAsync(Capabilities(query));
             Assert.Equal(200, (int)response.StatusCode);
-            Assert.Equal(expected, response.Headers.CacheControl?.ToString());
+            TestServer.AssertCache(expected, response);
         }
     }
 
     [Fact]
     public async Task During_an_outage_nobody_keeps_the_document()
     {
-        await CheckCacheAsync(Full(), null);
+        await CheckCacheAsync(Full(), Normal);
         await CheckCacheAsync(Full().Without(["lakes"]), "no-store");
         await CheckCacheAsync(Full().Without(["lakes"], extentKnown: false), "no-store");
         await CheckCacheAsync(Full().Without(_all), "no-store");
@@ -132,7 +135,7 @@ public sealed class UnavailableLayerCapabilitiesTests
     /// <summary>Decided on 14 December 2026: a layer only for WFS does not count, the document does not show it.</summary>
     [Fact]
     public Task A_layer_without_wms_does_not_count() =>
-        CheckCacheAsync(Full().Without(["offices"], extentKnown: false), null);
+        CheckCacheAsync(Full().Without(["offices"], extentKnown: false), Normal);
 
     /// <summary>The revision stays the same when a layer is lost or comes back. Only the snapshot is another one.</summary>
     [Theory]
@@ -148,7 +151,7 @@ public sealed class UnavailableLayerCapabilitiesTests
             using var capabilities = await server.GetAsync(Capabilities(version));
             using var map = await server.GetAsync(Map(version, "parcels,lakes"));
             var outage = !snapshot.Unavailable.IsEmpty;
-            Assert.Equal(outage ? "no-store" : null, capabilities.Headers.CacheControl?.ToString());
+            TestServer.AssertCache(outage ? "no-store" : Normal, capabilities);
             Assert.Equal("17", capabilities.Headers.GetValues("Mapvolt-Revision").Single());
             Assert.Equal(outage ? 503 : 200, (int)map.StatusCode);
             documents.Add(await capabilities.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));

@@ -52,7 +52,8 @@ public sealed class UnavailableLayerCasesTests
                 var revision = int.Parse(response.Headers.GetValues("Mapvolt-Revision").Single());
                 var outage = revision % 2 == 1;
 
-                Assert.Equal(outage ? "no-store" : null, response.Headers.CacheControl?.ToString());
+                var normal = isMap ? null : "private, max-age=60";
+                TestServer.AssertCache(outage ? "no-store" : normal, response);
                 Assert.Equal(outage && isMap ? 503 : 200, (int)response.StatusCode);
                 if (outage || !isMap)
                 {
@@ -94,6 +95,6 @@ public sealed class UnavailableLayerCasesTests
 
         server.Snapshots.Current = Samples.Snapshot(); // "hidden" has no extent
         using var response = await server.GetAsync(Capabilities("1.3.0"));
-        Assert.Null(response.Headers.CacheControl);
+        TestServer.AssertCache("private, max-age=60", response);
     }
 }
