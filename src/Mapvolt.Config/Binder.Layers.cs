@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Mapvolt.Core;
 
@@ -157,7 +158,8 @@ internal sealed partial class Binder
             properties,
             refresh,
             overview,
-            finest
+            finest,
+            FrozenDictionary<string, LayerRights>.Empty // stub of the acceptance tests of part A1
         );
         return new LayerModel(definition, at, styles, [.. uses]);
     }

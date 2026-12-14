@@ -18,6 +18,8 @@ public sealed record Snapshot(
     /// are in neither list above, so code that draws never meets a layer without facts.
     /// </summary>
     public ImmutableArray<UnavailableLayer> Unavailable { get; init; } = [];
+
+    public FrozenSet<string> Clients { get; init; } = [];
 }
 
 /// <summary>

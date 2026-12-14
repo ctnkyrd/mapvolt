@@ -113,7 +113,8 @@ internal sealed class Flat
             properties,
             refresh,
             overview,
-            finest
+            finest,
+            _ // stub of the acceptance tests of part A1: the access
         ) = layer;
         var f = new Flat();
         f.Put("title", title == name ? null : Show.Quote(title)); // the reader fills in the name
