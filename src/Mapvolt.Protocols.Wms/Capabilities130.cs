@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Xml;
 using Mapvolt.Core;
+using Mapvolt.Engine;
 
 namespace Mapvolt.Protocols.Wms;
 

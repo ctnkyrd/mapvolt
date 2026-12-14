@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Mapvolt.Core;
+using Mapvolt.Engine;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Mapvolt.Protocols.Wms;

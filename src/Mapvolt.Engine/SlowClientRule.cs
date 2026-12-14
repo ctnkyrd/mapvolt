@@ -1,4 +1,4 @@
-namespace Mapvolt.Protocols.Wms;
+namespace Mapvolt.Engine;
 
 /// <summary>
 /// When a client that takes its answer too slowly is disconnected. An answer holds memory until it is sent, so

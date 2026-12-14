@@ -1,4 +1,5 @@
 using Mapvolt.Core;
+using Mapvolt.Engine;
 using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wms.Tests;

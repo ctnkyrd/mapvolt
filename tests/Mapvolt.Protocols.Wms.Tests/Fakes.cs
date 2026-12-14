@@ -92,6 +92,16 @@ internal sealed class FakeRenderer : IMapRenderer
     public int DisposedMaps { get; set; }
     public Func<CancellationToken, Task>? Before { get; set; }
 
+    /// <summary>A client has the last byte a moment before the server gives the map back, so a test has to wait.</summary>
+    public async Task GivesBackAsync(int maps)
+    {
+        for (var i = 0; DisposedMaps < maps && i < 500; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        Assert.Equal(maps, DisposedMaps);
+    }
+
     /// <summary>Throws after the first bytes have been sent.</summary>
     public bool BreakWhileSending { get; set; }
 

@@ -40,7 +40,7 @@ public sealed class GetMapTests
             @"^parse;dur=[0-9.]+, fetch;dur=2\.5, draw;dur=1234\.568, rows;desc=""7""$",
             response.Headers.GetValues("Server-Timing").Single()
         );
-        Assert.Equal(1, server.Renderer.DisposedMaps);
+        await server.Renderer.GivesBackAsync(1);
     }
 
     [Fact]

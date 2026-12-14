@@ -52,14 +52,30 @@ public sealed class CancelTests
             var painter = new SkiaRasterizer().Begin(slot, FakePicture.White(Side, Side), style, true, new FakeLease())
         )
         {
-            stop.CancelAfter(30);
-            var clock = Stopwatch.StartNew();
-            Assert.Throws<OperationCanceledException>(() =>
-                painter.Draw(slot, [batch], items, DrawPass.Main, stop.Token)
-            );
+            // A thread of its own: a timer needs the thread pool, and other tests can keep that busy for a second.
+            var cancelled = 0L;
+            var canceller = new Thread(() =>
+            {
+                Thread.Sleep(30);
+                cancelled = Stopwatch.GetTimestamp();
+                stop.Cancel();
+            });
+            canceller.Start();
+            long ended;
+            try
+            {
+                Assert.Throws<OperationCanceledException>(() =>
+                    painter.Draw(slot, [batch], items, DrawPass.Main, stop.Token)
+                );
+                ended = Stopwatch.GetTimestamp();
+            }
+            finally
+            {
+                canceller.Join(); // it uses the source, which must not be disposed before
+            }
 
             // Some 20 ms in Release. Much more here, because the machine may be busy with other tests.
-            Assert.InRange(clock.ElapsedMilliseconds, 0, 1_000);
+            Assert.InRange(Stopwatch.GetElapsedTime(cancelled, ended).TotalMilliseconds, 0, 1_000);
         }
 
         // What the cancelled call left in the slot must not show in the next map.

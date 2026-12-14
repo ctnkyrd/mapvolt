@@ -50,12 +50,14 @@ public sealed class AdmissionTests(ITestOutputHelper output)
         var heavy = scene.Guest("heavy", Large, Short).Hold().Arrive();
         await heavy.QuarterIsOverAsync();
 
-        var small = scene.Guest("small", Small).Arrive();
+        // Both are held: a map that reads and draws takes and returns memory, so the sum would depend on the moment.
+        var small = scene.Guest("small", Small).Hold().Arrive();
 
         Assert.Equal(10_000_000, scene.Held); // it fits, and waits
         other.Dispose();
         Assert.Equal(AtTheStart(Large) + AtTheStart(Small), scene.Held); // now there is room for both
         await heavy.GetsInAsync();
+        small.Go();
         await small.PictureAsync();
         heavy.Go();
         await heavy.PictureAsync();

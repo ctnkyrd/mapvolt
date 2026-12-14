@@ -1,10 +1,10 @@
 using System.Text;
 using System.Xml;
 
-namespace Mapvolt.Protocols.Wms;
+namespace Mapvolt.Engine;
 
 /// <summary>Makes foreign text safe to show in an answer.</summary>
-internal static class RequestText
+public static class RequestText
 {
     private const int ShownLength = 40;
 
