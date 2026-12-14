@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","numberReturned":2,"timeStamp":"2026-12-14T09:30:00Z","links":[{"rel":"next","type":"application/geo+json","href":"https://maps.example/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=mapvolt:parcels&COUNT=2&STARTINDEX=2"}],"features":[
+{"type":"Feature","id":"parcels.1","geometry":{"type":"Polygon","coordinates":[[[32.25,39.5],[32.5,39.5],[32.5,39.75],[32.25,39.5]]]},"properties":{"id":1,"2nd":"a < b"}},
+{"type":"Feature","id":"parcels.2","geometry":null,"properties":{"id":2,"2nd":null}}
+]}

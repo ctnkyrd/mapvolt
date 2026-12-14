@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","numberMatched":2,"numberReturned":2,"timeStamp":"2026-12-14T09:30:00Z","links":[],"features":[
+{"type":"Feature","id":"visits.1_x002E_10.2026-12-03_x0020_22_x003A_05_x003A_09","geometry":{"type":"Point","coordinates":[32.5,39.25]},"properties":{"2nd":1,"a b":"2","a_xb":"3","a.b":"4","İlçe":"5","😀":"6","name":"7","description":"8","identifier":"9","geometry":"10"}},
+{"type":"Feature","id":"visits.-5.","geometry":{"type":"Point","coordinates":[33,40]},"properties":{"2nd":2,"a b":null,"a_xb":null,"a.b":null,"İlçe":null,"😀":null,"name":null,"description":null,"identifier":null,"geometry":null}}
+]}

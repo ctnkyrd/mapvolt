@@ -1,0 +1,3 @@
+{"type":"FeatureCollection","numberMatched":1,"numberReturned":1,"timeStamp":"2026-12-14T09:30:00Z","links":[],"crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::5254"}},"features":[
+{"type":"Feature","id":"places.1","geometry":{"type":"Point","coordinates":[512345.6789,4376543.21]},"properties":{"name":"Ankara"}}
+]}

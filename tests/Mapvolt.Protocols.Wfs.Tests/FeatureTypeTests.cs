@@ -170,6 +170,19 @@ public sealed class FeatureTypeTests
         Assert.Equal(others, OtherCrsOf(type));
     }
 
+    /// <summary>No table has this system today: PostGIS counts by numbers. Its name is known all the same.</summary>
+    [Fact]
+    public async Task A_table_in_CRS_84_has_the_name_of_that_system_and_has_it_once()
+    {
+        await using var server = TestServer.Start();
+
+        var root = await server.GetCapabilitiesAsync(Samples.Snapshot(null, Samples.Layer("a", GeometryPages.Crs84)));
+
+        var type = TypeOf(root, "a");
+        Assert.Equal(Crs84, type.Element(WfsNs + "DefaultCRS")!.Value);
+        Assert.Equal([Urn3857, Urn4326], OtherCrsOf(type));
+    }
+
     /// <summary>Sorted: no rule says in which order they stand.</summary>
     private static IEnumerable<string> OtherCrsOf(XElement type) =>
         type.Elements(WfsNs + "OtherCRS").Select(crs => crs.Value).Order(StringComparer.Ordinal);

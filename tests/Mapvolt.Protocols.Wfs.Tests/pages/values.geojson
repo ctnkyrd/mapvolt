@@ -1,0 +1,8 @@
+{"type":"FeatureCollection","numberMatched":5,"numberReturned":5,"timeStamp":"2026-12-14T09:30:00Z","links":[],"features":[
+{"type":"Feature","id":"samples.1","geometry":{"type":"Point","coordinates":[32.5,39.25]},"properties":{"boolean":true,"int32":-2147483648,"int64":9223372036854775807,"decimal":1234567890123456.00000001,"double":1.6777216e+07,"text":"Ağrı & \"Van\" <1> ]]> 🗺","date":"12026-01-01","time":"23:59:59.999999","local":"2026-12-14T09:30:00.5","instant":"2026-12-14T09:30:00Z","duration":"P1Y2M3DT4H5M6S","bytes":"3q2+7w==","json":{"a": [1, 2.50],
+ "b": "x < y"}}},
+{"type":"Feature","id":"samples.2","geometry":null,"properties":{"boolean":null,"int32":null,"int64":null,"decimal":null,"double":null,"text":null,"date":null,"time":null,"local":null,"instant":null,"duration":null,"bytes":null,"json":null}},
+{"type":"Feature","id":"samples.3","geometry":null,"properties":{"boolean":null,"int32":null,"int64":null,"decimal":null,"double":null,"text":null,"date":null,"time":null,"local":null,"instant":null,"duration":null,"bytes":null,"json":null}},
+{"type":"Feature","id":"samples.4","geometry":null,"properties":{"boolean":null,"int32":null,"int64":null,"decimal":null,"double":null,"text":null,"date":null,"time":null,"local":null,"instant":null,"duration":null,"bytes":null,"json":null}},
+{"type":"Feature","id":"samples.5","geometry":null,"properties":{"boolean":null,"int32":null,"int64":null,"decimal":null,"double":null,"text":null,"date":null,"time":null,"local":null,"instant":null,"duration":null,"bytes":null,"json":null}}
+]}

@@ -1,0 +1,9 @@
+{"type":"FeatureCollection","numberMatched":7,"numberReturned":7,"timeStamp":"2026-12-14T09:30:00Z","links":[],"crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::3857"}},"features":[
+{"type":"Feature","id":"shapes.1","geometry":{"type":"Point","coordinates":[3590000.5,4790000.25]},"properties":{"kind":"point"}},
+{"type":"Feature","id":"shapes.2","geometry":{"type":"LineString","coordinates":[[0,0],[10,20],[30,20]]},"properties":{"kind":"line"}},
+{"type":"Feature","id":"shapes.3","geometry":{"type":"Polygon","coordinates":[[[0,0],[10,0],[10,10],[0,10],[0,0]],[[2,2],[2,4],[4,4],[4,2],[2,2]]]},"properties":{"kind":"polygon with a hole"}},
+{"type":"Feature","id":"shapes.4","geometry":{"type":"MultiPoint","coordinates":[[1,2],[3,4]]},"properties":{"kind":"two points"}},
+{"type":"Feature","id":"shapes.5","geometry":{"type":"MultiLineString","coordinates":[[[0,0],[5,6]],[[10,0],[10,5],[15,5]]]},"properties":{"kind":"two lines"}},
+{"type":"Feature","id":"shapes.6","geometry":{"type":"MultiPolygon","coordinates":[[[[20,0],[30,0],[30,10],[20,0]]],[[[40,0],[60,0],[60,20],[40,20],[40,0]],[[45,5],[45,10],[50,10],[45,5]]]]},"properties":{"kind":"two polygons"}},
+{"type":"Feature","id":"shapes.7","geometry":null,"properties":{"kind":"nothing"}}
+]}

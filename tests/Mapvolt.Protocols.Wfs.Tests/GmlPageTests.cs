@@ -161,4 +161,17 @@ public sealed class GmlPageTests
             Assert.Throws<OperationCanceledException>(() => Create(page.Layout).WriteHead(0, false, closed))
         );
     }
+
+    /// <summary>No projection should give such a number. If one does, no page is better than a wrong place.</summary>
+    [Theory]
+    [InlineData("EPSG:4326", "NaN 1")]
+    [InlineData("EPSG:4326", "1 Infinity")]
+    [InlineData("EPSG:3857", "-Infinity 1")]
+    public void A_projected_number_without_a_place_is_an_error(string crs, string position)
+    {
+        var page = GeometryPages.Projected(crs, position);
+
+        Assert.ThrowsAny<Exception>(() => page.Write(Create));
+        Assert.ThrowsAny<Exception>(() => page.Write(layout => new GeoJsonWriter(layout)));
+    }
 }

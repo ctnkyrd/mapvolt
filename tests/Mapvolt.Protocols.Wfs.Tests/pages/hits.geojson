@@ -1,0 +1,2 @@
+{"type":"FeatureCollection","numberMatched":3000000000,"numberReturned":0,"timeStamp":"2026-12-14T09:30:00Z","links":[{"rel":"next","type":"application/geo+json","href":"https://maps.example/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=mapvolt:parcels&COUNT=2&STARTINDEX=5"}],"features":[
+]}
