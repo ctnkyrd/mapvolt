@@ -9,7 +9,7 @@ namespace Mapvolt.Sources.PostGis.Queries;
 
 /// <summary>
 /// One request: a single batch on a single connection, read row by row and handed out in chunks. Holds no CPU
-/// slot. Columns are read in the order of the statement, so a large geometry never lies in managed memory.
+/// slot. Columns are read in the order of the statement, so a large geometry or text never lies in managed memory.
 /// </summary>
 internal sealed class ReadSession(
     Database database,
@@ -54,6 +54,11 @@ internal sealed class ReadSession(
     private int _rows;
     private int _bytes;
 
+    // Only for features. The length of a text is known when its turn comes, so a row can turn out too large for the
+    // chunk after it was read. It then waits in the staging, behind the rows of the chunk, and begins the next one.
+    private TextStaging? _texts;
+    private bool _rowWaits;
+
     /// <summary>Null after the last chunk of the last layer.</summary>
     public async ValueTask<RawChunk?> NextAsync()
     {
@@ -83,7 +88,8 @@ internal sealed class ReadSession(
         }
         catch (Exception error) when (Database.IsDriverError(error))
         {
-            throw database.Translate(error, queries[Math.Min(_layer, queries.Count - 1)].Layer.Definition.Name);
+            var query = queries[Math.Min(_layer, queries.Count - 1)];
+            throw database.Translate(error, query.Layer.Definition.Name, query.Purpose);
         }
     }
 
@@ -156,6 +162,8 @@ internal sealed class ReadSession(
     {
         _staging?.Dispose();
         _staging = null;
+        _texts?.Dispose();
+        _texts = null;
         if (_copy is not null)
         {
             ArrayPool<byte>.Shared.Return(_copy);
@@ -179,7 +187,7 @@ internal sealed class ReadSession(
 
     private async ValueTask StartAsync()
     {
-        if (!queries.Any(MapQuery.HasActiveRule))
+        if (!queries.Any(query => query.Purpose != QueryPurpose.Map || MapQuery.HasActiveRule(query)))
         {
             _statements = new MapQuery?[queries.Count];
             return;
@@ -234,14 +242,23 @@ internal sealed class ReadSession(
             _layerOpen = true;
         }
 
-        (_rows, _bytes, _offsets[0]) = (0, 0, 0);
+        StartChunk();
         while (_hasRow && _rows < ChunkRows)
         {
+            if (_rowWaits)
+            {
+                _rowWaits = false;
+                _offsets[++_rows] = _bytes;
+                _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
+                continue;
+            }
+
             if (!_geometryKnown)
             {
-                _geometry = await reader.IsDBNullAsync(0, _driver.Token).ConfigureAwait(false)
-                    ? null
-                    : reader.GetStream(0);
+                _geometry =
+                    !statement.HasGeometry || await reader.IsDBNullAsync(0, _driver.Token).ConfigureAwait(false)
+                        ? null
+                        : reader.GetStream(0);
                 _geometryKnown = true;
             }
 
@@ -255,7 +272,7 @@ internal sealed class ReadSession(
                 );
             }
 
-            if (_rows > 0 && _bytes + length > ChunkBytes)
+            if (_rows > 0 && length + _bytes + TextBytes > ChunkBytes)
             {
                 break;
             }
@@ -274,9 +291,23 @@ internal sealed class ReadSession(
             }
 
             _geometryKnown = false;
-            _rules[_rows] = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
-            _keys[_rows] = await ReadKeyAsync(reader, statement, _staging, _offsets[_rows], (int)length)
-                .ConfigureAwait(false);
+            if (statement.TextColumns > 0)
+            {
+                _rules[_rows] = await ReadTextsAsync(reader, statement, _rows).ConfigureAwait(false);
+                _keys[_rows] = default; // the rows come in their order
+                if (_rows > 0 && _bytes + (long)TextBytes > ChunkBytes)
+                {
+                    _rowWaits = true;
+                    break;
+                }
+            }
+            else
+            {
+                _rules[_rows] = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
+                _keys[_rows] = await ReadKeyAsync(reader, statement, _staging, _offsets[_rows], (int)length)
+                    .ConfigureAwait(false);
+            }
+
             _offsets[++_rows] = _bytes;
             _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
         }
@@ -295,31 +326,99 @@ internal sealed class ReadSession(
             .ConfigureAwait(false);
     }
 
+    private int TextBytes => _texts?.Bytes ?? 0;
+
+    private void StartChunk()
+    {
+        var start = _rowWaits ? _offsets[_rows] : _bytes;
+        if (_rowWaits)
+        {
+            _staging?.Span[start.._bytes].CopyTo(_staging.Span);
+            _rules[0] = _rules[_rows];
+            _texts!.KeepFrom(_rows);
+        }
+        else
+        {
+            _texts?.Clear();
+        }
+
+        (_rows, _bytes, _offsets[0]) = (0, _bytes - start, 0);
+    }
+
+    /// <summary>
+    /// The values of one feature. Returns what stands instead of a rule: the second column tells a surface, whose
+    /// geometry the statement left out, from a row without a geometry.
+    /// </summary>
+    private async ValueTask<int> ReadTextsAsync(NpgsqlDataReader reader, MapQuery statement, int row)
+    {
+        var isSurface =
+            statement.HasGeometry
+            && _geometry is null
+            && Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false)) != 0;
+        var first = statement.HasGeometry ? 2 : 0;
+        var texts = _texts ??= new TextStaging(ChunkRows, ChunkBytes, RentTextsAsync);
+        await texts.StartRowAsync(row, statement.TextColumns).ConfigureAwait(false);
+        for (var column = 0; column < statement.TextColumns; column++)
+        {
+            if (await reader.IsDBNullAsync(first + column, _driver.Token).ConfigureAwait(false))
+            {
+                texts.EndColumn(column, isNull: true);
+                continue;
+            }
+
+            var text = reader.GetStream(first + column);
+            var length = (int)text.Length; // PostgreSQL has no value above 1 GB
+            var at = texts.Bytes;
+            await texts.AddAsync(length).ConfigureAwait(false);
+            texts.EndColumn(column, isNull: false);
+            await CopyAsync(text, length, texts.Block, at).ConfigureAwait(false);
+        }
+
+        return isSurface ? PostGisChunk.Surface : 0;
+    }
+
+    private ValueTask<INativeBlock> RentTextsAsync(long bytes) =>
+        bytes <= int.MaxValue
+            ? RentAsync((int)bytes)
+            : throw new MapvoltException(
+                ErrorKind.LimitReached,
+                $"Layer {queries[_layer].Layer.Definition.Name}: the values of one feature have more than 2,048 MB. "
+                    + "Ask for fewer columns with PROPERTYNAME."
+            );
+
     /// <summary>One geometry above 1 MB: written straight into its own chunk, so it exists only once.</summary>
     private async ValueTask<RawChunk> ReadLargeAsync(NpgsqlDataReader reader, MapQuery statement, int length)
     {
-        var block = await RentAsync((int)PostGisChunk.Size(1, length)).ConfigureAwait(false);
+        var hasTexts = statement.TextColumns > 0;
+        var block = await RentAsync((int)PostGisChunk.Size(1, length, hasTexts)).ConfigureAwait(false);
         try
         {
-            var at = PostGisChunk.DataAt(1);
+            var at = PostGisChunk.DataAt(1, hasTexts);
             await CopyAsync(_geometry!, length, block, at).ConfigureAwait(false);
             _geometryKnown = false;
-            var rule = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
-            var key = await ReadKeyAsync(reader, statement, block, at, length).ConfigureAwait(false);
+            var rule = hasTexts
+                ? await ReadTextsAsync(reader, statement, 0).ConfigureAwait(false)
+                : (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
+            var key = hasTexts
+                ? default
+                : await ReadKeyAsync(reader, statement, block, at, length).ConfigureAwait(false);
             _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
-            var chunk = new PostGisChunk(block, length)
+            // Last of all: nothing that can fail stands between this block and the chunk that returns it.
+            var texts = hasTexts ? await _texts!.TakeAsync(_texts.Bytes).ConfigureAwait(false) : null;
+            var chunk = new PostGisChunk(block, length, texts, statement.TextColumns)
             {
                 Layer = _layer,
                 Sequence = _sequence++,
                 Count = 1,
                 IsLast = !_hasRow,
                 Encoding = statement.Encoding,
-                NullIsSkipped = true,
+                NullIsSkipped = !hasTexts,
             };
             chunk.WriteKeys[0] = key;
             chunk.WriteOffsets[0] = 0;
             chunk.WriteOffsets[1] = length;
             chunk.WriteRules[0] = rule;
+            chunk.WriteTextStarts.Clear(); // the only record starts at 0
             return chunk;
         }
         catch
@@ -363,20 +462,42 @@ internal sealed class ReadSession(
 
     private async ValueTask<RawChunk> CloseChunkAsync(MapQuery statement, bool isLast)
     {
-        var size = (int)PostGisChunk.Size(_rows, _bytes);
-        var chunk = new PostGisChunk(await RentAsync(size).ConfigureAwait(false), _bytes)
+        var bytes = _offsets[_rows]; // without the row that waits
+        var hasTexts = statement.TextColumns > 0;
+        var block = await RentAsync((int)PostGisChunk.Size(_rows, bytes, hasTexts)).ConfigureAwait(false);
+        INativeBlock? texts = null;
+        if (hasTexts)
+        {
+            try
+            {
+                var end = _rowWaits ? _texts!.Starts[_rows] : _texts!.Bytes;
+                texts = await _texts.TakeAsync(end).ConfigureAwait(false);
+            }
+            catch
+            {
+                block.Dispose();
+                throw;
+            }
+        }
+
+        var chunk = new PostGisChunk(block, bytes, texts, statement.TextColumns)
         {
             Layer = _layer,
             Sequence = _sequence++,
             Count = _rows,
             IsLast = isLast,
             Encoding = statement.Encoding,
-            NullIsSkipped = true,
+            NullIsSkipped = !hasTexts,
         };
         _keys.AsSpan(0, _rows).CopyTo(chunk.WriteKeys);
         _offsets.AsSpan(0, _rows + 1).CopyTo(chunk.WriteOffsets);
         _rules.AsSpan(0, _rows).CopyTo(chunk.WriteRules);
-        _staging?.Span[.._bytes].CopyTo(chunk.WriteData);
+        _staging?.Span[..bytes].CopyTo(chunk.WriteData);
+        if (hasTexts)
+        {
+            _texts!.Starts[.._rows].CopyTo(chunk.WriteTextStarts);
+        }
+
         return chunk;
     }
 
