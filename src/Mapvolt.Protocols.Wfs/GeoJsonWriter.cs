@@ -13,7 +13,7 @@ internal sealed class GeoJsonWriter(PageLayout layout) : IFeatureWriter
     private readonly long _scale = PageParts.Scale(layout);
     private bool _hasRows;
 
-    public string ContentType => CapabilitiesWriter.GeoJsonFormat;
+    public string ContentType => OutputFormats.GeoJson;
 
     public void WriteBatch(
         RawChunk rows,

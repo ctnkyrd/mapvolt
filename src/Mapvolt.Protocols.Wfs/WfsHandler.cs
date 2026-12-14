@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
 using System.IO.Pipelines;
@@ -9,12 +10,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wfs;
 
-/// <summary>Answers one WFS request. Holds no state but the Capabilities of the active snapshot.</summary>
+/// <summary>Answers one WFS request. Holds no state but the documents of the active snapshot.</summary>
 internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions options, ILogger<WfsHandler> logger)
 {
     private const string RetryAfterSeconds = "5";
     private const int Piece = 32 * 1024;
-    private const string Offered = "This service offers REQUEST=GetCapabilities.";
+    private const string Offered = "This service offers REQUEST=GetCapabilities and REQUEST=DescribeFeatureType.";
 
     /// <summary>Operations that 09-025r2 defines, by their right spelling. Others are no operation of WFS.</summary>
     private static readonly FrozenDictionary<string, string> _operations = new[]
@@ -33,6 +34,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
     }.ToFrozenDictionary(name => name, name => name, StringComparer.OrdinalIgnoreCase);
 
     private readonly PerSnapshot<Capabilities> _capabilities = new(snapshot => new Capabilities(snapshot));
+    private readonly PerSnapshot<Schemas> _schemas = new(snapshot => new Schemas(snapshot));
 
     public async Task HandleAsync(HttpContext context)
     {
@@ -46,17 +48,11 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
             context.Response.Headers["Mapvolt-Revision"] = snapshot.Revision.ToString(CultureInfo.InvariantCulture);
             var parameters = WfsParameters.Read(context.Request.QueryString.Value);
             parameters.Check();
-            ReadCapabilitiesRequest(parameters);
-
-            var content = _capabilities.Get(snapshot);
-            var head = content.Head(options.PublicAddress(context, snapshot.Server));
-            // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
-            // public_url the addresses come from the request, so only the client may keep the document.
-            context.Response.Headers.CacheControl =
-                content.IsTemporary ? "no-store"
-                : snapshot.Server.PublicUrl is null ? "private, max-age=60"
-                : "max-age=60";
-            await SendAsync(context, "text/xml", head, content.Rest); // OGC 06-121r3, 7.3.5; no charset, as in the WMS
+            await (
+                ReadOperation(parameters) == "GetCapabilities"
+                    ? SendCapabilitiesAsync(context, snapshot)
+                    : SendSchemaAsync(context, snapshot, parameters)
+            );
         }
         catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -73,12 +69,55 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         }
     }
 
+    private Task SendCapabilitiesAsync(HttpContext context, Snapshot snapshot)
+    {
+        var content = _capabilities.Get(snapshot);
+        var head = content.Head(options.PublicAddress(context, snapshot.Server));
+        // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
+        // public_url the addresses come from the request, so only the client may keep the document.
+        context.Response.Headers.CacheControl =
+            content.IsTemporary ? "no-store"
+            : snapshot.Server.PublicUrl is null ? "private, max-age=60"
+            : "max-age=60";
+        return SendAsync(context, "text/xml", [head, content.Rest]); // OGC 06-121r3, 7.3.5; no charset, as in the WMS
+    }
+
+    /// <summary>What the client can correct comes before an outage, which goes away by waiting.</summary>
+    private Task SendSchemaAsync(HttpContext context, Snapshot snapshot, WfsParameters parameters)
+    {
+        var schemas = _schemas.Get(snapshot);
+        var types = parameters.Optional(WfsParameter.TypeNames) is { } names
+            ? FeatureTypes.Read(snapshot, names)
+            : schemas.Types;
+        if (parameters.Optional(WfsParameter.OutputFormat) is { } format && !OutputFormats.IsGml(format))
+        {
+            throw new WfsException(
+                WfsException.InvalidParameterValue,
+                "outputformat",
+                $"OUTPUTFORMAT {RequestText.Quote(format)} is not offered for DescribeFeatureType. "
+                    + $"Use {OutputFormats.Gml}, or leave it out."
+            );
+        }
+        if (types.FirstOrDefault(type => !type.IsAvailable) is { } away)
+        {
+            var name = away.Definition.Name;
+            throw new MapvoltException(
+                ErrorKind.SourceUnavailable,
+                $"Layer {name} cannot be read now, so its columns are not known. "
+                    + $"{snapshot.Unavailable.First(layer => layer.Definition.Name == name).Reason} "
+                    + "Try again later, or name only other layers in TYPENAMES."
+            );
+        }
+        context.Response.Headers.CacheControl = "max-age=60"; // no address is inside
+        return SendAsync(context, OutputFormats.Gml, schemas.Of(types));
+    }
+
     /// <summary>
-    /// Ends in an error for everything that is not GetCapabilities. The order: service, request, version, then
+    /// The operation, if it is built. The order: service, request, version, then
     /// the options that GetFeature refuses, then what is not built yet. The names that no standard defines
     /// are a wrong value; those that it defines and we lack are an operation that is not supported (09-025r2, 7.5).
     /// </summary>
-    private static void ReadCapabilitiesRequest(WfsParameters parameters)
+    private static string ReadOperation(WfsParameters parameters)
     {
         if (
             parameters.Optional(WfsParameter.Service) is { } service
@@ -106,19 +145,19 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
                 $"REQUEST {RequestText.Quote(request)} is not an operation of WFS. {Offered}"
             );
         }
-        if (operation == "GetCapabilities")
+        if (operation is "GetCapabilities" or "DescribeFeatureType")
         {
-            return;
+            return operation;
         }
         if (operation == "GetFeature" && parameters.Refusal is { } refusal)
         {
             throw refusal;
         }
-        // DescribeFeatureType and GetFeature come with parts 6b and 10. They leave this line then.
+        // GetFeature comes with part 10. It leaves this line then.
         throw new WfsException(
             WfsException.OperationNotSupported,
             operation,
-            $"REQUEST={operation} is not supported{(operation is "DescribeFeatureType" or "GetFeature" ? " yet" : "")}. {Offered}"
+            $"REQUEST={operation} is not supported{(operation == "GetFeature" ? " yet" : "")}. {Offered}"
         );
     }
 
@@ -165,7 +204,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         }
         try
         {
-            await SendAsync(context, "application/xml", OwsExceptionReport.Write(code, locator, text));
+            await SendAsync(context, "application/xml", [OwsExceptionReport.Write(code, locator, text)]);
         }
         catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -173,16 +212,11 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         }
     }
 
-    /// <summary>Sends two pieces of bytes as one body, so that a shared part needs no copy.</summary>
-    private async Task SendAsync(
-        HttpContext context,
-        string contentType,
-        ReadOnlyMemory<byte> body,
-        ReadOnlyMemory<byte> more = default
-    )
+    /// <summary>Sends pieces of bytes as one body, so that requests can share them.</summary>
+    private async Task SendAsync(HttpContext context, string contentType, IReadOnlyList<ReadOnlyMemory<byte>> body)
     {
         context.Response.ContentType = contentType;
-        context.Response.ContentLength = (long)body.Length + more.Length;
+        context.Response.ContentLength = body.Sum(piece => (long)piece.Length);
         if (HttpMethods.IsHead(context.Request.Method))
         {
             return;
@@ -202,7 +236,6 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
                 context.Abort();
             });
             await CopyAsync(body, writer, context.RequestAborted);
-            await CopyAsync(more, writer, context.RequestAborted);
         }
         finally
         {
@@ -213,17 +246,34 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         }
     }
 
-    private static async ValueTask CopyAsync(ReadOnlyMemory<byte> body, PipeWriter writer, CancellationToken ct)
+    /// <summary>Sends after every 32 KB, not after every piece, because a layer with few columns is small.</summary>
+    private static async ValueTask CopyAsync(
+        IReadOnlyList<ReadOnlyMemory<byte>> body,
+        PipeWriter writer,
+        CancellationToken ct
+    )
     {
-        while (!body.IsEmpty)
+        var waiting = 0;
+        foreach (var piece in body)
         {
-            var piece = body[..Math.Min(Piece, body.Length)];
-            if ((await writer.WriteAsync(piece, ct)).IsCompleted)
+            var rest = piece;
+            while (!rest.IsEmpty)
             {
-                return; // the client is gone
+                var part = rest[..Math.Min(Piece - waiting, rest.Length)];
+                writer.Write(part.Span);
+                rest = rest[part.Length..];
+                waiting += part.Length;
+                if (waiting == Piece)
+                {
+                    if ((await writer.FlushAsync(ct)).IsCompleted)
+                    {
+                        return; // the client is gone
+                    }
+                    waiting = 0;
+                }
             }
-            body = body[piece.Length..];
         }
+        await writer.FlushAsync(ct);
     }
 
     [LoggerMessage(LogLevel.Debug, "WFS request {RequestId}: the client left before the answer was complete.")]

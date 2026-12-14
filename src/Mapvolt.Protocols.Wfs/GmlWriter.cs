@@ -23,7 +23,7 @@ internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
     private readonly byte[] _system = Encoding.UTF8.GetBytes(layout.Crs.Name);
     private readonly long _scale = PageParts.Scale(layout);
 
-    public string ContentType => CapabilitiesWriter.GmlFormat;
+    public string ContentType => OutputFormats.Gml;
 
     public void WriteBatch(
         RawChunk rows,
@@ -241,7 +241,7 @@ internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
     }
 
     /// <summary>U+FFFD stands for broken UTF-8 and for what XML 1.0 cannot hold.</summary>
-    private static void WriteText(ReadOnlySpan<byte> utf8, bool isAttribute, IBufferWriter<byte> output)
+    public static void WriteText(ReadOnlySpan<byte> utf8, bool isAttribute, IBufferWriter<byte> output)
     {
         var written = 0;
         for (var at = 0; ; )
