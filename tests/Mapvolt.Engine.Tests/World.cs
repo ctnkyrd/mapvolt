@@ -357,7 +357,8 @@ internal sealed class World : IVectorSources, IDisposable
                     null,
                     null,
                     OverviewMode.Off,
-                    null
+                    null,
+                    FrozenDictionary<string, LayerRights>.Empty // the Engine learns nothing about access
                 ),
                 new LayerFacts(crs ?? FakeProjection.Metres, null, [], true, 0, null, null, [], []),
                 "digest",

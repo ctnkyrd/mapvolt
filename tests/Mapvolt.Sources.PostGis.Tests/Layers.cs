@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Mapvolt.Core;
 using Mapvolt.Testing;
@@ -33,7 +34,8 @@ internal static class Layers
             properties is null ? null : [.. properties],
             null,
             OverviewMode.Auto,
-            null
+            null,
+            FrozenDictionary<string, LayerRights>.Empty // a source learns nothing about access
         );
 
     public static CompiledRule Rule(int condition = -1, double from = 0, double to = double.PositiveInfinity) =>

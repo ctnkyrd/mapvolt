@@ -149,7 +149,8 @@ internal static class Samples
                 null,
                 null,
                 OverviewMode.Auto,
-                null
+                null,
+                new Dictionary<string, LayerRights> { [LayerDefinition.Public] = LayerRights.All }.ToFrozenDictionary()
             ),
             facts,
             "build",

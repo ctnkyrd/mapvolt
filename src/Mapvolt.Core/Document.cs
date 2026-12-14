@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Net;
 
@@ -40,6 +41,15 @@ public enum OverviewMode
     Fixed,
 }
 
+[Flags]
+public enum LayerRights : byte
+{
+    None = 0,
+    Map = 1,
+    Features = 2,
+    All = 3,
+}
+
 public sealed record LayerDefinition(
     string Name,
     string Title,
@@ -55,5 +65,12 @@ public sealed record LayerDefinition(
     ImmutableArray<string>? Properties,
     TimeSpan? Refresh,
     OverviewMode Overview,
-    int? FinestLevel
-);
+    int? FinestLevel,
+    FrozenDictionary<string, LayerRights> Access
+)
+{
+    public const string Public = "public";
+
+    // Stub of the acceptance tests of part A1: not written yet.
+    public LayerRights RightsOf(string? client) => LayerRights.None;
+}
