@@ -5,4 +5,8 @@
     <ProjectReference Include="..\..\src\Mapvolt.Engine\Mapvolt.Engine.csproj" />
     <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Update="pages\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
