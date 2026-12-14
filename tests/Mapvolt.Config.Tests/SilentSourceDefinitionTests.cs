@@ -357,7 +357,10 @@ public sealed partial class SilentSourceDefinitionTests
 
         Assert.True(known.IsValid, string.Join("\n", known.Errors));
         Assert.Equal("layers.lakes.styles.default.rules[0].when.clas", Assert.Single(unknown.Errors).Path);
-        Assert.Contains("no column \"clas\". Did you mean \"class\"?", unknown.Errors[0].Message);
+        Assert.Contains(
+            "no column \"clas\" that the server may read. Did you mean \"class\"?",
+            unknown.Errors[0].Message
+        );
         Assert.Contains("does not fit column \"lanes\"", Assert.Single(mismatch.Errors).Message);
         Assert.All([known, unknown, mismatch], r => Assert.Equal(["city"], r.SilentSources));
 
