@@ -1,6 +1,6 @@
 # Security
 
-Mapvolt is in early development. There is no release, and only the newest state of `main` gets fixes.
+Mapvolt is in early development. Its releases are previews, and only the newest state of `main` gets fixes.
 
 ## Report a weakness
 

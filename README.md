@@ -25,12 +25,13 @@ information from [OpenStreetMap](https://www.openstreetmap.org/copyright), made 
 
 ## State
 
-Early development. There is no release, and nothing here is ready for production. The first version is
-small on purpose. What works today:
+Early development. The [releases](https://github.com/ctnkyrd/mapvolt/releases) are previews, source only, and
+nothing here is ready for production. The first version is small on purpose. What works today:
 
 - WMS 1.3.0 and 1.1.1: GetCapabilities and GetMap as PNG, in EPSG:3857
 - tables and views of PostGIS in EPSG:3857 or EPSG:4326, read only
 - styles with rules by attribute and scale, outlines with casing, dashes, five symbols
+- a database that is down costs only its own layers, also at the start; they come back without a restart
 - limits for time, rows and memory on every request; what is refused says why and what to change
 
 Not yet: WFS, other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login.
