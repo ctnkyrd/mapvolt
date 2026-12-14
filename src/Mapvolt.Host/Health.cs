@@ -13,24 +13,23 @@ internal static class Health
     {
         // The process answers. Nobody shall restart a server because its database is away.
         routes.MapMethods("/health/live", [HttpMethods.Get, HttpMethods.Head], context =>
-            Send(context, 200, "live", [])
+            Send(context, 200, "live", [], 0)
         );
         routes.MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
-            Send(context, state.IsReady ? 200 : 503, state.Status, state.DownSources)
+            Send(context, state.IsReady ? 200 : 503, state.Status, state.DownSources, state.UnavailableLayers)
         );
     }
 
-    private static Task Send(HttpContext context, int status, string text, string[] down)
+    private static Task Send(HttpContext context, int status, string text, string[] down, int unavailable)
     {
         var response = context.Response;
         response.StatusCode = status;
         response.Headers.CacheControl = "no-store";
         response.ContentType = "application/json";
         // The names are those of the document. Nothing of a connection is known here.
-        var body =
-            down.Length == 0
-                ? $$"""{"status":"{{text}}"}"""
-                : $$"""{"status":"{{text}}","sources":{{JsonSerializer.Serialize(down)}}}""";
+        var sources = down.Length == 0 ? "" : $",\"sources\":{JsonSerializer.Serialize(down)}";
+        var layers = unavailable == 0 ? "" : $",\"unavailable_layers\":{unavailable}";
+        var body = $$"""{"status":"{{text}}"{{sources}}{{layers}}}""";
         var bytes = Encoding.UTF8.GetBytes(body);
         response.ContentLength = bytes.Length;
         return HttpMethods.IsHead(context.Request.Method)
