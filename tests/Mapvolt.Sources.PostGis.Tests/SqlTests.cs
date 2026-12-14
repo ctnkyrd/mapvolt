@@ -4,6 +4,7 @@ using Mapvolt.Core;
 using Mapvolt.Projection;
 using Mapvolt.Sources.PostGis.Queries;
 using Mapvolt.Sources.PostGis.Tables;
+using Npgsql;
 using NpgsqlTypes;
 
 namespace Mapvolt.Sources.PostGis.Tests;
@@ -87,17 +88,23 @@ public sealed class SqlTests
             style
         );
         var built = MapQuery.Build(query, table, transfer)!;
+        return $"{built.Sql}\n\n{ValuesOf(built.Values)}\n-- sort key: {built.SortKey}";
+    }
+
+    /// <summary>One line of comment for each value of a statement.</summary>
+    internal static string ValuesOf(IReadOnlyList<NpgsqlParameter> found)
+    {
         static string Text(object? value) =>
             value is DateOnly date
                 ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-        var values = built.Values.Select(
+        var values = found.Select(
             (value, i) =>
                 value.Value is Array list
                     ? $"-- ${i + 1} {value.NpgsqlDbType & ~NpgsqlDbType.Array}[]: {string.Join(", ", list.Cast<object>().Select(Text))}"
                     : $"-- ${i + 1} {value.NpgsqlDbType}: {Text(value.Value)}"
         );
-        return $"{built.Sql}\n\n{string.Join('\n', values)}\n-- sort key: {built.SortKey}";
+        return string.Join('\n', values);
     }
 
     public static readonly TheoryData<string> Names = [.. All().Select(form => form.Name)];
@@ -162,9 +169,11 @@ public sealed class SqlTests
 
     [Theory]
     [MemberData(nameof(Names))]
-    public void Sql_is_as_stored(string name)
+    public void Sql_is_as_stored(string name) => AssertIsStored(name, All().Single(form => form.Name == name).Sql);
+
+    internal static void AssertIsStored(string name, string sql)
     {
-        var actual = All().Single(form => form.Name == name).Sql + "\n";
+        var actual = sql + "\n";
         var file = Path.Combine(AppContext.BaseDirectory, "sql", name + ".sql");
         if (!File.Exists(file) || File.ReadAllText(file) != actual)
         {
@@ -182,7 +191,7 @@ public sealed class SqlTests
         var files = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "sql"), "*.sql");
 
         Assert.Equal(
-            All().Select(form => form.Name).Order(),
+            All().Select(form => form.Name).Concat(FeatureSqlTests.Names.Select(row => row.Data)).Order(),
             files.Select(f => Path.GetFileNameWithoutExtension(f)).Order()
         );
     }

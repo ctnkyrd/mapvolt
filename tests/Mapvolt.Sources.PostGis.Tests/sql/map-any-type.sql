@@ -3,6 +3,7 @@ SELECT ST_AsTWKB(CASE WHEN ST_GeometryType("geom") IN ('ST_Point', 'ST_LineStrin
                  WHEN ST_GeometryType("geom") IN ('ST_CircularString', 'ST_CompoundCurve', 'ST_CurvePolygon', 'ST_MultiCurve', 'ST_MultiSurface')
                  THEN ST_CurveToLine("geom", $1, 1, 1)
                  WHEN ST_GeometryType("geom") = 'ST_GeometryCollection'
+                  AND ST_NPoints(ST_CurveToLine("geom", $1, 1, 1)) = ST_NPoints(ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 1)) + ST_NPoints(ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 2)) + ST_NPoints(ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 3))
                  THEN ST_Collect(ARRAY[
                    ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 1),
                    ST_CollectionExtract(ST_CurveToLine("geom", $1, 1, 1), 2),
