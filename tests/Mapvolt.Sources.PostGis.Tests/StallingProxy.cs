@@ -17,6 +17,7 @@ internal sealed class StallingProxy : IDisposable
     private readonly List<Socket> _sockets = [];
     private readonly Lock _gate = new();
     private TaskCompletionSource _thawed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _frozenOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _frozen;
     private string? _freezeOn;
     private long _serverBudget = -1;
@@ -50,6 +51,9 @@ internal sealed class StallingProxy : IDisposable
     /// <summary>Bytes that went from the database to the clients.</summary>
     public long ServerBytes => Interlocked.Read(ref _serverBytes);
 
+    /// <summary>Ends when <see cref="Freeze"/> is called, by a test or by the text that a client sent.</summary>
+    public Task Frozen => _frozenOnce.Task;
+
     /// <summary>From now on nothing passes, on old and on new connections.</summary>
     public void Freeze()
     {
@@ -57,6 +61,8 @@ internal sealed class StallingProxy : IDisposable
         {
             _frozen = true;
         }
+
+        _frozenOnce.TrySetResult();
     }
 
     /// <summary>Freezes when a client sends this text, before the bytes that carry it are passed on.</summary>
