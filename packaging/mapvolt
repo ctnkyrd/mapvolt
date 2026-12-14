@@ -24,4 +24,13 @@ if [ "$(uname -s)" = Linux ]; then
   export MALLOC_MMAP_THRESHOLD_ MALLOC_TRIM_THRESHOLD_
 fi
 
+# When the program cannot be started (a missing C library, or a program for another processor), dash and the shell of
+# Alpine only say "lib/mapvolt: not found" or "Exec format error" and end with 126 or 127. The trap adds the likely
+# causes after that text and keeps the exit code. (bash ends without running the trap, but its own text is clear.) A
+# program that starts replaces this shell, so the trap is gone and a normal start is not slower.
+trap 'status=$?
+  if [ "$status" -eq 126 ] || [ "$status" -eq 127 ]; then
+    echo "mapvolt: lib/mapvolt did not start. Likely causes: no glibc 2.27 or newer (Alpine has none: use the container image), or an archive for another processor (this machine is $(uname -m))." >&2
+  fi' EXIT
+
 exec "$here/lib/mapvolt" "$@"

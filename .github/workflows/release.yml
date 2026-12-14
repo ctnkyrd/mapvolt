@@ -12,7 +12,9 @@
 # - The token can only read, except in the three jobs that publish: two get "packages: write" and one gets
 #   "contents: write". They start only on a tag, after every test of every job has passed. The first of them,
 #   publish-image, uses the environment "release": put a reviewer on it (Settings, Environments), and one approval
-#   covers all three, because the other two follow it.
+#   covers all three, because the other two follow it. GitHub makes a missing environment by itself, without a
+#   reviewer, so on a tag the job "prepare" reads the environment (it has "actions: read" for that, no other job has)
+#   and stops the run when it is missing or has no required reviewer.
 # - No text that somebody can write (a tag, a branch name) is used in a command. It goes into an environment variable
 #   first, and the checks of the job "prepare" accept a version, nothing else. Later jobs use that checked version.
 # - The version is the one in src/Mapvolt.Host/Mapvolt.Host.csproj. The tag must be v<that version>, on a commit that
@@ -57,6 +59,11 @@ jobs:
     name: Check the tag and the version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # "actions: read" is the right that reads an environment (GET /repos/{owner}/{repo}/environments/{name}). Only this
+    # job has it, and only for that one read.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.check.outputs.version }}
       prerelease: ${{ steps.check.outputs.prerelease }}
@@ -94,6 +101,20 @@ jobs:
             # A published release is never replaced. A draft (an earlier run that stopped) is.
             if state="$(gh release view "v${version}" --json isDraft --jq .isDraft 2>/dev/null)" && [[ "${state}" != "true" ]]; then
               echo "The release v${version} is published already. Use a new version." >&2
+              exit 1
+            fi
+            # The last check, because it needs the network and a right of the token. GitHub makes a missing environment
+            # by itself when a job names it, and then without a reviewer: the image would go out without an approval.
+            # So the environment must exist and must have a required reviewer. Any error (no environment, no right,
+            # no network, an answer that is not understood) stops the run.
+            settings="https://github.com/${GITHUB_REPOSITORY}/settings/environments"
+            if ! reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers | length] | add // 0' 2>&1)"; then
+              echo "Cannot read the environment 'release' (${reviewers}). Open ${settings}: the environment 'release' must exist and have a required reviewer. If it exists, the job needs 'actions: read'." >&2
+              exit 1
+            fi
+            if ! [[ "${reviewers}" =~ ^[0-9]+$ ]] || [[ "${reviewers}" -lt 1 ]]; then
+              echo "The environment 'release' has no required reviewer (the answer was '${reviewers}'). Open ${settings}, choose 'release', and under 'Required reviewers' add the owner. Without it the image is published without an approval." >&2
               exit 1
             fi
           fi
@@ -209,7 +230,9 @@ jobs:
           - { rid: linux-x64, runner: ubuntu-24.04 }
           - { rid: linux-arm64, runner: ubuntu-24.04-arm }
           - { rid: osx-arm64, runner: macos-15 }
-          - { rid: osx-x64, runner: macos-15-intel }
+          # Homebrew has no bottles of PostgreSQL 18 and PostGIS for Intel, so there is no Intel leg. The x64 archive runs
+          # under Rosetta on Apple silicon: the database is native, only the program is x64 (smoke-archive.sh checks it).
+          - { rid: osx-x64, runner: macos-15 }
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       RID: ${{ matrix.rid }}
@@ -268,7 +291,20 @@ jobs:
           "${bin}/psql" --host 127.0.0.1 --port 54329 --username postgres --dbname mapvolt_test \
             --set ON_ERROR_STOP=1 --quiet --file tests/database/seed.sql
 
-      # Unpack, version, signature (macOS), start, GetCapabilities, one map, stop. See packaging/smoke-archive.sh.
+      # Only the osx-x64 leg: it runs an x64 program on Apple silicon. The runner image usually has Rosetta; if it has
+      # not, it is installed here. "arch -x86_64" fails when Rosetta is missing, so the step stops if the install failed.
+      - name: Rosetta (osx-x64 only)
+        if: matrix.rid == 'osx-x64'
+        run: |
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "Rosetta is there."
+          else
+            sudo softwareupdate --install-rosetta --agree-to-license
+            arch -x86_64 /usr/bin/true
+            echo "Rosetta was installed."
+          fi
+
+      # Unpack, architecture, version, signature (macOS), start, GetCapabilities, one map, stop. See packaging/smoke-archive.sh.
       - name: Unpack and check the archive
         env:
           CITY_DB: ${{ env.MAPVOLT_TEST_DB }}
@@ -321,6 +357,18 @@ jobs:
           [[ "$(label org.opencontainers.image.revision)" == "${COMMIT}" ]]
           user="$(docker image inspect --format '{{.Config.User}}' mapvolt:release)"
           [[ "${user}" =~ ^[0-9]+$ && "${user}" != "0" ]]
+
+      # The image has no shell, so the files are copied out of a container that is never started. The text of the .NET
+      # runtime is in the base image (/usr/share/dotnet), the texts of the packages are in /app/licenses.
+      - name: The licence texts are in the image
+        run: |
+          id="$(docker create mapvolt:release)"
+          texts="${RUNNER_TEMP}/image-licenses"
+          mkdir -p "${texts}/dotnet-runtime"
+          docker cp "${id}:/app/licenses/." "${texts}"
+          docker cp "${id}:/usr/share/dotnet/LICENSE.txt" "${texts}/dotnet-runtime/"
+          docker rm "${id}" >/dev/null
+          packaging/check-licenses.sh "${texts}" dotnet-runtime SkiaSharp.NativeAssets.Linux. Npgsql- YamlDotNet-
 
       - name: Start the test database and fill it
         run: |

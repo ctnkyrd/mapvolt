@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Unpacks a release archive on this machine and checks it the way a user meets it: the files are there, the
-# program starts, answers GetCapabilities and draws one map, and it stops when asked.
+# program is built for the processor that its name says and runs as such, it starts, answers GetCapabilities and
+# draws one map, and it stops when asked.
 #
 # Usage: packaging/smoke-archive.sh <archive.tar.gz> <version>
 #   CITY_DB  connection string of the test database (tests/database/seed.sql)
@@ -28,11 +29,49 @@ dirs=("${work}/unpacked"/*)
 dir=${dirs[0]}
 echo "Folder: $(basename "${dir}")"
 
+# The runtime identifier is the end of the name of the archive: mapvolt-<version>-<rid>.tar.gz
+rid=$(basename "${archive}" .tar.gz)
+rid=${rid#"mapvolt-${version}-"}
+case ${rid} in
+  linux-x64 | linux-arm64 | osx-x64 | osx-arm64) ;;
+  *) echo "The name of the archive '$(basename "${archive}")' is not mapvolt-${version}-<rid>.tar.gz with linux-x64, linux-arm64, osx-x64 or osx-arm64." >&2; exit 1 ;;
+esac
+[[ "$(basename "${dir}")" == "mapvolt-${version}-${rid}" ]] ||
+  { echo "The folder '$(basename "${dir}")' in the archive is not mapvolt-${version}-${rid}." >&2; exit 1; }
+case ${rid} in
+  *-x64) want=x86_64 ;;
+  *) want=arm64 ;; # also what the processor of a Linux machine calls itself below
+esac
+
 for file in mapvolt README.txt LICENSE NOTICE THIRD-PARTY-NOTICES.md lib/mapvolt lib/mapvolt.dll; do
   [[ -f "${dir}/${file}" ]] || { echo "The archive lacks ${file}." >&2; exit 1; }
 done
 [[ -x "${dir}/mapvolt" && -x "${dir}/lib/mapvolt" ]] || { echo "mapvolt and lib/mapvolt must be executable." >&2; exit 1; }
 if find "${dir}" -name '*.pdb' | grep -q .; then echo "The archive holds debug files." >&2; exit 1; fi
+
+# The licence texts: the folder is there, and holds the runtime, Skia, Npgsql and YamlDotNet.
+"${here}/check-licenses.sh" "${dir}/licenses" Microsoft.NETCore.App.Runtime. Microsoft.AspNetCore.App.Runtime. \
+  SkiaSharp.NativeAssets. Npgsql- YamlDotNet-
+
+# The processor. The file must be built for the rid of the archive, and the program that runs must be of that kind too:
+# the test must not run the wrong file, and the x64 file on a Mac with Apple silicon runs under Rosetta (translated).
+if [[ "${rid}" == linux-* ]]; then
+  # The ELF header: byte 18 is the processor, 0x3e for x86-64 and 0xb7 for arm64.
+  machine="$(od -An -tx1 -j18 -N1 "${dir}/lib/mapvolt" | tr -d ' ')"
+  case ${machine} in 3e) has=x86_64 ;; b7) has=arm64 ;; *) has="unknown (${machine})" ;; esac
+  host=$(uname -m)
+  [[ "${host}" == aarch64 ]] && host=arm64
+else
+  has="$(lipo -archs "${dir}/lib/mapvolt")"
+  if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" == 1 ]]; then host=arm64; else host=x86_64; fi
+fi
+[[ "${has}" == "${want}" ]] ||
+  { echo "lib/mapvolt of the archive for ${rid} is built for '${has}', not for ${want}." >&2; exit 1; }
+if [[ "${host}" != "${want}" && ! ( "${rid}" == osx-x64 && "${host}" == arm64 ) ]]; then
+  echo "This machine is ${host}, and the archive is for ${rid}: the test would not run it as it is meant to run." >&2
+  exit 1
+fi
+echo "Processor: lib/mapvolt is ${has}, the machine is ${host}"
 
 # A link, as Homebrew and a user make it, must find the program.
 ln -s "${dir}/mapvolt" "${work}/link"
@@ -61,6 +100,17 @@ if ! "${here}/check-server.sh" "http://127.0.0.1:${port}"; then
   echo "The server log:" >&2
   cat "${work}/server.log" >&2
   exit 1
+fi
+
+# The running program, not only the file: on a Mac with Apple silicon the flag 0x20000 of the process (P_TRANSLATED)
+# means that it runs under Rosetta, so it is an x64 program.
+if [[ "${rid}" == osx-* ]]; then
+  flags="$(ps -o flags= -p "${pid}" | tr -d ' ')"
+  running=${host}
+  if [[ "${host}" == arm64 && $(( 0x${flags:-0} & 0x20000 )) -ne 0 ]]; then running=x86_64; fi
+  [[ "${running}" == "${want}" ]] ||
+    { echo "The running program is ${running} (process flags ${flags}), but the archive ${rid} is for ${want}." >&2; exit 1; }
+  echo "Running program: ${running}$([[ "${running}" != "${host}" ]] && echo ' (translated by Rosetta)')"
 fi
 
 if [[ "$(uname -s)" == Linux ]]; then
