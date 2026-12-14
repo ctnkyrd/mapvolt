@@ -278,7 +278,7 @@ public static partial class SnapshotCompiler
                     new LayerError(
                         use.At,
                         use.Path,
-                        $"{use.Path}: layer {layer.Definition.Name} (table {layer.Definition.Table}) has no column {Display.Show(use.Column)}. {advice}"
+                        $"{use.Path}: layer {layer.Definition.Name} (table {layer.Definition.Table}) has no column {Display.Show(use.Column)} that the server may read. {advice}"
                     )
                 );
                 continue;
