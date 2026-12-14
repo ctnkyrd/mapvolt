@@ -143,7 +143,9 @@ internal sealed class FakeSource : IVectorSource
         public override ReadOnlySpan<byte> Data => _data.Span;
         public override ReadOnlySpan<int> Rules => _rules;
         public override ReadOnlySpan<UInt128> Keys => _keys;
-        public override IReadOnlyList<AttributeColumn> Attributes => [];
+
+        public override bool TryValue(int row, int column, out ReadOnlySpan<byte> text) =>
+            throw new ArgumentOutOfRangeException(nameof(column));
 
         public override void Dispose() => _data.Dispose();
     }

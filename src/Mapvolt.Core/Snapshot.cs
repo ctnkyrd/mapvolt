@@ -57,7 +57,9 @@ public sealed record LayerFacts(
     Box? Extent,
     bool? PolygonsOverlap, // from the builder; null is treated as true
     ImmutableArray<AttributeColumn> Columns,
-    ImmutableArray<string> Warnings
+    ImmutableArray<string> Warnings,
+    string? GeometryColumn = null, // the name in the table
+    bool Multi = true // false: the column allows only single geometries
 );
 
 public readonly record struct DataFingerprint(uint Oid, uint FileNode, long Inserted, long Updated, long Deleted);

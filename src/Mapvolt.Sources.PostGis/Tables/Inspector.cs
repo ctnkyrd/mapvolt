@@ -59,7 +59,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             [
                 .. table
                     .Columns.Where(c => c.Class is not (ColumnClass.Geometry or ColumnClass.Geography))
-                    .Select(c => new AttributeColumn(c.Name, c.Attribute, [])),
+                    .Select(c => new AttributeColumn(c.Name, c.Attribute)),
             ],
             warnings.ToImmutable()
         );

@@ -76,7 +76,7 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     {
         var crs = _projection.Resolve("EPSG:3857");
         var box = new Box(3600000, 4800000, 3600256, 4800256); // the west edge is at 32.339 degrees
-        var columns = new AttributeColumn(column, AttributeType.Int32, []);
+        var columns = new AttributeColumn(column, AttributeType.Int32);
         return Task.FromResult(new LayerFacts(crs, null, [], false, 1000, box, null, [columns], []));
     }
 

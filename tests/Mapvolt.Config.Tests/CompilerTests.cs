@@ -321,7 +321,7 @@ public sealed class CompilerTests
         source.Behaviour = (layer, _) =>
             layer.Table == "missing"
                 ? throw new MapvoltException(ErrorKind.InvalidParameter, "Table missing does not exist.")
-                : ValueTask.FromResult(FakeSource.Facts([new AttributeColumn("class", AttributeType.Text, [])]));
+                : ValueTask.FromResult(FakeSource.Facts([new AttributeColumn("class", AttributeType.Text)]));
 
         var result = await Compile(text, source);
 
@@ -336,7 +336,7 @@ public sealed class CompilerTests
     public async Task Facts_of_the_source_are_kept_and_the_document_decides_the_rest()
     {
         var facts = FakeSource.Facts(
-            [new AttributeColumn("class", AttributeType.Text, [])],
+            [new AttributeColumn("class", AttributeType.Text)],
             GeometryKind.Line,
             overlap: false
         ) with

@@ -67,7 +67,7 @@ public sealed class LoaderTests
             1000,
             null,
             null,
-            [new AttributeColumn("cls", AttributeType.Int32, [])],
+            [new AttributeColumn("cls", AttributeType.Int32)],
             []
         );
 
