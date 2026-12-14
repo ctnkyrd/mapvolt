@@ -1,4 +1,8 @@
 using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Memory;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Mapvolt.Host.Tests;
 
@@ -107,5 +111,61 @@ public sealed class EnvironmentCannotOpenHolesTests
 
         Assert.Contains("Hosting environment: Production", output, StringComparison.Ordinal);
         Assert.DoesNotContain("Development", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Without a login the address is the only guard of a server, so nothing but <c>--listen</c> may choose it. The
+    /// protocols and the names of hosts are the other two settings that made a healthy server refuse its clients.
+    /// </summary>
+    [Fact]
+    public async Task Only_the_command_line_chooses_the_address()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The process is stopped with a signal.");
+        var foreign = FreePort();
+        await using var host = await HostProcess.StartAsync(
+            Document,
+            new Dictionary<string, string>
+            {
+                ["Kestrel__Endpoints__Other__Url"] = $"http://127.0.0.1:{foreign}",
+                ["ASPNETCORE_Kestrel__Endpoints__Other__Url"] = $"http://127.0.0.1:{foreign}",
+                ["ASPNETCORE_URLS"] = $"http://127.0.0.1:{foreign}",
+                ["ASPNETCORE_HTTP_PORTS"] = $"{foreign}",
+                ["Kestrel__EndpointDefaults__Protocols"] = "Http2",
+                ["AllowedHosts"] = "somebody.example",
+            }
+        );
+
+        Assert.NotEqual(foreign, host.Port);
+        using (var other = new TcpClient())
+        {
+            await Assert.ThrowsAsync<SocketException>(async () => await other.ConnectAsync("127.0.0.1", foreign, Ct));
+        }
+        using var answer = await host.Client.GetAsync("/health/live", Ct);
+        var output = await host.StopAsync();
+
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        Assert.Single(output.Split('\n'), line => line.Contains("Now listening on", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The same for a file <c>appsettings.json</c> beside the program, which the framework would read and watch: no
+    /// source is left that reads a file or a variable.
+    /// </summary>
+    [Fact]
+    public async Task The_framework_reads_no_settings_from_files_or_variables()
+    {
+        await using var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0"]);
+
+        var settings = (IConfigurationRoot)app.Services.GetRequiredService<IConfiguration>();
+
+        Assert.NotEmpty(settings.Providers);
+        Assert.All(settings.Providers, provider => Assert.IsType<MemoryConfigurationProvider>(provider));
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 }

@@ -118,12 +118,15 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return answer.ToString();
     }
 
-    /// <summary>Asks the program to stop as a terminal does (Ctrl+C) and returns what it wrote until its end.</summary>
+    /// <summary>
+    /// Asks the program to stop as a service manager does and returns what it wrote until its end. Not with SIGINT: a
+    /// shell starts its background jobs with SIGINT ignored, and the program inherits that.
+    /// </summary>
     public async Task<string> StopAsync()
     {
         if (!_process.HasExited)
         {
-            using var signal = Process.Start("kill", ["-INT", _process.Id.ToString(CultureInfo.InvariantCulture)]);
+            using var signal = Process.Start("kill", ["-TERM", _process.Id.ToString(CultureInfo.InvariantCulture)]);
             await signal!.WaitForExitAsync();
             using var limit = new CancellationTokenSource(Limit);
             await _process.WaitForExitAsync(limit.Token);
