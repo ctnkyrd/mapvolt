@@ -41,6 +41,8 @@ internal sealed class FakeLease : IMemoryLease
         return new Block(this, bytes);
     }
 
+    public void BlocksMayStay() => throw new NotSupportedException();
+
     public void Dispose() { }
 
     private sealed class Block : INativeBlock

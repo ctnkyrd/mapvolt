@@ -23,7 +23,9 @@ internal sealed record MapParts(
 /// Who returns what, in every case (success, error, cancel): the reader hands each chunk over through the channel,
 /// and whoever takes it out disposes it. What is still in the channel at the end is disposed in <see cref="RunAsync"/>
 /// after the reader has ended. Shapes belong to their <see cref="WaitingLayer"/>, and all layers are disposed there as
-/// well. The reader has always ended, and with it its connection, before <see cref="RunAsync"/> returns.
+/// well. The reader has ended before <see cref="RunAsync"/> returns, but its connection may not have: a source that
+/// gave up a call because its database does not answer closes the connection later, and says so with
+/// <see cref="IMemoryLease.BlocksMayStay"/>.
 /// </remarks>
 internal sealed class MapJob : IDisposable
 {

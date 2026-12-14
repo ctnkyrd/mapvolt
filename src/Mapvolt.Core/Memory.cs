@@ -24,6 +24,13 @@ public interface IMemoryLease : IDisposable
     ValueTask GrowAsync(long bytes, CancellationToken ct);
 
     INativeBlock Rent(int bytes); // from what the lease holds; Dispose returns it
+
+    /// <summary>
+    /// The caller gave up a call that cannot be stopped, and the call returns its blocks later, perhaps after this
+    /// lease is closed. They stay counted until then. Call it before the error leaves the source, from any thread,
+    /// also twice. Without it, a block that is open when the lease closes is a mistake.
+    /// </summary>
+    void BlocksMayStay();
 }
 
 public interface INativeBlock : IDisposable

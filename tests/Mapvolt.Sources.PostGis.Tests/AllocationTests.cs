@@ -147,6 +147,8 @@ public sealed class AllocationTests(ITestOutputHelper output)
 
         public INativeBlock Rent(int bytes) => new Block(bytes);
 
+        public void BlocksMayStay() => throw new NotSupportedException();
+
         public void Dispose() { }
 
         private sealed class Block(int bytes) : INativeBlock

@@ -116,6 +116,33 @@ public sealed class MemoryTests
         Assert.Equal(0, share.Used);
     }
 
+    /// <summary>Only a source that gave up a call says so. Without it the check is as sharp as before.</summary>
+    [Fact]
+    public void A_source_that_left_a_call_behind_may_leave_blocks_but_nobody_else()
+    {
+        var share = new Gate(100 * Mega);
+        var told = Lease(share, Mega, Mega);
+        var block = told.Rent(1_000);
+        told.BlocksMayStay();
+        told.BlocksMayStay(); // also twice
+        told.Dispose();
+        Assert.Equal(1_024, share.Used); // counted until the block comes back
+        Assert.Throws<ObjectDisposedException>(() => told.Rent(1));
+        block.Dispose();
+        Assert.Equal(0, share.Used); // back in the share
+
+        var silent = Lease(share, Mega, Mega);
+        var other = silent.Rent(1_000);
+        Assert.Throws<InvalidOperationException>(silent.Dispose);
+        other.Dispose();
+        Assert.Equal(0, share.Used);
+
+        var clean = Lease(share, Mega, Mega);
+        clean.BlocksMayStay();
+        clean.Dispose(); // nothing is open: no matter
+        Assert.Equal(0, share.Used);
+    }
+
     [Fact]
     public async Task Growing_waits_only_while_work_will_return_blocks()
     {
