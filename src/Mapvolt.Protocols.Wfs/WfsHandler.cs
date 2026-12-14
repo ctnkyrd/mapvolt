@@ -1,0 +1,243 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.IO.Pipelines;
+using Mapvolt.Core;
+using Mapvolt.Engine;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
+using Microsoft.Extensions.Logging;
+
+namespace Mapvolt.Protocols.Wfs;
+
+/// <summary>Answers one WFS request. Holds no state but the Capabilities of the active snapshot.</summary>
+internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions options, ILogger<WfsHandler> logger)
+{
+    private const string RetryAfterSeconds = "5";
+    private const int Piece = 32 * 1024;
+    private const string Offered = "This service offers REQUEST=GetCapabilities.";
+
+    /// <summary>Operations that 09-025r2 defines, by their right spelling. Others are no operation of WFS.</summary>
+    private static readonly FrozenDictionary<string, string> _operations = new[]
+    {
+        "GetCapabilities",
+        "DescribeFeatureType",
+        "GetFeature",
+        "GetPropertyValue",
+        "GetFeatureWithLock",
+        "LockFeature",
+        "Transaction",
+        "ListStoredQueries",
+        "DescribeStoredQueries",
+        "CreateStoredQuery",
+        "DropStoredQuery",
+    }.ToFrozenDictionary(name => name, name => name, StringComparer.OrdinalIgnoreCase);
+
+    private readonly PerSnapshot<Capabilities> _capabilities = new(snapshot => new Capabilities(snapshot));
+
+    public async Task HandleAsync(HttpContext context)
+    {
+        try
+        {
+            var snapshot = snapshots.Current
+                ?? throw new MapvoltException(
+                    ErrorKind.Busy,
+                    "The server is starting and has no active configuration yet. Try again in a few seconds."
+                );
+            context.Response.Headers["Mapvolt-Revision"] = snapshot.Revision.ToString(CultureInfo.InvariantCulture);
+            var parameters = WfsParameters.Read(context.Request.QueryString.Value);
+            parameters.Check();
+            ReadCapabilitiesRequest(parameters);
+
+            var content = _capabilities.Get(snapshot);
+            var head = content.Head(options.PublicAddress(context, snapshot.Server));
+            // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
+            // public_url the addresses come from the request, so only the client may keep the document.
+            context.Response.Headers.CacheControl =
+                content.IsTemporary ? "no-store"
+                : snapshot.Server.PublicUrl is null ? "private, max-age=60"
+                : "max-age=60";
+            await SendAsync(context, "text/xml", head, content.Rest); // OGC 06-121r3, 7.3.5; no charset, as in the WMS
+        }
+        catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client left. Nobody reads the answer, and nothing is wrong with the server.
+            ClientLeft(e, context.TraceIdentifier);
+            if (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+            }
+        }
+        catch (Exception e)
+        {
+            await SendErrorAsync(context, e);
+        }
+    }
+
+    /// <summary>
+    /// Ends in an error for everything that is not GetCapabilities. The order: service, request, version, then
+    /// the options that GetFeature refuses, then what is not built yet. The names that no standard defines
+    /// are a wrong value; those that it defines and we lack are an operation that is not supported (09-025r2, 7.5).
+    /// </summary>
+    private static void ReadCapabilitiesRequest(WfsParameters parameters)
+    {
+        if (
+            parameters.Optional(WfsParameter.Service) is { } service
+            && !service.Equals("WFS", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            throw new WfsException(
+                WfsException.InvalidParameterValue,
+                "service",
+                $"SERVICE {RequestText.Quote(service)} is not offered at this address. Use SERVICE=WFS."
+            );
+        }
+        var request = parameters.Optional(WfsParameter.Request)
+            ?? throw new WfsException(
+                WfsException.MissingParameterValue,
+                "request",
+                $"REQUEST is missing or empty. {Offered}"
+            );
+        WfsVersions.Check(parameters);
+        if (!_operations.TryGetValue(request, out var operation))
+        {
+            throw new WfsException(
+                WfsException.InvalidParameterValue,
+                "request",
+                $"REQUEST {RequestText.Quote(request)} is not an operation of WFS. {Offered}"
+            );
+        }
+        if (operation == "GetCapabilities")
+        {
+            return;
+        }
+        if (operation == "GetFeature" && parameters.Refusal is { } refusal)
+        {
+            throw refusal;
+        }
+        // DescribeFeatureType and GetFeature come with parts 6b and 10. They leave this line then.
+        throw new WfsException(
+            WfsException.OperationNotSupported,
+            operation,
+            $"REQUEST={operation} is not supported{(operation is "DescribeFeatureType" or "GetFeature" ? " yet" : "")}. {Offered}"
+        );
+    }
+
+    private async Task SendErrorAsync(HttpContext context, Exception error)
+    {
+        var id = context.TraceIdentifier;
+        var response = context.Response;
+        // Everything that the client reads as an internal error is in the log, or its request id leads nowhere.
+        if (error is not (WfsException or MapvoltException { Kind: ErrorKind.Busy or ErrorKind.SourceUnavailable }))
+        {
+            InternalError(error, id);
+        }
+        else if (error.InnerException is { } cause)
+        {
+            RequestFailed(cause, id);
+        }
+        if (response.HasStarted)
+        {
+            context.Abort();
+            return;
+        }
+
+        var (status, code, locator, text) = error switch
+        {
+            WfsException wfs => (StatusCodes.Status400BadRequest, wfs.Code, wfs.Locator, wfs.Message),
+            MapvoltException { Kind: ErrorKind.Busy or ErrorKind.SourceUnavailable } known => (
+                StatusCodes.Status503ServiceUnavailable,
+                WfsException.NoApplicableCode,
+                null,
+                known.InnerException is null ? known.Message : $"{known.Message} Request id: {id}"
+            ),
+            _ => (
+                StatusCodes.Status500InternalServerError,
+                WfsException.NoApplicableCode,
+                null,
+                $"Internal error. Request id: {id}"
+            ),
+        };
+        response.StatusCode = status;
+        response.Headers.CacheControl = "no-store";
+        if (status == StatusCodes.Status503ServiceUnavailable)
+        {
+            response.Headers.RetryAfter = RetryAfterSeconds;
+        }
+        try
+        {
+            await SendAsync(context, "application/xml", OwsExceptionReport.Write(code, locator, text));
+        }
+        catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
+        {
+            ClientLeft(e, id);
+        }
+    }
+
+    /// <summary>Sends two pieces of bytes as one body, so that a shared part needs no copy.</summary>
+    private async Task SendAsync(
+        HttpContext context,
+        string contentType,
+        ReadOnlyMemory<byte> body,
+        ReadOnlyMemory<byte> more = default
+    )
+    {
+        context.Response.ContentType = contentType;
+        context.Response.ContentLength = (long)body.Length + more.Length;
+        if (HttpMethods.IsHead(context.Request.Method))
+        {
+            return;
+        }
+        // Our rule replaces that of Kestrel for this body; see PacedWriter for the reasons.
+        var kestrel = context.Features.Get<IHttpMinResponseDataRateFeature>();
+        var rate = kestrel?.MinDataRate;
+        if (kestrel is not null)
+        {
+            kestrel.MinDataRate = null;
+        }
+        try
+        {
+            var writer = new PacedWriter(context.Response.BodyWriter, options.SlowClients, () =>
+            {
+                ClientTooSlow(context.TraceIdentifier);
+                context.Abort();
+            });
+            await CopyAsync(body, writer, context.RequestAborted);
+            await CopyAsync(more, writer, context.RequestAborted);
+        }
+        finally
+        {
+            if (kestrel is not null)
+            {
+                kestrel.MinDataRate = rate;
+            }
+        }
+    }
+
+    private static async ValueTask CopyAsync(ReadOnlyMemory<byte> body, PipeWriter writer, CancellationToken ct)
+    {
+        while (!body.IsEmpty)
+        {
+            var piece = body[..Math.Min(Piece, body.Length)];
+            if ((await writer.WriteAsync(piece, ct)).IsCompleted)
+            {
+                return; // the client is gone
+            }
+            body = body[piece.Length..];
+        }
+    }
+
+    [LoggerMessage(LogLevel.Debug, "WFS request {RequestId}: the client left before the answer was complete.")]
+    private partial void ClientLeft(Exception exception, string requestId);
+
+    [LoggerMessage(
+        LogLevel.Information,
+        "WFS request {RequestId}: the client took the answer too slowly and was disconnected."
+    )]
+    private partial void ClientTooSlow(string requestId);
+
+    [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} ended with an error of the server or its source.")]
+    private partial void RequestFailed(Exception exception, string requestId);
+
+    [LoggerMessage(LogLevel.Error, "WFS request {RequestId} failed with an internal error.")]
+    private partial void InternalError(Exception exception, string requestId);
+}
