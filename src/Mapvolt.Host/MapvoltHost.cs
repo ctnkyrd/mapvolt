@@ -11,6 +11,8 @@ using Mapvolt.Sources.PostGis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -71,8 +73,15 @@ public static class MapvoltHost
         ThreadPool.SetMinThreads(Math.Max(workers, slots.MinThreads), Math.Max(io, slots.MinThreads));
 
         var builder = WebApplication.CreateSlimBuilder(
-            new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory }
+            // The name is fixed: in Development the framework answers a failed request with a page that holds the stack
+            // trace, the query and every header. Nothing of ours reads the name.
+            new WebApplicationOptions
+            {
+                ContentRootPath = AppContext.BaseDirectory,
+                EnvironmentName = Environments.Production,
+            }
         );
+        ForgetForeignSettings(builder.Configuration);
         builder.WebHost.UseUrls(line.ListenUrl);
         builder.WebHost.ConfigureKestrel(Kestrel);
         builder
@@ -167,6 +176,20 @@ public static class MapvoltHost
         StartPage.Map(app, state, Version);
         app.MapWms(new WmsOptions { PictureSide = snapshot => budget.PictureSideFor(snapshot.Server.Limits) });
         return app;
+    }
+
+    /// <summary>
+    /// The document, the command line and its two variables (<see cref="CommandLine"/>) are the only settings of the
+    /// server. The framework would also read other variables and <c>appsettings.json</c> beside the program, and follow
+    /// changes of that file: they could open another address than <c>--listen</c>, believe every forwarded header or
+    /// refuse the health check.
+    /// </summary>
+    private static void ForgetForeignSettings(IConfigurationBuilder settings)
+    {
+        foreach (var source in settings.Sources.Where(source => source is not MemoryConfigurationSource).ToList())
+        {
+            settings.Sources.Remove(source);
+        }
     }
 
     private static void Kestrel(KestrelServerOptions server)
