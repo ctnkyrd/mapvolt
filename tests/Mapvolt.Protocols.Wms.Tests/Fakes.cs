@@ -88,7 +88,7 @@ internal sealed class FakeRenderer : IMapRenderer
     /// <summary>What every map sends.</summary>
     public byte[] Picture { get; set; } = Png;
 
-    public MapRequest? Last { get; private set; }
+    public MapRequest? Last { get; set; }
     public int DisposedMaps { get; set; }
     public Func<CancellationToken, Task>? Before { get; set; }
 
@@ -102,12 +102,19 @@ internal sealed class FakeRenderer : IMapRenderer
         Assert.Equal(maps, DisposedMaps);
     }
 
+    /// <summary>Sees what is asked, and draws in place of this class unless it gives null.</summary>
+    public Func<Snapshot, MapRequest, CancellationToken, ValueTask<MapResult>?>? Instead { get; set; }
+
     /// <summary>Throws after the first bytes have been sent.</summary>
     public bool BreakWhileSending { get; set; }
 
     public async ValueTask<MapResult> RenderAsync(Snapshot snapshot, MapRequest request, CancellationToken ct)
     {
         Last = request;
+        if (Instead?.Invoke(snapshot, request, ct) is { } drawn)
+        {
+            return await drawn;
+        }
         if (Before is { } before)
         {
             await before(ct);

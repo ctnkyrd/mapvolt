@@ -6,6 +6,8 @@ using Mapvolt.Core;
 using Mapvolt.Engine;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,6 +28,14 @@ internal sealed class TestServer : IAsyncDisposable
 
     /// <summary>What the host answers when it is asked for the largest picture side of a snapshot.</summary>
     public Func<int> PictureSide { get; set; }
+
+    /// <summary>Whom the host takes for the client: the name in a header that only these tests know.</summary>
+    public const string ClientHeader = "Test-Client";
+    public Func<HttpContext, string?> ClientOf { get; set; } =
+        context => context.Request.Headers.TryGetValue(ClientHeader, out var name) ? name.ToString() : null;
+
+    /// <summary>The routes of the module.</summary>
+    public Endpoint[] Routes => [.. ((IEndpointRouteBuilder)_app).DataSources.SelectMany(source => source.Endpoints)];
 
     public HttpClient Client { get; }
     public Uri Address { get; }
@@ -59,7 +69,12 @@ internal sealed class TestServer : IAsyncDisposable
         builder.Services.AddSingleton<IProjection>(Projection);
         _app = builder.Build();
         _app.MapWms(
-            new WmsOptions { PictureSide = _ => PictureSide(), SlowClients = slowClients ?? SlowClientRule.Default }
+            new WmsOptions
+            {
+                PictureSide = _ => PictureSide(),
+                SlowClients = slowClients ?? SlowClientRule.Default,
+                Client = context => ClientOf(context),
+            }
         );
         _app.Start();
         Address = new Uri(_app.Urls.Single());
@@ -73,10 +88,19 @@ internal sealed class TestServer : IAsyncDisposable
         Client.GetAsync($"/wms?{query}", TestContext.Current.CancellationToken);
 
     /// <summary>With a Host header of the client's choice. Without a configured address it stands in the document.</summary>
-    public async Task<HttpResponseMessage> AskAsync(string query, string? host = null, bool head = false)
+    public async Task<HttpResponseMessage> AskAsync(
+        string query,
+        string? host = null,
+        bool head = false,
+        string? client = null
+    )
     {
         using var request = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, $"/wms?{query}");
         request.Headers.Host = host;
+        if (client is not null)
+        {
+            request.Headers.Add(ClientHeader, client);
+        }
         return await Client.SendAsync(request, TestContext.Current.CancellationToken);
     }
 
