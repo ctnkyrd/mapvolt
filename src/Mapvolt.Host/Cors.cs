@@ -32,7 +32,8 @@ internal static class Cors
                 headers.Append("Vary", "Origin");
             }
             var origin = context.Request.Headers.Origin.ToString();
-            var granted = origin.Length > 0 && (any || allowed.Contains(origin, StringComparer.Ordinal));
+            // With a star also without an origin: a cache may give the answer for QGIS to a page in a browser.
+            var granted = any || (origin.Length > 0 && allowed.Contains(origin, StringComparer.Ordinal));
             if (granted)
             {
                 headers.AccessControlAllowOrigin = any ? "*" : origin;

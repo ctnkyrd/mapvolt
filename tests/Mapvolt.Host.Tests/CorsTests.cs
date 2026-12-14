@@ -85,6 +85,27 @@ public sealed class CorsTests
         Assert.Empty(Values(answer, "Vary"));
     }
 
+    /// <summary>
+    /// A cache may keep the answer that QGIS got, which sends no origin, and give it to a page. Without the header the
+    /// browser would refuse it.
+    /// </summary>
+    [Theory]
+    [InlineData("/health/live")]
+    [InlineData("/wms?SERVICE=WMS&REQUEST=GetCapabilities")]
+    public async Task With_a_star_an_answer_to_a_request_without_origin_is_good_for_every_page(string path)
+    {
+        await using var host = await RunningHost.StartAsync(Any);
+
+        using var answer = await host.Client.SendAsync(Get(path, null), Ct);
+
+        Assert.Equal(["*"], Values(answer, "Access-Control-Allow-Origin"));
+        Assert.Contains(
+            "Mapvolt-Revision",
+            Values(answer, "Access-Control-Expose-Headers").SelectMany(v => v.Split(", "))
+        );
+        Assert.DoesNotContain("Origin", Values(answer, "Vary"));
+    }
+
     [Fact]
     public async Task Without_cors_in_the_document_no_header_is_added()
     {
