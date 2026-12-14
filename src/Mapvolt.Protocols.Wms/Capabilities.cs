@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Mapvolt.Core;
 
 namespace Mapvolt.Protocols.Wms;
@@ -29,16 +30,18 @@ internal sealed class Capabilities
     /// </summary>
     public ImmutableArray<OfferedLayer> Layers { get; }
 
-    /// <summary>A layer cannot be drawn now or has no known extent, so nobody should keep this document.</summary>
+    /// <summary>
+    /// A layer cannot be drawn now, so nobody should keep this document. An unknown extent does not count: it stays
+    /// unknown until the server inspects the layer again.
+    /// </summary>
     public bool IsTemporary { get; }
 
-    private readonly Lazy<ReadOnlyMemory<byte>> _rest130;
-    private readonly Lazy<ReadOnlyMemory<byte>> _rest111;
+    private readonly Lock _writing = new();
+    private StrongBox<ReadOnlyMemory<byte>>? _rest130;
+    private StrongBox<ReadOnlyMemory<byte>>? _rest111;
 
     public Capabilities(Snapshot snapshot, int pictureSide)
     {
-        _rest130 = new(() => Capabilities130.Rest(this));
-        _rest111 = new(() => Capabilities111.Rest(this));
         Title = snapshot.Server.Title;
         PictureSide = pictureSide;
         Crs = snapshot.PublishedCrs;
@@ -64,9 +67,7 @@ internal sealed class Capabilities
         ];
         // A layer whose extent nobody can ask for now must not make "zoom to all" show the world.
         Root = WmsExtents.Around([.. Layers.Where((_, i) => offered[i].Extent is not null).Select(l => l.Extent)], Crs);
-        IsTemporary =
-            snapshot.Unavailable.Any(layer => IsWms(layer.Definition))
-            || snapshot.InOrder.Any(layer => layer.Facts.Extent is null && IsWms(layer.Definition));
+        IsTemporary = snapshot.Unavailable.Any(layer => IsWms(layer.Definition));
     }
 
     private static bool IsWms(LayerDefinition layer) => layer.Services.HasFlag(LayerServices.Wms);
@@ -76,7 +77,30 @@ internal sealed class Capabilities
         version == WmsVersion.V130 ? Capabilities130.Head(this, address) : Capabilities111.Head(this, address);
 
     /// <summary>The bytes after <see cref="Head"/>. Never changed and never copied: they go to the response as they are.</summary>
-    public ReadOnlyMemory<byte> Rest(WmsVersion version) => (version == WmsVersion.V130 ? _rest130 : _rest111).Value;
+    public ReadOnlyMemory<byte> Rest(WmsVersion version) =>
+        version == WmsVersion.V130
+            ? Once(ref _rest130, Capabilities130.Rest)
+            : Once(ref _rest111, Capabilities111.Rest);
+
+    /// <summary>Not <see cref="Lazy{T}"/>: it would keep an exception, such as too little memory, for all later requests.</summary>
+    private ReadOnlyMemory<byte> Once(
+        ref StrongBox<ReadOnlyMemory<byte>>? place,
+        Func<Capabilities, ReadOnlyMemory<byte>> write
+    )
+    {
+        if (Volatile.Read(ref place) is { } known)
+        {
+            return known.Value;
+        }
+        lock (_writing)
+        {
+            if (place is null)
+            {
+                Volatile.Write(ref place, new(write(this)));
+            }
+            return place!.Value;
+        }
+    }
 
     /// <summary>
     /// Both versions have one range per layer, not per style. It is the smallest range around all rules of all
