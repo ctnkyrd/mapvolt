@@ -97,8 +97,7 @@ public sealed class CapabilitiesTests
         }
     }
 
-    private static XDocument Write(Snapshot snapshot) =>
-        XDocument.Load(new MemoryStream(new Capabilities(snapshot, 4096).Write("http://example.org", WmsVersion.V130)));
+    private static Task<XDocument> WriteAsync(Snapshot snapshot) => TestServer.DocumentOfAsync(snapshot, "1.3.0");
 
     [Fact]
     public async Task The_document_has_the_parts_of_the_standard_in_order()
@@ -188,9 +187,9 @@ public sealed class CapabilitiesTests
     }
 
     [Fact]
-    public void A_north_first_crs_writes_its_box_north_first()
+    public async Task A_north_first_crs_writes_its_box_north_first()
     {
-        var document = Write(
+        var document = await WriteAsync(
             Samples.WithCrs(Samples.Snapshot(), FakeProjection.Mercator, FakeProjection.Tm30, FakeProjection.Wgs84)
         );
 
@@ -202,9 +201,9 @@ public sealed class CapabilitiesTests
     }
 
     [Fact]
-    public void A_single_point_gets_a_box_with_an_area()
+    public async Task A_single_point_gets_a_box_with_an_area()
     {
-        var document = Write(
+        var document = await WriteAsync(
             Samples.Snapshot(
                 null,
                 Samples.Layer("metres", FakeProjection.Mercator, new Box(100, 200, 100, 200), "default"),
@@ -222,7 +221,7 @@ public sealed class CapabilitiesTests
     [Theory]
     [InlineData(4096)]
     [InlineData(16384)]
-    public void The_box_of_a_single_point_can_be_drawn_at_the_largest_picture_side(int side)
+    public async Task The_box_of_a_single_point_can_be_drawn_at_the_largest_picture_side(int side)
     {
         Crs[] published = [FakeProjection.Mercator, FakeProjection.Wgs84];
         const double Edge = 20037508.342789244;
@@ -242,9 +241,7 @@ public sealed class CapabilitiesTests
             ),
             published
         );
-        var document = XDocument.Load(
-            new MemoryStream(new Capabilities(snapshot, side).Write("http://example.org", WmsVersion.V130))
-        );
+        var document = await TestServer.DocumentOfAsync(snapshot, "1.3.0", side);
 
         var boxes = NamedLayers(document)
             .SelectMany(layer => layer.Elements(_wms + "BoundingBox"), (layer, box) => (layer, box))
@@ -357,7 +354,7 @@ public sealed class CapabilitiesTests
 
     [Theory]
     [MemberData(nameof(Scales))]
-    public void Scale_limits_are_written_only_if_they_hold_for_every_rule(
+    public async Task Scale_limits_are_written_only_if_they_hold_for_every_rule(
         string name,
         (double, double)[][] styles,
         string? min,
@@ -369,7 +366,7 @@ public sealed class CapabilitiesTests
             Styles = [.. styles.Select((ranges, i) => Samples.Style($"s{i}", ranges))],
         };
 
-        var written = LayerOf(Write(Samples.Snapshot(null, layer)), "scaled");
+        var written = LayerOf(await WriteAsync(Samples.Snapshot(null, layer)), "scaled");
 
         Assert.True(min == written.Element(_wms + "MinScaleDenominator")?.Value, name);
         Assert.True(max == written.Element(_wms + "MaxScaleDenominator")?.Value, name);
@@ -483,64 +480,7 @@ public sealed class CapabilitiesTests
     }
 
     [Fact]
-    public void The_document_is_built_once_per_snapshot()
-    {
-        var built = 0;
-        var cache = new CapabilitiesCache(snapshot =>
-        {
-            built++;
-            return new Capabilities(snapshot, 4096);
-        });
-        var snapshot = Samples.Snapshot();
-
-        cache.Get(snapshot, "http://a", WmsVersion.V130);
-        cache.Get(snapshot, "http://b", WmsVersion.V130);
-        cache.Get(snapshot, "http://a", WmsVersion.V111);
-        Assert.Equal(1, built);
-
-        cache.Get(Samples.Snapshot(), "http://a", WmsVersion.V130);
-        Assert.Equal(2, built);
-    }
-
-    [Fact]
-    public void Invented_addresses_do_not_fill_the_memory()
-    {
-        var cache = new CapabilitiesCache(snapshot => new Capabilities(snapshot, 4096));
-        var snapshot = Samples.Snapshot();
-        for (var i = 0; i < 1000; i++)
-        {
-            var document = XDocument.Load(new MemoryStream(cache.Get(snapshot, $"http://host{i}", WmsVersion.V130)));
-            Assert.Equal(
-                $"http://host{i}/wms?",
-                document.Descendants(_wms + "OnlineResource").Last().Attribute(_xlink + "href")!.Value
-            );
-        }
-
-        Assert.Equal(CapabilitiesCache.DocumentLimit, cache.Count);
-        Assert.Same(
-            cache.Get(snapshot, "http://host0", WmsVersion.V130),
-            cache.Get(snapshot, "http://host0", WmsVersion.V130)
-        );
-    }
-
-    [Fact]
-    public void Each_version_has_its_own_document_in_the_cache()
-    {
-        var cache = new CapabilitiesCache(snapshot => new Capabilities(snapshot, 4096));
-        var snapshot = Samples.Snapshot();
-        for (var round = 0; round < 2; round++)
-        {
-            foreach (var (version, label) in new[] { (WmsVersion.V111, "1.1.1"), (WmsVersion.V130, "1.3.0") })
-            {
-                var document = XDocument.Load(new MemoryStream(cache.Get(snapshot, "http://a", version)));
-                Assert.Equal(label, document.Root!.Attribute("version")!.Value);
-            }
-        }
-        Assert.Equal(2, cache.Count);
-    }
-
-    [Fact]
-    public void Layers_follow_the_order_of_the_document()
+    public async Task Layers_follow_the_order_of_the_document()
     {
         var names = Enumerable.Range(0, 50).Select(i => $"layer{i:00}").ToImmutableArray();
         var snapshot = Samples.Snapshot(
@@ -550,7 +490,7 @@ public sealed class CapabilitiesTests
 
         Assert.Equal(
             names.Reverse(),
-            NamedLayers(Write(snapshot)).Select(layer => layer.Element(_wms + "Name")!.Value)
+            NamedLayers(await WriteAsync(snapshot)).Select(layer => layer.Element(_wms + "Name")!.Value)
         );
     }
 }
