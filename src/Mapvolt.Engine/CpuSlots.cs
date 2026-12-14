@@ -4,9 +4,9 @@ using Mapvolt.Core;
 namespace Mapvolt.Engine;
 
 /// <summary>
-/// The CPU slots of the server, and the permits of heavy maps. A heavy map holds a permit from before its first
-/// query to its end. There are half as many permits as slots, and a map uses one slot at a time, so heavy maps
-/// never have more than half of the slots.
+/// The CPU slots of the server, and the permits of heavy requests: large maps and pages, and every count of features.
+/// They hold a permit from before their first query to their end. There are half as many permits as slots, and a
+/// request uses one slot at a time, so heavy requests never have more than half of the slots.
 /// </summary>
 public sealed class CpuSlots : IDisposable
 {
