@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","numberMatched":2,"numberReturned":2,"timeStamp":"2026-12-14T09:30:00Z","links":[],"features":[
+{"type":"Feature","id":"parcels.1","geometry":null,"properties":{"id":1,"2nd":"a < b"}},
+{"type":"Feature","id":"parcels.2","geometry":null,"properties":{"id":2,"2nd":null}}
+]}
