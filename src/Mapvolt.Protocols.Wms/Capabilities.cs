@@ -13,6 +13,8 @@ internal sealed record OfferedLayer(
 /// <summary>
 /// What the Capabilities of one snapshot say, in every version. Everything but the public address is worked out
 /// once, in the constructor. Boxes are east first here; the writer of each version puts them in its own order.
+/// Only the start of a document holds the address. It is written for each request. The rest is written once per
+/// version, at its first use, and shared by all requests.
 /// </summary>
 internal sealed class Capabilities
 {
@@ -30,8 +32,13 @@ internal sealed class Capabilities
     /// <summary>A layer cannot be drawn now or has no known extent, so nobody should keep this document.</summary>
     public bool IsTemporary { get; }
 
+    private readonly Lazy<ReadOnlyMemory<byte>> _rest130;
+    private readonly Lazy<ReadOnlyMemory<byte>> _rest111;
+
     public Capabilities(Snapshot snapshot, int pictureSide)
     {
+        _rest130 = new(() => Capabilities130.Rest(this));
+        _rest111 = new(() => Capabilities111.Rest(this));
         Title = snapshot.Server.Title;
         PictureSide = pictureSide;
         Crs = snapshot.PublishedCrs;
@@ -65,8 +72,11 @@ internal sealed class Capabilities
     private static bool IsWms(LayerDefinition layer) => layer.Services.HasFlag(LayerServices.Wms);
 
     /// <param name="address">Public address of the server without a slash at the end.</param>
-    public byte[] Write(string address, WmsVersion version) =>
-        version == WmsVersion.V130 ? Capabilities130.Write(this, address) : Capabilities111.Write(this, address);
+    public byte[] Head(string address, WmsVersion version) =>
+        version == WmsVersion.V130 ? Capabilities130.Head(this, address) : Capabilities111.Head(this, address);
+
+    /// <summary>The bytes after <see cref="Head"/>. Never changed and never copied: they go to the response as they are.</summary>
+    public ReadOnlyMemory<byte> Rest(WmsVersion version) => (version == WmsVersion.V130 ? _rest130 : _rest111).Value;
 
     /// <summary>
     /// Both versions have one range per layer, not per style. It is the smallest range around all rules of all

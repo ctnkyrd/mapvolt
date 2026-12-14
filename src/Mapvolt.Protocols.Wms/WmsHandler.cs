@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wms;
 
-/// <summary>Answers one WMS request. Holds no state but the finished Capabilities.</summary>
+/// <summary>Answers one WMS request. Holds no state but the Capabilities of the active snapshot.</summary>
 internal sealed partial class WmsHandler
 {
     private const string RetryAfterSeconds = "5";
@@ -22,7 +22,7 @@ internal sealed partial class WmsHandler
     private readonly WmsOptions _options;
     private readonly ILogger _logger;
     private readonly GetMapReader _reader;
-    private readonly CapabilitiesCache _capabilities;
+    private readonly PerSnapshot<Capabilities> _capabilities;
 
     public WmsHandler(
         ISnapshotProvider snapshots,
@@ -36,7 +36,7 @@ internal sealed partial class WmsHandler
         _options = options;
         _logger = logger;
         _reader = new GetMapReader();
-        _capabilities = new CapabilitiesCache(snapshot => new Capabilities(snapshot, options.PictureSide(snapshot)));
+        _capabilities = new(snapshot => new Capabilities(snapshot, options.PictureSide(snapshot)));
     }
 
     public async Task HandleAsync(HttpContext context)
@@ -141,13 +141,15 @@ internal sealed partial class WmsHandler
         var version = WmsVersions.Negotiate(
             parameters.Optional(WmsParameter.Version) ?? parameters.Optional(WmsParameter.WmtVer)
         );
-        var document = _capabilities.Get(snapshot, _options.PublicAddress(context, snapshot.Server), version);
+        var content = _capabilities.Get(snapshot);
+        var head = content.Head(_options.PublicAddress(context, snapshot.Server), version);
         context.Response.Headers["Server-Timing"] = ServerTiming(Stopwatch.GetElapsedTime(started), []);
-        if (_capabilities.IsTemporary(snapshot))
-        {
-            // QGIS keeps a document without an expiry date for a day, and would show the outage as long.
-            context.Response.Headers.CacheControl = "no-store";
-        }
+        // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
+        // public_url the addresses come from the request, so only the client may keep the document.
+        context.Response.Headers.CacheControl =
+            content.IsTemporary ? "no-store"
+            : snapshot.Server.PublicUrl is null ? "private, max-age=60"
+            : "max-age=60";
         // 1.3.0 is always text/xml (OGC 06-042, 7.2.3.1). 1.1.1 has its own type, and text/xml for who asks for it.
         var plain =
             version == WmsVersion.V130
@@ -155,7 +157,12 @@ internal sealed partial class WmsHandler
                 parameters.Optional(WmsParameter.Format),
                 StringComparison.OrdinalIgnoreCase
             );
-        return SendAsync(context, plain ? Capabilities111.PlainXml : Capabilities111.ContentType, document);
+        return SendAsync(
+            context,
+            plain ? Capabilities111.PlainXml : Capabilities111.ContentType,
+            head,
+            content.Rest(version)
+        );
     }
 
     private async Task SendErrorAsync(HttpContext context, WmsVersion form, Exception error)
@@ -214,13 +221,23 @@ internal sealed partial class WmsHandler
         }
     }
 
-    private async Task SendAsync(HttpContext context, string contentType, byte[] body)
+    /// <summary>Sends two pieces of bytes as one body, so that a shared part needs no copy.</summary>
+    private async Task SendAsync(
+        HttpContext context,
+        string contentType,
+        ReadOnlyMemory<byte> body,
+        ReadOnlyMemory<byte> more = default
+    )
     {
         context.Response.ContentType = contentType;
-        context.Response.ContentLength = body.Length;
+        context.Response.ContentLength = (long)body.Length + more.Length;
         if (!HttpMethods.IsHead(context.Request.Method))
         {
-            await SendBodyAsync(context, writer => CopyAsync(body, writer, context.RequestAborted));
+            await SendBodyAsync(context, async writer =>
+            {
+                await CopyAsync(body, writer, context.RequestAborted);
+                await CopyAsync(more, writer, context.RequestAborted);
+            });
         }
     }
 
