@@ -251,7 +251,8 @@ jobs:
           SUMS_DIGEST: ${{ needs.archives.outputs.sums }}
         run: |
           cd archives
-          check() { if command -v sha256sum >/dev/null; then sha256sum --check "$@"; else shasum --algorithm 256 --check "$@"; fi; }
+          # macOS has a program called sha256sum as well, but it does not know --check.
+          check() { if [[ "${RUNNER_OS}" == "macOS" ]]; then shasum --algorithm 256 --check "$@"; else sha256sum --check "$@"; fi; }
           echo "${SUMS_DIGEST}  SHA256SUMS" | check
           grep -F "mapvolt-${VERSION}-${RID}.tar.gz" SHA256SUMS > mine
           check mine
