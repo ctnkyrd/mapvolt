@@ -258,6 +258,7 @@ public sealed class ReadTests(ITestOutputHelper output)
         output.WriteLine($"no query runs {clock.ElapsedMilliseconds} ms after the cancellation");
         Assert.True(clock.ElapsedMilliseconds < 1000);
         Assert.Equal(0, lease.Blocks);
+        Assert.False(lease.BlocksMayStayCalled); // a database that answers is no reason to say it
         Assert.Equal(
             5000,
             (await Layers.ReadAsync(source, [await QueryAsync(source, "reader_tests.roads")], ct: Ct)).Rows
