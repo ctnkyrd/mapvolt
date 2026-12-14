@@ -79,7 +79,9 @@ public sealed class ConcurrencyTests(ITestOutputHelper output)
         using var world = new World(slots: 1);
         world.Source["parcels"] = Parcels(2_000);
         var read = new TaskCompletionSource();
+        var decodes = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var go = new TaskCompletionSource();
+        world.Source.BeforeDecode = () => decodes.TrySetResult();
         world.Source.BeforeChunk = async (chunk, ct) =>
         {
             if (chunk == 1)
@@ -90,6 +92,8 @@ public sealed class ConcurrencyTests(ITestOutputHelper output)
         };
         var slow = world.BytesAsync(Request(128, 128, _parcels));
         await read.Task.WaitAsync(TestContext.Current.CancellationToken);
+        // The slot is also free before the map works on its first chunk. Only after that has begun does it say something.
+        await decodes.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         await WaitUntil(() => world.Slots.InUse == 0);
 
         using (await world.Slots.RentAsync(TimeSpan.Zero, begins: true, TestContext.Current.CancellationToken))
