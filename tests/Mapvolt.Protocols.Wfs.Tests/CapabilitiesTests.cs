@@ -82,6 +82,7 @@ public sealed class CapabilitiesTests
     [Theory]
     [InlineData("https://maps.example.org/gis")]
     [InlineData("http://127.0.0.1:8080")]
+    [InlineData("http://[2001:db8::1]:8080/gis")]
     [InlineData("https://maps.example.org/a&b/\"c\"/<d>/İ")]
     public async Task Three_operations_have_one_address_for_get_and_none_for_post(string address)
     {

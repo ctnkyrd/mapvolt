@@ -70,7 +70,22 @@ public sealed class FindTests
     [Fact]
     public void The_list_and_the_lookup_agree()
     {
-        foreach (var snapshot in new[] { Full(), Full().Without(["ponds", "parcels", "roads"]), Snapshot(null) })
+        var off = Full().Without(["parcels", "rivers"]);
+        // The system of a lost layer is a guess, and it must be the same guess.
+        var guessed = off with
+        {
+            Unavailable = [.. off.Unavailable.Select(l => l with { Definition = l.Definition with { Srid = 3857 } })],
+        };
+        foreach (
+            var snapshot in new[]
+            {
+                Full(),
+                Full().Without(["ponds", "parcels", "roads"]),
+                guessed,
+                Snapshot(null, Layer("extent_unknown")),
+                Snapshot(null),
+            }
+        )
         {
             ImmutableArray<FeatureType> visible = FeatureTypes.Visible(snapshot);
             foreach (var type in visible)
