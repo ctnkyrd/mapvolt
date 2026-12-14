@@ -40,7 +40,7 @@ public sealed class SilentSourceCallsTests
         var text = Head + Layer("lakes") + Layer("fields", "land", Filled("#112233", "{ class: wheat }"));
         var running = await Running(text);
         var world = Without(ErrorKind.SourceUnavailable, "city");
-        world.Answer = _ => FakeSource.Facts([new AttributeColumn("id", AttributeType.Int64, [])]);
+        world.Answer = _ => FakeSource.Facts([new AttributeColumn("id", AttributeType.Int64)]);
 
         var result = await world.Compile(text, running);
 

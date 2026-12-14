@@ -43,9 +43,9 @@ internal sealed class SilentSourceWorld : IVectorSources
 
     public static LayerFacts Facts(long rows) =>
         FakeSource.Facts([
-            new AttributeColumn("id", AttributeType.Int64, []),
-            new AttributeColumn("class", AttributeType.Text, []),
-            new AttributeColumn("lanes", AttributeType.Int32, []),
+            new AttributeColumn("id", AttributeType.Int64),
+            new AttributeColumn("class", AttributeType.Text),
+            new AttributeColumn("lanes", AttributeType.Int32),
         ]) with
         {
             EstimatedRows = rows,

@@ -19,7 +19,10 @@ internal sealed class PostGisChunk(INativeBlock? block, int dataBytes) : RawChun
     public override ReadOnlySpan<int> Offsets => block is null ? _noRows : WriteOffsets;
     public override ReadOnlySpan<int> Rules => WriteRules;
     public override ReadOnlySpan<byte> Data => WriteData;
-    public override IReadOnlyList<AttributeColumn> Attributes => [];
+
+    /// <summary>Maps read no columns.</summary>
+    public override bool TryValue(int row, int column, out ReadOnlySpan<byte> text) =>
+        throw new ArgumentOutOfRangeException(nameof(column));
 
     public Span<UInt128> WriteKeys => At<UInt128>(0, Count);
     public Span<int> WriteOffsets => At<int>(OffsetsAt(Count), Count + 1);

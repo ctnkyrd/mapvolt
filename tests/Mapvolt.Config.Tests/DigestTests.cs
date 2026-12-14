@@ -229,9 +229,9 @@ public sealed class DigestTests
                 ValueTask.FromResult(
                     FakeSource.Facts(
                         [
-                            new AttributeColumn("class", AttributeType.Text, []),
-                            new AttributeColumn("lanes", AttributeType.Int32, []),
-                            new AttributeColumn("tunnel", AttributeType.Boolean, []),
+                            new AttributeColumn("class", AttributeType.Text),
+                            new AttributeColumn("lanes", AttributeType.Int32),
+                            new AttributeColumn("tunnel", AttributeType.Boolean),
                         ],
                         kind,
                         overlap

@@ -258,6 +258,15 @@ public sealed class ComparisonReviewTests
     public void A_record_that_is_read_by_name_has_no_member_the_comparison_does_not_know(Type record, string members) =>
         Assert.Equal(members.Split(", "), Members(record));
 
+    /// <summary>The kinds that only a WFS filter has. No document can write them.</summary>
+    private static readonly RowFilter[] _onlyInRequests =
+    [
+        new Or([new IsNull("a")]),
+        new Not(new IsNull("a")),
+        new Like("a", "b%", true),
+        new InBox(new Box(0, 0, 1, 1)),
+    ];
+
     /// <summary>A new kind of condition would throw, and a new operator would be shown as "lte".</summary>
     [Fact]
     public void There_is_no_kind_of_condition_and_no_operator_the_comparison_does_not_know()
@@ -267,9 +276,11 @@ public sealed class ComparisonReviewTests
             typeof(RowFilter)
                 .Assembly.GetTypes()
                 .Where(t => t.BaseType == typeof(RowFilter))
+                .Except(_onlyInRequests.Select(f => f.GetType()))
                 .Select(t => t.Name)
                 .Order()
         );
+        Assert.All(_onlyInRequests, f => Assert.Throws<ArgumentOutOfRangeException>(() => Canonical.Filter(f)));
         Assert.Equal(
             ["Equal", "Greater", "GreaterOrEqual", "Less", "LessOrEqual", "NotEqual"],
             Enum.GetNames<CompareOperator>().Order()

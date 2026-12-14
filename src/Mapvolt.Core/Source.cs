@@ -7,12 +7,21 @@ public enum QueryPurpose
 {
     Map,
     Features,
+
+    /// <summary>The answer is one chunk with one row, whose value 0 is the number of rows.</summary>
     Count,
     Build,
 }
 
-public sealed record PageRange(int Count, long StartIndex, ImmutableArray<object>? AfterKey);
+/// <summary>
+/// AfterKey: one text per key column, as <see cref="RawChunk.TryValue"/> gave it. Only where the key is unique.
+/// </summary>
+public sealed record PageRange(int Count, long StartIndex, ImmutableArray<string>? AfterKey);
 
+/// <summary>
+/// Columns is for Features only: first the columns of the key, then the columns to write, in their order. A column of
+/// the key that is also written stands in both parts.
+/// </summary>
 public sealed record LayerQuery(
     CompiledLayer Layer,
     QueryPurpose Purpose,
@@ -21,10 +30,15 @@ public sealed record LayerQuery(
     CompiledStyle? Style,
     double ScaleDenominator,
     double Tolerance, // largest rounding error in table units
-    PageRange? Page
+    PageRange? Page,
+    ImmutableArray<string> Columns = default
 );
 
-public sealed record DecodeResult(GeometryBatch Batch, int SkippedRows);
+/// <summary>A skipped row has no shape in the batch. A row without geometry has one, of the kind Empty.</summary>
+public sealed record DecodeResult(GeometryBatch Batch, int SkippedRows)
+{
+    public int FirstSkipped { get; init; } = -1; // row in the chunk; -1: none
+}
 
 public interface IVectorSource
 {

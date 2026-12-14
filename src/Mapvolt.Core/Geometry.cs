@@ -29,7 +29,13 @@ public abstract class RawChunk : IDisposable
 
     /// <summary>For sorting. Integer keys keep their order, all others are a 128 bit hash of their bytes.</summary>
     public abstract ReadOnlySpan<UInt128> Keys { get; }
-    public abstract IReadOnlyList<AttributeColumn> Attributes { get; } // WFS only
+
+    /// <summary>
+    /// A value as UTF-8 text. <paramref name="column"/> is an index into <see cref="LayerQuery.Columns"/>. False: NULL.
+    /// The text is valid until the chunk is disposed. A part of the key has the text of the database, from which it can
+    /// read the value again; a column to write has the form of section 10 of the specification.
+    /// </summary>
+    public abstract bool TryValue(int row, int column, out ReadOnlySpan<byte> text);
     public abstract void Dispose();
 }
 
@@ -67,7 +73,7 @@ public abstract class PixelBatch : IDisposable
 /// <summary>One entry per feature, 32 bytes (48 with Rule before Key). Drawing order: Rule descending, then Key.</summary>
 public readonly record struct DrawItem(UInt128 Key, int Rule, int Batch, int Feature);
 
-public sealed record AttributeColumn(string Name, AttributeType Type, IReadOnlyList<object?> Values);
+public sealed record AttributeColumn(string Name, AttributeType Type);
 
 public enum AttributeType
 {

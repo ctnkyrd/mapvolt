@@ -29,7 +29,7 @@ internal sealed class FakeSource : IVectorSource
 
     public FakeSource AddTable(string table, params (string Name, AttributeType Type)[] columns)
     {
-        _tables[table] = [.. columns.Select(c => new AttributeColumn(c.Name, c.Type, []))];
+        _tables[table] = [.. columns.Select(c => new AttributeColumn(c.Name, c.Type))];
         return this;
     }
 

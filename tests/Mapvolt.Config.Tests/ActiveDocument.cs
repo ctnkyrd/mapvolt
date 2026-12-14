@@ -11,7 +11,7 @@ internal static class ActiveDocument
     public const string NeedsClass = "    filter: { class: x }\n";
 
     public static LayerFacts OtherColumns =>
-        FakeSource.Facts([new AttributeColumn("secret_column", AttributeType.Int64, [])]);
+        FakeSource.Facts([new AttributeColumn("secret_column", AttributeType.Int64)]);
 
     public const string CitySilent = "Source city cannot be read at the moment.";
 

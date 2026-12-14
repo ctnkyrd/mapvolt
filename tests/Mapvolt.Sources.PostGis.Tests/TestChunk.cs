@@ -22,7 +22,9 @@ internal sealed class TestChunk(byte[][] rows) : RawChunk
     public override ReadOnlySpan<byte> Data => _data;
     public override ReadOnlySpan<int> Rules => new int[rows.Length];
     public override ReadOnlySpan<UInt128> Keys => new UInt128[rows.Length];
-    public override IReadOnlyList<AttributeColumn> Attributes => [];
+
+    public override bool TryValue(int row, int column, out ReadOnlySpan<byte> text) =>
+        throw new ArgumentOutOfRangeException(nameof(column));
 
     public override void Dispose() { }
 }
