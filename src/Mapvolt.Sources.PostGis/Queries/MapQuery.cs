@@ -23,9 +23,12 @@ internal enum SortKey
 
     /// <summary>The same, with the partition in a fourth column.</summary>
     PlaceInPartition,
+
+    /// <summary>Not a map: the rows come in their order.</summary>
+    None,
 }
 
-/// <summary>The statement for one layer of a map.</summary>
+/// <summary>The statement for one query: a layer of a map, a page of features or their number.</summary>
 internal sealed record MapQuery(
     string Sql,
     IReadOnlyList<NpgsqlParameter> Values,
@@ -37,16 +40,26 @@ internal sealed record MapQuery(
     /// <summary>PostGIS accepts -7 to 7 digits in TWKB.</summary>
     private const int MostDigits = 7;
 
+    /// <summary>False: the statement gives no geometry and no rule, only the columns with text.</summary>
+    public bool HasGeometry { get; init; } = true;
+
+    /// <summary>The number of columns with text, which come last. A map has none.</summary>
+    public int TextColumns { get; init; }
+
     /// <summary>
     /// Null: no rule is active at this scale, so there is nothing to read.
     /// </summary>
-    public static MapQuery? Build(LayerQuery query, TableInfo table, GeometryEncoding transfer)
-    {
-        if (query.Purpose != QueryPurpose.Map)
+    public static MapQuery? Build(LayerQuery query, TableInfo table, GeometryEncoding transfer) =>
+        query.Purpose switch
         {
-            throw new NotSupportedException($"{query.Purpose} is built with a later work package.");
-        }
+            QueryPurpose.Map => BuildMap(query, table, transfer),
+            QueryPurpose.Features => FeatureSql.Page(query, table),
+            QueryPurpose.Count => FeatureSql.Count(query, table),
+            _ => throw new NotSupportedException($"{query.Purpose} is built with a later work package."),
+        };
 
+    private static MapQuery? BuildMap(LayerQuery query, TableInfo table, GeometryEncoding transfer)
+    {
         var rules = ActiveRules(query.Style, query.ScaleDenominator);
         if (rules.Count == 0)
         {
@@ -73,8 +86,13 @@ internal sealed record MapQuery(
         sql.Add(",\n       ");
         AppendRule(sql, rules, query.Layer, table);
         var key = AppendKey(sql, facts, table);
-        sql.Add("\n").Add(table.From(facts.Key)).Add("\nWHERE ");
-        AppendConditions(sql, query, rules, table);
+        sql.Add("\n").Add(table.From(facts.Key));
+        AppendConditions(sql, query, table);
+        if (rules[^1].Condition >= 0)
+        {
+            AppendAnyRule(sql, query, rules, table);
+        }
+
         return new MapQuery(
             sql.ToString(),
             sql.Values,
@@ -157,9 +175,10 @@ internal sealed record MapQuery(
 
     /// <summary>
     /// The column itself if its type allows nothing else. Otherwise curves are made straight, collections are
-    /// sorted by kind, and surfaces give NULL: one of them would make ST_AsTWKB fail the whole query.
+    /// sorted by kind, and surfaces give NULL: one of them would make ST_AsTWKB fail the whole query. A collection that
+    /// would lose a part, which is a triangle or a TIN, counts as a surface.
     /// </summary>
-    private static void AppendGeometry(SqlText sql, ColumnInfo column, double tolerance, Crs crs)
+    public static void AppendGeometry(SqlText sql, ColumnInfo column, double tolerance, Crs crs)
     {
         var type = column.Geometry!;
         var name = SqlName.Quote(column.Name);
@@ -184,6 +203,7 @@ internal sealed record MapQuery(
                                  WHEN ST_GeometryType({name}) IN ('ST_CircularString', 'ST_CompoundCurve', 'ST_CurvePolygon', 'ST_MultiCurve', 'ST_MultiSurface')
                                  THEN {straight}
                                  WHEN ST_GeometryType({name}) = 'ST_GeometryCollection'
+                                  AND ST_NPoints({straight}) = ST_NPoints(ST_CollectionExtract({straight}, 1)) + ST_NPoints(ST_CollectionExtract({straight}, 2)) + ST_NPoints(ST_CollectionExtract({straight}, 3))
                                  THEN ST_Collect(ARRAY[
                                    ST_CollectionExtract({straight}, 1),
                                    ST_CollectionExtract({straight}, 2),
@@ -262,53 +282,82 @@ internal sealed record MapQuery(
         return SortKey.Text;
     }
 
-    private static void AppendConditions(
-        SqlText sql,
-        LayerQuery query,
-        List<(int Index, int Condition)> rules,
-        TableInfo table
-    )
+    /// <summary>
+    /// WHERE with the filter of the layer, the one of the request and the box. Every statement that reads rows for a
+    /// client gets them here, so none can forget the filter of the layer.
+    /// </summary>
+    public static void AppendConditions(SqlText sql, LayerQuery query, TableInfo table)
     {
-        var geometry = SqlName.Quote(table.GeometryColumn.Name);
-        if (query.Box is { } box)
+        var first = true;
+        SqlText Next()
         {
-            // && compares boxes only and does not look at the SRID.
-            sql.Add(geometry)
-                .Add(" && ST_MakeEnvelope(")
-                .Value(box.MinX, NpgsqlDbType.Double)
-                .Add(", ")
-                .Value(box.MinY, NpgsqlDbType.Double)
-                .Add(", ")
-                .Value(box.MaxX, NpgsqlDbType.Double)
-                .Add(", ")
-                .Value(box.MaxY, NpgsqlDbType.Double)
-                .Add(")");
+            sql.Add(first ? "\nWHERE " : "\n  AND ");
+            first = false;
+            return sql;
         }
-        else
+
+        var isMap = query.Purpose == QueryPurpose.Map;
+        var geometry = SqlName.Quote(table.GeometryColumn.Name);
+        if (isMap && query.Box is { } picture)
         {
-            sql.Add(geometry).Add(" IS NOT NULL");
+            AppendBox(Next(), geometry, picture);
+        }
+        else if (isMap)
+        {
+            Next().Add(geometry).Add(" IS NOT NULL");
         }
 
         foreach (var filter in new[] { query.Layer.Definition.Filter, query.Filter })
         {
             if (filter is not null)
             {
-                sql.Add("\n  AND ");
+                // In parentheses, whatever it is: an OR without them would open the filter of the layer. The
+                // conditions of a map come from the document, which has no OR.
+                Next().Add(isMap ? "" : "(");
                 FilterSql.Append(sql, filter, table);
+                sql.Add(isMap ? "" : ")");
             }
         }
 
-        if (rules[^1].Condition >= 0)
+        if (!isMap && query.Box is { } box)
         {
-            // No rule takes everything: a row without a rule is not drawn and not read.
-            sql.Add("\n  AND (");
-            for (var i = 0; i < rules.Count; i++)
-            {
-                sql.Add(i == 0 ? "" : " OR ");
-                FilterSql.Append(sql, query.Layer.Conditions[rules[i].Condition], table);
-            }
-
-            sql.Add(")");
+            AppendBox(Next(), geometry, box);
         }
+
+        if (first)
+        {
+            Next().Add("true");
+        }
+    }
+
+    /// <summary>&amp;&amp; compares boxes only and does not look at the SRID.</summary>
+    private static void AppendBox(SqlText sql, string geometry, Box box) =>
+        sql.Add(geometry)
+            .Add(" && ST_MakeEnvelope(")
+            .Value(box.MinX, NpgsqlDbType.Double)
+            .Add(", ")
+            .Value(box.MinY, NpgsqlDbType.Double)
+            .Add(", ")
+            .Value(box.MaxX, NpgsqlDbType.Double)
+            .Add(", ")
+            .Value(box.MaxY, NpgsqlDbType.Double)
+            .Add(")");
+
+    /// <summary>No rule takes everything: a row without a rule is not drawn and not read.</summary>
+    private static void AppendAnyRule(
+        SqlText sql,
+        LayerQuery query,
+        List<(int Index, int Condition)> rules,
+        TableInfo table
+    )
+    {
+        sql.Add("\n  AND (");
+        for (var i = 0; i < rules.Count; i++)
+        {
+            sql.Add(i == 0 ? "" : " OR ");
+            FilterSql.Append(sql, query.Layer.Conditions[rules[i].Condition], table);
+        }
+
+        sql.Add(")");
     }
 }

@@ -96,7 +96,8 @@ internal sealed class Database : IAsyncDisposable
     /// stays in <see cref="Exception.InnerException"/> and is for the log only. A statement that ran out of time is
     /// <c>Busy</c>: the database answered, so it must not count as down.
     /// </summary>
-    public MapvoltException Translate(Exception error, string? layer)
+    /// <param name="purpose">Null: the inspection. It was the first to use the functions of PostGIS.</param>
+    public MapvoltException Translate(Exception error, string? layer, QueryPurpose? purpose = null)
     {
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
         var text = error is not PostgresException postgres
@@ -105,12 +106,15 @@ internal sealed class Database : IAsyncDisposable
             {
                 PostgresErrorCodes.QueryCanceled => string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{where}: the query did not end within {_deadline.TotalSeconds:0.###} s. Zoom in, or ask the operator to check the spatial index."
+                    $"{where}: the query did not end within {_deadline.TotalSeconds:0.###} s. {Advice(purpose)}"
                 ),
                 PostgresErrorCodes.InsufficientPrivilege =>
                     $"{where}: the database does not let this server read the table. Ask the operator to grant SELECT.",
-                PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn =>
-                    $"{where}: the table has changed since the configuration was loaded. Ask the operator to check it.",
+                PostgresErrorCodes.ProgramLimitExceeded => $"{where}: a row is larger than PostgreSQL can send, which "
+                    + $"is about 1 GB. {AdviceForSize(purpose)}",
+                // A function can only be missing at a read when a column has another type now.
+                PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
+                PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
                 PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject =>
                     $"{where}: the functions of PostGIS were not found. Ask the operator to install PostGIS and to "
                         + "put its schema into the search path of the database user.",
@@ -124,9 +128,12 @@ internal sealed class Database : IAsyncDisposable
                     $"{where}: the database does not accept the connection. Try again later, or ask the operator.",
                 _ => $"{where}: the database reported an error. The operator finds it in the log.",
             };
-        var kind = error is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled }
-            ? ErrorKind.Busy
-            : ErrorKind.SourceUnavailable;
+        var kind = (error as PostgresException)?.SqlState switch
+        {
+            PostgresErrorCodes.QueryCanceled => ErrorKind.Busy,
+            PostgresErrorCodes.ProgramLimitExceeded => ErrorKind.LimitReached,
+            _ => ErrorKind.SourceUnavailable,
+        };
         return new MapvoltException(kind, text, error);
     }
 
@@ -140,10 +147,31 @@ internal sealed class Database : IAsyncDisposable
         _free.Dispose();
     }
 
+    private static string Changed(string where) =>
+        $"{where}: the table has changed since the configuration was loaded. Ask the operator to check it.";
+
+    private static string AdviceForSize(QueryPurpose? purpose) =>
+        purpose == QueryPurpose.Features
+            ? "Ask for fewer columns with PROPERTYNAME, or ask the operator to split it."
+            : "Ask the operator to split it.";
+
+    private static string Advice(QueryPurpose? purpose) =>
+        purpose switch
+        {
+            QueryPurpose.Features =>
+                "Ask for a smaller BBOX or fewer features with COUNT, or ask the operator to check the indexes of the table.",
+            QueryPurpose.Count => "Ask for a smaller BBOX, or ask the operator to check the indexes of the table.",
+            _ => "Zoom in, or ask the operator to check the spatial index.",
+        };
+
+    /// <summary>
+    /// The last three fix the text of dates, intervals and numbers, which a user or a database can change. The time zone
+    /// is not ours: a view like "valid today" depends on it, so our SQL names UTC where it needs it.
+    /// </summary>
     private static string StartOptions(SourceDefinition definition, PostGisLimits limits) =>
         string.Create(
             CultureInfo.InvariantCulture,
-            $"-c random_page_cost={definition.RandomPageCost} -c statement_timeout={(long)limits.Deadline.TotalMilliseconds} -c default_transaction_read_only=on -c jit=off"
+            $"-c random_page_cost={definition.RandomPageCost} -c statement_timeout={(long)limits.Deadline.TotalMilliseconds} -c default_transaction_read_only=on -c jit=off -c DateStyle=ISO -c IntervalStyle=iso_8601 -c extra_float_digits=1"
         );
 
     private static MapvoltException Wrong(SourceDefinition definition, string what)
