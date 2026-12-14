@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
+using System.Text.RegularExpressions;
 using Mapvolt.Core;
 
 namespace Mapvolt.Config;
@@ -610,7 +611,7 @@ internal sealed partial class Binder(ErrorList errors)
             errors.Add(
                 node.At,
                 path,
-                $"{path}: the value (not shown) cannot be a namespace. Write an address that starts with http://, https:// or urn:, without spaces and with ASCII characters only, for example https://maps.example.org/gis/features."
+                $"{path}: the value (not shown) cannot be a namespace. Write an address that starts with http://, https:// or urn:, for example https://maps.example.org/gis/features. Use only the letters a to z, digits and - . _ ~ : / with at most one #, and write any other character as % and two hex digits. A ? is not possible, because QGIS cuts the name there."
             );
             return null;
         }
@@ -628,21 +629,25 @@ internal sealed partial class Binder(ErrorList errors)
         return text;
     }
 
-    /// <summary>One condition per line, so that a limit on the length is one more line.</summary>
     private static bool IsNamespace(string text, out Uri uri)
     {
         uri = null!;
-        return text.All(c => c is > ' ' and <= '~')
-            && !text.Contains('@')
-            && Uri.TryCreate(text, UriKind.Absolute, out var found)
-            && (uri = found) is not null
-            && (
-                found.Scheme is "http" or "https"
-                    ? text.StartsWith($"{found.Scheme}://", StringComparison.OrdinalIgnoreCase) && found.Host.Length > 0
-                    : found.Scheme == "urn" && IsUrn(text)
-            );
+        return NamespaceForm().IsMatch(text) && Uri.TryCreate(text, UriKind.Absolute, out uri!);
     }
 
-    /// <summary><c>urn:name:rest</c>, both parts with at least one character.</summary>
-    private static bool IsUrn(string text) => text.Split(':', 3) is [_, { Length: > 0 }, { Length: > 0 }];
+    /// <summary>
+    /// <c>http://host:port/path#part</c> or <c>urn:name:rest</c>, with few characters, because a name can never be taken
+    /// back: QGIS cuts at a question mark, libxml2 refuses a document with a character that no address may have, and
+    /// the rest are signs of XML or of the parameter NAMESPACES. Both cases are written out, because a comparison that
+    /// ignores capitals takes the Kelvin sign for a K.
+    /// </summary>
+    [GeneratedRegex(
+        """
+        ^(?: (?i:https?)://[A-Za-z0-9._~-]+(?: :[0-9]+ )?(?: /(?: [A-Za-z0-9._~:/-] | %[0-9A-Fa-f]{2} )* )?
+          | (?i:urn):[A-Za-z0-9-]+:(?: [A-Za-z0-9._~:/-] | %[0-9A-Fa-f]{2} )+ )
+        (?: \#(?: [A-Za-z0-9._~:/-] | %[0-9A-Fa-f]{2} )* )?\z
+        """,
+        RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace
+    )]
+    private static partial Regex NamespaceForm();
 }
