@@ -85,6 +85,7 @@ public sealed class DecoderTests(ITestOutputHelper output) : IAsyncDisposable
 
         using var batch = result.Batch;
         Assert.Equal(1, result.SkippedRows);
+        Assert.Equal(1, result.FirstSkipped);
         Assert.Equal([0, 2], batch.SourceRow.ToArray());
         Assert.Equal([1, 2, 1, 2], batch.Xy.ToArray());
     }
@@ -99,6 +100,7 @@ public sealed class DecoderTests(ITestOutputHelper output) : IAsyncDisposable
 
         using var batch = result.Batch;
         Assert.Equal(0, result.SkippedRows);
+        Assert.Equal(-1, result.FirstSkipped);
         Assert.Equal([1e9, -1e9], batch.Xy.ToArray());
     }
 
