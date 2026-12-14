@@ -593,6 +593,10 @@ internal sealed partial class Binder(ErrorList errors)
         return null;
     }
 
+    /// <summary>
+    /// The namespace of the feature types. It is repeated at every layer and kept by clients in their projects, so
+    /// only a plain address or URN is taken, and nothing that belongs to a standard.
+    /// </summary>
     private string? ReadNamespace(Node node, string path)
     {
         var text = ReadText(node, path, "an address or URN such as https://maps.example.org/gis/features");
@@ -601,16 +605,44 @@ internal sealed partial class Binder(ErrorList errors)
             return null;
         }
 
-        if (Uri.TryCreate(text, UriKind.Absolute, out _) && !text.Any(char.IsWhiteSpace) && !text.Contains('@'))
+        if (!IsNamespace(text, out var uri))
         {
-            return text;
+            errors.Add(
+                node.At,
+                path,
+                $"{path}: the value (not shown) cannot be a namespace. Write an address that starts with http://, https:// or urn:, without spaces and with ASCII characters only, for example https://maps.example.org/gis/features."
+            );
+            return null;
         }
 
-        errors.Add(
-            node.At,
-            path,
-            $"{path}: the value (not shown) is not an absolute address. Write a full address or URN without spaces, for example https://maps.example.org/gis/features."
-        );
-        return null;
+        if (uri.Host.TrimEnd('.') is "www.w3.org" or "www.opengis.net")
+        {
+            errors.Add(
+                node.At,
+                path,
+                $"{path}: this namespace belongs to a standard. Write an address of your own, for example https://maps.example.org/gis/features, or leave the key out."
+            );
+            return null;
+        }
+
+        return text;
     }
+
+    /// <summary>One condition per line, so that a limit on the length is one more line.</summary>
+    private static bool IsNamespace(string text, out Uri uri)
+    {
+        uri = null!;
+        return text.All(c => c is > ' ' and <= '~')
+            && !text.Contains('@')
+            && Uri.TryCreate(text, UriKind.Absolute, out var found)
+            && (uri = found) is not null
+            && (
+                found.Scheme is "http" or "https"
+                    ? text.StartsWith($"{found.Scheme}://", StringComparison.OrdinalIgnoreCase) && found.Host.Length > 0
+                    : found.Scheme == "urn" && IsUrn(text)
+            );
+    }
+
+    /// <summary><c>urn:name:rest</c>, both parts with at least one character.</summary>
+    private static bool IsUrn(string text) => text.Split(':', 3) is [_, { Length: > 0 }, { Length: > 0 }];
 }
