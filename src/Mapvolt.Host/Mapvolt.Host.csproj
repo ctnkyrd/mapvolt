@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>mapvolt</AssemblyName>
+    <RootNamespace>Mapvolt.Host</RootNamespace>
+    <Version>0.1.0-dev</Version>
+    <!--
+      Memory, section 8: the managed heap holds only small objects and gets 40% of the container. The native budget
+      takes another 40% (MemoryBudget reads this value to find the size of the container).
+      Workstation GC, not concurrent: Server GC keeps one heap per core and keeps memory the budget needs for pictures,
+      and the background GC thread has nothing to win with a heap this small. Both are the defaults, written down here.
+    -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="40" />
+    <InternalsVisibleTo Include="Mapvolt.Host.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <ProjectReference Include="..\Mapvolt.Engine\Mapvolt.Engine.csproj" />
+    <ProjectReference Include="..\Mapvolt.Sources.PostGis\Mapvolt.Sources.PostGis.csproj" />
+    <ProjectReference Include="..\Mapvolt.Projection\Mapvolt.Projection.csproj" />
+    <ProjectReference Include="..\Mapvolt.Render\Mapvolt.Render.csproj" />
+    <ProjectReference Include="..\Mapvolt.Overviews\Mapvolt.Overviews.csproj" />
+    <ProjectReference Include="..\Mapvolt.Config\Mapvolt.Config.csproj" />
+    <ProjectReference Include="..\Mapvolt.Protocols.Wms\Mapvolt.Protocols.Wms.csproj" />
+    <ProjectReference Include="..\Mapvolt.Protocols.Wfs\Mapvolt.Protocols.Wfs.csproj" />
+  </ItemGroup>
+</Project>

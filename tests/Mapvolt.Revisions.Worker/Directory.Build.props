@@ -1,0 +1,7 @@
+<Project>
+  <!--
+    The worker is a plain program, not a test project. This file stops the search for tests/Directory.Build.props,
+    which would add the test framework, and takes the settings of the repository only.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)../../Directory.Build.props" />
+</Project>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="System.IO.Hashing" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- For tests of parts without a public door, such as Scalars and RevisionStore.SecondFlush. -->
+    <InternalsVisibleTo Include="Mapvolt.Config.Tests" />
+  </ItemGroup>
+</Project>

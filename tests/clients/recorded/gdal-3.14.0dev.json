@@ -1,0 +1,84 @@
+{
+  "client": "GDAL WMS driver",
+  "version": "3.14.0dev (image pinned by digest in docker/gdal.mjs)",
+  "how": "GDAL ran in a container; a proxy between it and the server logged every request. The query is kept as GDAL sent it, with the proxy address replaced by <server>.",
+  "source": "recorded",
+  "document": "documents/clients.yaml",
+  "requests": [
+    {
+      "name": "Capabilities for gdalinfo WMS:<url>",
+      "settings": "gdalinfo \"WMS:http://host/wms?\"",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetCapabilities",
+      "headers": {
+        "user-agent": "GDAL/3.14.0",
+        "accept": "*/*"
+      },
+      "expect": {
+        "kind": "capabilities",
+        "version": "1.1.1"
+      }
+    },
+    {
+      "name": "gdal_translate of the subdataset exactly as GDAL names it",
+      "settings": "no FORMAT in the name, so GDAL's default image/jpeg",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&request=GetMap&version=1.1.1&layers=compass&styles=&format=image/jpeg&width=879&height=1024&bbox=3600029.90000000,4800018.40000000,3600230.10000000,4800251.60000000&srs=EPSG:3857&transparent=FALSE",
+      "headers": {
+        "user-agent": "GDAL WMS driver (https://gdal.org/frmt_wms.html)",
+        "accept": "*/*"
+      },
+      "expect": {
+        "kind": "error",
+        "code": "InvalidFormat",
+        "contains": "Use FORMAT=image/png"
+      }
+    },
+    {
+      "name": "gdal_translate with FORMAT=image/png, WMS 1.1.1",
+      "settings": "subdataset name with FORMAT=image/png",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&request=GetMap&version=1.1.1&layers=compass&styles=&format=image/png&width=879&height=1024&bbox=3600029.90000000,4800018.40000000,3600230.10000000,4800251.60000000&srs=EPSG:3857&transparent=FALSE",
+      "headers": {
+        "user-agent": "GDAL WMS driver (https://gdal.org/frmt_wms.html)",
+        "accept": "*/*"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "gdal_translate with FORMAT=image/png, WMS 1.3.0",
+      "settings": "subdataset name with FORMAT=image/png, VERSION=1.3.0 and CRS= edited in",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&request=GetMap&version=1.3.0&layers=compass&styles=&format=image/png&width=879&height=1024&bbox=3600029.90000000,4800018.40000000,3600230.10000000,4800251.60000000&crs=EPSG:3857&transparent=FALSE",
+      "headers": {
+        "user-agent": "GDAL WMS driver (https://gdal.org/frmt_wms.html)",
+        "accept": "*/*"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "gdal_translate of a layer that does not exist",
+      "settings": "LAYERS=nosuchlayer, FORMAT=image/png",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&request=GetMap&version=1.1.1&layers=nosuchlayer&styles=&format=image/png&width=879&height=1024&bbox=3600029.90000000,4800018.40000000,3600230.10000000,4800251.60000000&srs=EPSG:3857&transparent=FALSE",
+      "headers": {
+        "user-agent": "GDAL WMS driver (https://gdal.org/frmt_wms.html)",
+        "accept": "*/*"
+      },
+      "expect": {
+        "kind": "error",
+        "code": "LayerNotDefined",
+        "contains": "nosuchlayer"
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mapvolt.Engine.Tests" />
+    <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
+  </ItemGroup>
+</Project>

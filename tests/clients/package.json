@@ -1,0 +1,20 @@
+{
+  "name": "mapvolt-client-tests",
+  "private": true,
+  "description": "Tests that run real map clients against a Mapvolt server. Test tools only, never part of the product.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node scripts/run.mjs",
+    "replay": "node scripts/replay.mjs",
+    "record": "node scripts/record.mjs",
+    "browsers": "playwright test",
+    "install-browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "leaflet": "1.9.4",
+    "maplibre-gl": "6.22.0",
+    "ol": "10.11.0"
+  }
+}

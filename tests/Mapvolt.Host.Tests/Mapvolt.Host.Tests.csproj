@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The tests start the host in process. Projects do not pass their references on (see Directory.Build.props),
+    so everything the host loads at run time is named here.
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\Mapvolt.Host\Mapvolt.Host.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Engine\Mapvolt.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Sources.PostGis\Mapvolt.Sources.PostGis.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Projection\Mapvolt.Projection.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Render\Mapvolt.Render.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Overviews\Mapvolt.Overviews.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Config\Mapvolt.Config.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wms\Mapvolt.Protocols.Wms.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wfs\Mapvolt.Protocols.Wfs.csproj" />
+  </ItemGroup>
+</Project>

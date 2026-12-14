@@ -1,0 +1,19 @@
+# Security
+
+Mapvolt is in early development. There is no release, and only the newest state of `main` gets fixes.
+
+## Report a weakness
+
+Please do not open a public issue. Use **Report a vulnerability** on the **Security** tab of this repository: only the
+maintainer sees the report. Helpful is the commit, the request or the configuration that shows the problem, and what
+happens.
+
+One person maintains this project, so there is no promised answer time. You will hear when the report was read, and
+you are named in the fix if you like.
+
+## What to know before you run it
+
+- There is no login. The server listens on `127.0.0.1` unless you tell it otherwise. Open other addresses only on a
+  network you trust, or put a proxy with a login in front.
+- Give the server a database role that can only read what may be public.
+- A password in the configuration document is refused. It belongs in an environment variable or a file.

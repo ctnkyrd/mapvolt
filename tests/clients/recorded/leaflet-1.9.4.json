@@ -1,0 +1,138 @@
+{
+  "client": "Leaflet",
+  "version": "1.9.4",
+  "source": "recorded",
+  "how": "The library ran in headless Chromium 160.0.8195.19 on a test page (pages/leaflet.html); the browser's requests to the server were logged. Only the options named under \"settings\" were set. The 3 first requests of each set-up, sorted by query string, are kept.",
+  "document": "documents/clients.yaml",
+  "requests": [
+    {
+      "name": "tileLayer.wms with only the layer named",
+      "settings": "L.tileLayer.wms(url, { layers })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fjpeg&transparent=false&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4799939.628195931,3600031.158175232,4800092.502252499",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "InvalidFormat",
+        "contains": "Use FORMAT=image/png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with only the layer named",
+      "settings": "L.tileLayer.wms(url, { layers })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fjpeg&transparent=false&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4800092.502252499,3600031.158175232,4800245.376309068",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "InvalidFormat",
+        "contains": "Use FORMAT=image/png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with only the layer named",
+      "settings": "L.tileLayer.wms(url, { layers })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fjpeg&transparent=false&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4800245.376309068,3600031.158175232,4800398.250365639",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "InvalidFormat",
+        "contains": "Use FORMAT=image/png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and transparent",
+      "settings": "{ layers, format: 'image/png', transparent: true }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=true&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4799939.628195931,3600031.158175232,4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and transparent",
+      "settings": "{ layers, format: 'image/png', transparent: true }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=true&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4800092.502252499,3600031.158175232,4800245.376309068",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and transparent",
+      "settings": "{ layers, format: 'image/png', transparent: true }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=true&version=1.1.1&width=256&height=256&srs=EPSG%3A3857&bbox=3599878.2841186617,4800245.376309068,3600031.158175232,4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and version 1.3.0",
+      "settings": "{ layers, format: 'image/png', version: '1.3.0' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=false&version=1.3.0&width=256&height=256&crs=EPSG%3A3857&bbox=3599878.2841186617,4799939.628195931,3600031.158175232,4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and version 1.3.0",
+      "settings": "{ layers, format: 'image/png', version: '1.3.0' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=false&version=1.3.0&width=256&height=256&crs=EPSG%3A3857&bbox=3599878.2841186617,4800092.502252499,3600031.158175232,4800245.376309068",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "tileLayer.wms with format image/png and version 1.3.0",
+      "settings": "{ layers, format: 'image/png', version: '1.3.0' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "service=WMS&request=GetMap&layers=compass&styles=&format=image%2Fpng&transparent=false&version=1.3.0&width=256&height=256&crs=EPSG%3A3857&bbox=3599878.2841186617,4800245.376309068,3600031.158175232,4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    }
+  ]
+}

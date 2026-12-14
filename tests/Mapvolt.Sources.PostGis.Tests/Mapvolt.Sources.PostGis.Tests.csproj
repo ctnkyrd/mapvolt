@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Sources.PostGis\Mapvolt.Sources.PostGis.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Projection\Mapvolt.Projection.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Mapvolt.Projection.Tests\TestMemory.cs" Link="Shared\TestMemory.cs" />
+    <Compile Include="..\Mapvolt.Projection.Tests\TestDatabase.cs" Link="Shared\TestDatabase.cs" />
+    <None Update="sql\*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <ProjectReference Include="..\Mapvolt.Engine\Mapvolt.Engine.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mapvolt.Protocols.Wms.Tests" />
+  </ItemGroup>
+</Project>

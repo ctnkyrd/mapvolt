@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A second process for the tests of the revision store: they kill it, or run it beside another writer. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Config\Mapvolt.Config.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+  </ItemGroup>
+</Project>

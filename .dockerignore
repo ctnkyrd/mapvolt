@@ -1,0 +1,14 @@
+# The build context holds only what the image needs: the sources and the files that restore reads.
+**
+!global.json
+!nuget.config
+!Directory.Build.props
+!Directory.Packages.props
+!.editorconfig
+!src/**
+
+# Build output and local files inside src
+**/bin/
+**/obj/
+**/*.user
+**/TestResults/

@@ -1,0 +1,459 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Data;
+using System.IO.Hashing;
+using Mapvolt.Core;
+using Npgsql;
+
+namespace Mapvolt.Sources.PostGis.Queries;
+
+/// <summary>
+/// One request: a single batch on a single connection, read row by row and handed out in chunks. Holds no CPU
+/// slot. Columns are read in the order of the statement, so a large geometry never lies in managed memory.
+/// </summary>
+internal sealed class ReadSession(
+    Database database,
+    IReadOnlyList<LayerQuery> queries,
+    Func<NpgsqlConnection, CancellationToken, ValueTask<MapQuery?[]>> build,
+    int maxGeometryBytes,
+    IMemoryLease memory,
+    CancellationToken ct
+) : IAsyncDisposable
+{
+    private const int ChunkRows = 1024;
+    private const int ChunkBytes = 1024 * 1024;
+    private const int FirstStaging = 64 * 1024;
+    private const int CopyBuffer = 16 * 1024;
+
+    private MapQuery?[]? _statements;
+    private ConnectionLease? _connection;
+    private NpgsqlBatch? _batch;
+    private NpgsqlDataReader? _reader;
+
+    private int _layer;
+    private int _sequence;
+    private bool _layerOpen;
+    private int _results;
+    private bool _hasRow;
+
+    // The geometry of the current row when it did not fit into the last chunk any more.
+    private Stream? _geometry;
+    private bool _geometryKnown;
+
+    private byte[]? _copy;
+    private readonly UInt128[] _keys = ArrayPool<UInt128>.Shared.Rent(ChunkRows);
+    private readonly int[] _offsets = ArrayPool<int>.Shared.Rent(ChunkRows + 1);
+    private readonly int[] _rules = ArrayPool<int>.Shared.Rent(ChunkRows);
+    private INativeBlock? _staging;
+    private int _stagingBytes;
+    private int _rows;
+    private int _bytes;
+
+    /// <summary>Null after the last chunk of the last layer.</summary>
+    public async ValueTask<RawChunk?> NextAsync()
+    {
+        if (_layer == queries.Count)
+        {
+            return null;
+        }
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_statements is null)
+            {
+                await StartAsync().ConfigureAwait(false);
+            }
+
+            return await ReadChunkAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (ct.IsCancellationRequested && error is not MapvoltException)
+        {
+            throw new OperationCanceledException("The request was cancelled.", error, ct);
+        }
+        catch (Exception error) when (Database.IsDriverError(error))
+        {
+            throw database.Translate(error, queries[Math.Min(_layer, queries.Count - 1)].Layer.Definition.Name);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await CloseAsync().ConfigureAwait(false);
+        _staging?.Dispose();
+        _staging = null;
+        if (_copy is not null)
+        {
+            ArrayPool<byte>.Shared.Return(_copy);
+            _copy = null;
+        }
+
+        ArrayPool<UInt128>.Shared.Return(_keys);
+        ArrayPool<int>.Shared.Return(_offsets);
+        ArrayPool<int>.Shared.Return(_rules);
+    }
+
+    private async ValueTask StartAsync()
+    {
+        if (!queries.Any(MapQuery.HasActiveRule))
+        {
+            _statements = new MapQuery?[queries.Count];
+            return;
+        }
+
+        _connection = await database.OpenAsync(ct).ConfigureAwait(false);
+        var statements = await build(_connection.Connection, ct).ConfigureAwait(false);
+        if (statements.Any(s => s is not null))
+        {
+            _batch = _connection.Connection.CreateBatch();
+            foreach (var statement in statements)
+            {
+                if (statement is null)
+                {
+                    continue;
+                }
+
+                var command = new NpgsqlBatchCommand(statement.Sql);
+                foreach (var value in statement.Values)
+                {
+                    command.Parameters.Add(value);
+                }
+
+                _batch.BatchCommands.Add(command);
+            }
+
+            _reader = await _batch.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct).ConfigureAwait(false);
+        }
+
+        _statements = statements;
+    }
+
+    private async ValueTask<RawChunk> ReadChunkAsync()
+    {
+        var statement = _statements![_layer];
+        if (statement is null)
+        {
+            return await EndLayerAsync(Empty()).ConfigureAwait(false);
+        }
+
+        var reader = _reader!;
+        if (!_layerOpen)
+        {
+            if (_results++ > 0)
+            {
+                await reader.NextResultAsync(ct).ConfigureAwait(false);
+            }
+
+            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+            _layerOpen = true;
+        }
+
+        (_rows, _bytes, _offsets[0]) = (0, 0, 0);
+        while (_hasRow && _rows < ChunkRows)
+        {
+            if (!_geometryKnown)
+            {
+                _geometry = await reader.IsDBNullAsync(0, ct).ConfigureAwait(false) ? null : reader.GetStream(0);
+                _geometryKnown = true;
+            }
+
+            var length = _geometry?.Length ?? 0;
+            if (length > maxGeometryBytes)
+            {
+                throw new MapvoltException(
+                    ErrorKind.LimitReached,
+                    $"Layer {queries[_layer].Layer.Definition.Name}: one geometry has {length / 1048576.0:N1} MB, "
+                        + $"the limit is {maxGeometryBytes / 1048576.0:N1} MB. Ask the operator to split it."
+                );
+            }
+
+            if (_rows > 0 && _bytes + length > ChunkBytes)
+            {
+                break;
+            }
+
+            if (length > ChunkBytes)
+            {
+                var large = await ReadLargeAsync(reader, statement, (int)length).ConfigureAwait(false);
+                return large.IsLast ? await EndLayerAsync(large).ConfigureAwait(false) : large;
+            }
+
+            await EnsureStagingAsync(_bytes + (int)length).ConfigureAwait(false);
+            if (_geometry is not null)
+            {
+                await CopyAsync(_geometry, (int)length, _staging!, _bytes).ConfigureAwait(false);
+                _bytes += (int)length;
+            }
+
+            _geometryKnown = false;
+            _rules[_rows] = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
+            _keys[_rows] = await ReadKeyAsync(reader, statement, _staging, _offsets[_rows], (int)length)
+                .ConfigureAwait(false);
+            _offsets[++_rows] = _bytes;
+            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+        }
+
+        if (_rows == 0)
+        {
+            return await EndLayerAsync(Empty()).ConfigureAwait(false);
+        }
+
+        if (_hasRow)
+        {
+            return await CloseChunkAsync(statement, isLast: false).ConfigureAwait(false);
+        }
+
+        return await EndLayerAsync(await CloseChunkAsync(statement, isLast: true).ConfigureAwait(false))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>One geometry above 1 MB: written straight into its own chunk, so it exists only once.</summary>
+    private async ValueTask<RawChunk> ReadLargeAsync(NpgsqlDataReader reader, MapQuery statement, int length)
+    {
+        var block = await RentAsync((int)PostGisChunk.Size(1, length)).ConfigureAwait(false);
+        try
+        {
+            var at = PostGisChunk.DataAt(1);
+            await CopyAsync(_geometry!, length, block, at).ConfigureAwait(false);
+            _geometryKnown = false;
+            var rule = (int)Number(await ReadSmallAsync(reader, 1).ConfigureAwait(false));
+            var key = await ReadKeyAsync(reader, statement, block, at, length).ConfigureAwait(false);
+            _hasRow = await reader.ReadAsync(ct).ConfigureAwait(false);
+            var chunk = new PostGisChunk(block, length)
+            {
+                Layer = _layer,
+                Sequence = _sequence++,
+                Count = 1,
+                IsLast = !_hasRow,
+                Encoding = statement.Encoding,
+                NullIsSkipped = true,
+            };
+            chunk.WriteKeys[0] = key;
+            chunk.WriteOffsets[0] = 0;
+            chunk.WriteOffsets[1] = length;
+            chunk.WriteRules[0] = rule;
+            return chunk;
+        }
+        catch
+        {
+            block.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The connection goes back as soon as the last row of the request is here, before it is decoded or drawn.</summary>
+    private async ValueTask<RawChunk> EndLayerAsync(RawChunk last)
+    {
+        _layer++;
+        _sequence = 0;
+        _layerOpen = false;
+        try
+        {
+            if (_layer == queries.Count)
+            {
+                await CloseAsync().ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            last.Dispose();
+            throw;
+        }
+
+        return last;
+    }
+
+    private PostGisChunk Empty() =>
+        new(null, 0)
+        {
+            Layer = _layer,
+            Sequence = _sequence++,
+            Count = 0,
+            IsLast = true,
+            Encoding = _statements![_layer]?.Encoding ?? GeometryEncoding.Twkb,
+        };
+
+    private async ValueTask<RawChunk> CloseChunkAsync(MapQuery statement, bool isLast)
+    {
+        var size = (int)PostGisChunk.Size(_rows, _bytes);
+        var chunk = new PostGisChunk(await RentAsync(size).ConfigureAwait(false), _bytes)
+        {
+            Layer = _layer,
+            Sequence = _sequence++,
+            Count = _rows,
+            IsLast = isLast,
+            Encoding = statement.Encoding,
+            NullIsSkipped = true,
+        };
+        _keys.AsSpan(0, _rows).CopyTo(chunk.WriteKeys);
+        _offsets.AsSpan(0, _rows + 1).CopyTo(chunk.WriteOffsets);
+        _rules.AsSpan(0, _rows).CopyTo(chunk.WriteRules);
+        _staging?.Span[.._bytes].CopyTo(chunk.WriteData);
+        return chunk;
+    }
+
+    private async ValueTask EnsureStagingAsync(int bytes)
+    {
+        if (bytes <= _stagingBytes)
+        {
+            return;
+        }
+
+        var size = Math.Min(ChunkBytes, Math.Max(bytes, Math.Max(FirstStaging, _stagingBytes * 2)));
+        var larger = await RentAsync(size).ConfigureAwait(false);
+        if (_staging is not null)
+        {
+            _staging.Span[.._bytes].CopyTo(larger.Span);
+            _staging.Dispose();
+        }
+
+        (_staging, _stagingBytes) = (larger, size);
+    }
+
+    /// <summary>Grows the lease first: here, and only here, the request can wait for memory.</summary>
+    private async ValueTask<INativeBlock> RentAsync(int bytes)
+    {
+        await memory.GrowAsync(bytes, ct).ConfigureAwait(false);
+        return memory.Rent(bytes);
+    }
+
+    private async ValueTask CopyAsync(Stream source, int length, INativeBlock target, int at)
+    {
+        _copy ??= ArrayPool<byte>.Shared.Rent(CopyBuffer);
+        while (length > 0)
+        {
+            var part = Math.Min(length, _copy.Length);
+            await source.ReadExactlyAsync(_copy.AsMemory(0, part), ct).ConfigureAwait(false);
+            _copy.AsSpan(0, part).CopyTo(target.Span[at..]);
+            at += part;
+            length -= part;
+        }
+    }
+
+    /// <summary>Geometry hashes stand in where a key is missing, NULL or not unique, so the order never depends on the table.</summary>
+    private async ValueTask<UInt128> ReadKeyAsync(
+        NpgsqlDataReader reader,
+        MapQuery statement,
+        INativeBlock? block,
+        int at,
+        int length
+    )
+    {
+        UInt128 HashOfGeometry() => block is null ? default : XxHash128.HashToUInt128(block.Span.Slice(at, length));
+
+        if (statement.SortKey == SortKey.Geometry || await reader.IsDBNullAsync(2, ct).ConfigureAwait(false))
+        {
+            return HashOfGeometry();
+        }
+
+        switch (statement.SortKey)
+        {
+            case SortKey.Integer:
+                var value = Number(await ReadSmallAsync(reader, 2).ConfigureAwait(false));
+                // The sign bit turned round keeps the order of negative numbers.
+                return new UInt128((ulong)value ^ (1UL << 63), statement.KeyIsUnique ? 0 : (ulong)HashOfGeometry());
+            case SortKey.Text:
+                var hash = await HashOfTextAsync(reader.GetStream(2)).ConfigureAwait(false);
+                return statement.KeyIsUnique ? hash : new UInt128((ulong)(hash >> 64), (ulong)HashOfGeometry());
+            default:
+                var place = Place(await ReadSmallAsync(reader, 2).ConfigureAwait(false));
+                var partition =
+                    statement.SortKey == SortKey.PlaceInPartition
+                        ? (uint)Number(await ReadSmallAsync(reader, 3).ConfigureAwait(false))
+                        : 0;
+                return new UInt128(partition, place);
+        }
+    }
+
+    /// <summary>
+    /// The bytes of a short column that is not NULL, valid until the next read. The getters of the driver that wait
+    /// without blocking create a task for every value, which is an object per row. The stream is one object for all
+    /// rows. Asking for NULL first waits for the header of the column, so that <c>GetStream</c> finds it in memory.
+    /// </summary>
+    private async ValueTask<ReadOnlyMemory<byte>> ReadSmallAsync(NpgsqlDataReader reader, int column)
+    {
+        await reader.IsDBNullAsync(column, ct).ConfigureAwait(false);
+        var stream = reader.GetStream(column);
+        _copy ??= ArrayPool<byte>.Shared.Rent(CopyBuffer);
+        var bytes = _copy.AsMemory(0, checked((int)stream.Length));
+        await stream.ReadExactlyAsync(bytes, ct).ConfigureAwait(false);
+        return bytes;
+    }
+
+    /// <summary>smallint, integer, bigint or oid, as PostgreSQL sends them. An oid comes back through a cast to uint.</summary>
+    private static long Number(ReadOnlyMemory<byte> bytes) =>
+        bytes.Length switch
+        {
+            2 => BinaryPrimitives.ReadInt16BigEndian(bytes.Span),
+            4 => BinaryPrimitives.ReadInt32BigEndian(bytes.Span),
+            8 => BinaryPrimitives.ReadInt64BigEndian(bytes.Span),
+            _ => throw new InvalidOperationException($"A number of {bytes.Length} bytes is not expected."),
+        };
+
+    /// <summary>A ctid: the block in four bytes, the place in it in two.</summary>
+    private static ulong Place(ReadOnlyMemory<byte> bytes) =>
+        bytes.Length == 6
+            ? ((ulong)BinaryPrimitives.ReadUInt32BigEndian(bytes.Span) << 16)
+                | BinaryPrimitives.ReadUInt16BigEndian(bytes.Span[4..])
+            : throw new InvalidOperationException($"A ctid of {bytes.Length} bytes is not expected.");
+
+    private async ValueTask<UInt128> HashOfTextAsync(Stream text)
+    {
+        _copy ??= ArrayPool<byte>.Shared.Rent(CopyBuffer);
+        var read = await text.ReadAtLeastAsync(_copy, _copy.Length, throwOnEndOfStream: false, ct)
+            .ConfigureAwait(false);
+        if (read < _copy.Length)
+        {
+            return XxHash128.HashToUInt128(_copy.AsSpan(0, read));
+        }
+
+        var hash = new XxHash128();
+        while (read > 0)
+        {
+            hash.Append(_copy.AsSpan(0, read));
+            read = await text.ReadAsync(_copy, ct).ConfigureAwait(false);
+        }
+
+        return hash.GetCurrentHashAsUInt128();
+    }
+
+    /// <summary>
+    /// Gives the connection back in a healthy state. If rows are still on their way, PostgreSQL gets a cancel
+    /// request first: without it the driver would read the rest of the table.
+    /// </summary>
+    private async ValueTask CloseAsync()
+    {
+        var (connection, batch, reader) = (_connection, _batch, _reader);
+        (_connection, _batch, _reader) = (null, null, null);
+        if (connection is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (batch is not null && (_hasRow || _layer < queries.Count))
+            {
+                batch.Cancel();
+            }
+
+            if (reader is not null)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (batch is not null)
+            {
+                await batch.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception error) when (Database.IsDriverError(error) || error is OperationCanceledException)
+        {
+            // The rows are not wanted any more. The driver closes a connection that it cannot use again.
+        }
+        finally
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

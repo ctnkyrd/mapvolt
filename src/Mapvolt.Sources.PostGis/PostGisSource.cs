@@ -1,0 +1,129 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using Mapvolt.Core;
+using Mapvolt.Sources.PostGis.Decoding;
+using Mapvolt.Sources.PostGis.Queries;
+using Mapvolt.Sources.PostGis.Tables;
+using Npgsql;
+
+namespace Mapvolt.Sources.PostGis;
+
+/// <summary>Reads one PostGIS database.</summary>
+internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
+{
+    private readonly SourceDefinition _definition;
+    private readonly PostGisLimits _limits;
+    private readonly Inspector _inspector;
+    private readonly Database _database;
+
+    // What InspectAsync found and the contracts do not carry: kind of table, declared type, types of the columns.
+    private readonly ConcurrentDictionary<(string Table, string? Geometry), TableInfo> _tables = new();
+
+    public PostGisSource(
+        SourceDefinition definition,
+        Func<string, string?> resolve,
+        IProjection projection,
+        PostGisLimits limits
+    )
+    {
+        _definition = definition;
+        _limits = limits;
+        _inspector = new Inspector(projection, limits);
+        _database = new Database(definition, resolve, limits);
+    }
+
+    /// <summary>
+    /// <c>SourceUnavailable</c> and <c>Busy</c> may pass by themselves. Every other error says that the document
+    /// and the database do not fit together, and a second attempt will not help.
+    /// </summary>
+    public async ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct)
+    {
+        TableInfo? table = null;
+        try
+        {
+            await using var lease = await _database.OpenAsync(ct).ConfigureAwait(false);
+            var catalog = new Catalog(lease.Connection, ct);
+            table = await catalog.FindTableAsync(layer).ConfigureAwait(false);
+            var facts = await _inspector.InspectAsync(catalog, layer, table).ConfigureAwait(false);
+            _tables[(layer.Table, layer.Geometry)] = table;
+            return facts;
+        }
+        catch (Exception error) when (ct.IsCancellationRequested && error is not MapvoltException)
+        {
+            throw new OperationCanceledException("The inspection was cancelled.", error, ct);
+        }
+        catch (PostgresException error)
+            when (table is not null && error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            // Only once the table is known. Before that, the same code is about the connection or the catalogs.
+            throw Catalog.RefuseUnreadable(layer, table, error);
+        }
+        catch (Exception error) when (Database.IsDriverError(error))
+        {
+            throw _database.Translate(error, layer.Name);
+        }
+    }
+
+    public async IAsyncEnumerable<RawChunk> ReadAsync(
+        IReadOnlyList<LayerQuery> queries,
+        IMemoryLease memory,
+        [EnumeratorCancellation] CancellationToken ct
+    )
+    {
+        await using var session = new ReadSession(
+            _database,
+            queries,
+            (connection, token) => BuildAsync(queries, connection, token),
+            _limits.MaxGeometryBytes,
+            memory,
+            ct
+        );
+        while (await session.NextAsync().ConfigureAwait(false) is { } chunk)
+        {
+            yield return chunk;
+        }
+    }
+
+    public DecodeResult Decode(RawChunk chunk, IMemoryLease memory) =>
+        GeometryDecoder.Decode(
+            chunk,
+            nullIsSkipped: chunk is PostGisChunk { NullIsSkipped: true },
+            _database.Name,
+            memory
+        );
+
+    /// <summary>
+    /// Not built yet. Null would be a wrong answer: it says that the table has no counters, and whoever asks would
+    /// never see a change.
+    /// </summary>
+    public ValueTask<DataFingerprint?> PollAsync(CompiledLayer layer, CancellationToken ct) =>
+        throw new NotSupportedException(
+            "The PostGIS source does not watch tables for changes yet. That comes with work package 9, the overviews."
+        );
+
+    public ValueTask DisposeAsync() => _database.DisposeAsync();
+
+    private async ValueTask<MapQuery?[]> BuildAsync(
+        IReadOnlyList<LayerQuery> queries,
+        NpgsqlConnection connection,
+        CancellationToken ct
+    )
+    {
+        var statements = new MapQuery?[queries.Count];
+        for (var i = 0; i < statements.Length; i++)
+        {
+            var layer = queries[i].Layer.Definition;
+            if (!_tables.TryGetValue((layer.Table, layer.Geometry), out var table))
+            {
+                // A layer that another instance inspected. On the same connection: a request never holds two.
+                table = await new Catalog(connection, ct).FindTableAsync(layer).ConfigureAwait(false);
+                _tables[(layer.Table, layer.Geometry)] = table;
+            }
+
+            statements[i] = MapQuery.Build(queries[i], table, _definition.Transfer);
+        }
+
+        return statements;
+    }
+}

@@ -1,0 +1,312 @@
+# Continuous integration: every pull request and every push to main, unless nothing that the jobs read has changed.
+#
+# Rules of this file:
+# - Only actions from GitHub itself (actions/*), each pinned by the full hash of a commit, with the version
+#   beside it. Update a hash and its version together, and read the hash from the tag in the action's repository.
+# - No secrets, and read-only access to the repository. Nothing is published or pushed anywhere.
+# - No text that a pull request writes (title, branch name, description) is used in a command. Pull request code
+#   runs with the read-only token only: the trigger is pull_request, never pull_request_target.
+# - The tests run on the free runners for public repositories, on x86-64 and on arm64.
+name: CI
+
+# A change that touches only these files starts nothing, because no test and no image reads them. One other file in
+# the same change is enough to run everything. Add a file here only if that stays true for it. If checks become required for main, this has to move into the jobs,
+# because a check that never starts would block the merge.
+on:
+  pull_request:
+    paths-ignore: ["**.md", LICENSE, NOTICE, .gitignore]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", LICENSE, NOTICE, .gitignore]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the older run. On main every commit is tested to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # No telemetry of the .NET SDK, of the test platform, of npm and of pip.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  DOTNET_TESTINGPLATFORM_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # The test database of the next steps. It listens on the loopback address only and needs no password.
+  MAPVOLT_TEST_DB: "Host=127.0.0.1;Port=54329;Username=postgres;Database=mapvolt_test"
+
+defaults:
+  run:
+    shell: bash # bash with -e and -o pipefail, so that a failure inside a pipe fails the step
+
+jobs:
+  test:
+    name: Build and test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json # the SDK of the repository, not the one of the image
+
+      - name: Start the test database
+        run: |
+          docker build --tag mapvolt-testdb tests/database
+          docker run --detach --name mapvolt-testdb \
+            --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=mapvolt_test \
+            --publish 127.0.0.1:54329:5432 mapvolt-testdb
+          # Asked over TCP: while the image sets itself up, its first server listens on a socket only.
+          for i in $(seq 1 60); do
+            docker exec mapvolt-testdb pg_isready --host 127.0.0.1 --username postgres --dbname mapvolt_test && exit 0
+            sleep 1
+          done
+          docker logs mapvolt-testdb
+          echo "The test database did not start within 60 seconds." >&2
+          exit 1
+
+      # The image takes the newest PostgreSQL 17 and PostGIS 3, so a failure may come from a new version.
+      - name: Versions of the test database
+        run: |
+          docker exec mapvolt-testdb psql --username postgres --dbname mapvolt_test --tuples-only --command \
+            "SELECT version() UNION ALL SELECT 'PostGIS ' || default_version FROM pg_available_extensions WHERE name = 'postgis'"
+
+      # Locked mode: a lock file that does not match the projects fails here and is never rewritten.
+      - name: Restore
+        run: dotnet restore Mapvolt.slnx --locked-mode
+
+      - name: Format
+        run: |
+          dotnet tool restore
+          dotnet csharpier check .
+
+      - name: Build
+        run: dotnet build Mapvolt.slnx --configuration Release --no-restore -warnaserror
+
+      # The timing test (Category=Timing) is left out on purpose. A shared runner has neighbours that change the
+      # speed from one minute to the next, so a time limit measured here would fail without a reason, or pass
+      # without meaning anything. Time limits are checked on a machine that is kept for it.
+      - name: Test
+        run: |
+          dotnet test --solution Mapvolt.slnx --configuration Release --no-build --no-ansi \
+            --filter-not-trait "Category=Timing" 2>&1 | tee test.log
+
+      # A test that needs the database skips itself without it. A broken connection would then look like success,
+      # so any skipped test fails the job. (The timing test is filtered out above, so nothing may skip.)
+      - name: No test was skipped
+        run: |
+          if grep -Eq '^[[:space:]]*skipped: [1-9]' test.log; then
+            echo "Tests were skipped, so something they need is missing. The lines are:" >&2
+            grep -E '^[[:space:]]*skipped: [1-9]|^skipped ' test.log >&2 || true
+            exit 1
+          fi
+          grep -Eq '^[[:space:]]*succeeded: [1-9]' test.log
+
+      - name: Database log
+        if: failure()
+        run: docker logs mapvolt-testdb || true
+
+  image:
+    name: Product image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the test database and fill it
+        run: |
+          docker build --tag mapvolt-testdb tests/database
+          docker run --detach --name mapvolt-testdb \
+            --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=mapvolt_test \
+            --publish 127.0.0.1:54329:5432 mapvolt-testdb
+          for i in $(seq 1 60); do
+            docker exec mapvolt-testdb pg_isready --host 127.0.0.1 --username postgres --dbname mapvolt_test && break
+            sleep 1
+          done
+          docker exec -i mapvolt-testdb psql --username postgres --dbname mapvolt_test \
+            --set ON_ERROR_STOP=1 --quiet --file - < tests/database/seed.sql
+
+      # Built on the architecture of the runner. The image is not pushed and not saved.
+      - name: Build the image
+        run: docker build --tag mapvolt:ci .
+
+      - name: The image runs as a user other than root
+        run: |
+          user="$(docker image inspect --format '{{.Config.User}}' mapvolt:ci)"
+          echo "User of the image: ${user}"
+          [[ "${user}" =~ ^[0-9]+$ && "${user}" != "0" ]]
+
+      # The container shares the network of the runner, so that it reaches the database on 127.0.0.1 as the tests do.
+      - name: Start the image
+        run: |
+          mkdir -m 755 "${RUNNER_TEMP}/smoke"
+          cat > "${RUNNER_TEMP}/smoke/mapvolt.yaml" <<'DOCUMENT'
+          version: 1
+          sources:
+            city: { type: postgis, connection: "env:CITY_DB" }
+          layers:
+            compass: { source: city, table: mapvolt_acceptance.compass }
+          DOCUMENT
+          chmod 644 "${RUNNER_TEMP}/smoke/mapvolt.yaml"
+          docker run --detach --name mapvolt-ci --network host \
+            --volume "${RUNNER_TEMP}/smoke/mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
+            --env "CITY_DB=${MAPVOLT_TEST_DB}" \
+            mapvolt:ci serve --config /etc/mapvolt/mapvolt.yaml
+
+      - name: Health, and one map
+        run: |
+          for i in $(seq 1 60); do
+            curl --silent --fail http://127.0.0.1:8080/health/ready >/dev/null && break
+            sleep 1
+          done
+          curl --silent --fail --show-error http://127.0.0.1:8080/health/live
+          echo
+          type="$(curl --silent --fail --show-error --output map.png --write-out '%{content_type}' \
+            'http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=compass&STYLES=&CRS=EPSG:3857&BBOX=3600000,4800000,3600256,4800256&WIDTH=256&HEIGHT=256&FORMAT=image/png')"
+          echo "Content type of the map: ${type}"
+          [[ "${type}" == "image/png" ]]
+          # A PNG: the eight bytes of the signature, then the size in the header.
+          python3 -I - <<'CHECK'
+          import struct
+          data = open("map.png", "rb").read()
+          assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+          assert struct.unpack(">II", data[16:24]) == (256, 256), "not 256 x 256"
+          CHECK
+
+      # The check of the image itself (HEALTHCHECK runs "mapvolt health" inside the container, without a shell).
+      - name: The image says that it is healthy
+        run: |
+          for i in $(seq 1 40); do
+            state="$(docker inspect --format '{{.State.Health.Status}}' mapvolt-ci)"
+            [[ "${state}" == "healthy" ]] && exit 0
+            sleep 3
+          done
+          echo "The health state of the container is '${state}'." >&2
+          exit 1
+
+      # The memory budget of the program is of no use if the process keeps more than the budget says. Without the two
+      # MALLOC_ settings of the Dockerfile the container was killed within this time.
+      - name: Memory under load stays inside the container
+        run: |
+          cat > "${RUNNER_TEMP}/smoke/load.yaml" <<'DOCUMENT'
+          version: 1
+          sources:
+            city: { type: postgis, connection: "env:CITY_DB" }
+          layers:
+            points: { source: city, table: mapvolt_acceptance.many_points }
+            parcels: { source: city, table: cadastre.parcels }
+          DOCUMENT
+          chmod 644 "${RUNNER_TEMP}/smoke/load.yaml"
+          docker run --detach --name mapvolt-load --network host --memory 512m --memory-swap 512m \
+            --volume "${RUNNER_TEMP}/smoke/load.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
+            --env "CITY_DB=${MAPVOLT_TEST_DB}" --env MAPVOLT_LISTEN=127.0.0.1:8081 \
+            mapvolt:ci serve --config /etc/mapvolt/mapvolt.yaml
+          for i in $(seq 1 60); do
+            curl --silent --fail http://127.0.0.1:8081/health/ready >/dev/null && break
+            sleep 1
+          done
+          python3 -I tests/database/ci_load.py 8081 40
+          state="$(docker inspect --format '{{.State.Status}}, killed for memory: {{.State.OOMKilled}}' mapvolt-load)"
+          echo "The container is ${state}"
+          [[ "${state}" == "running, killed for memory: false" ]]
+          # Growth shows before a kill does. The peak was 134 MB on 4 cores (arm64) [measured], and above 500 MB
+          # without the settings.
+          group="$(cut -d: -f3 "/proc/$(docker inspect --format '{{.State.Pid}}' mapvolt-load)/cgroup")"
+          peak=$(( $(cat "/sys/fs/cgroup${group}/memory.peak") / 1048576 ))
+          echo "Most memory the container used: ${peak} MB"
+          (( peak < 256 ))
+
+      - name: Logs
+        if: always()
+        run: |
+          docker logs mapvolt-ci || true
+          docker logs mapvolt-load || true
+          docker rm --force mapvolt-ci mapvolt-load mapvolt-testdb || true
+
+  clients:
+    name: Browser and client tests (x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Start the test database and fill it
+        run: |
+          docker build --tag mapvolt-testdb tests/database
+          docker run --detach --name mapvolt-testdb \
+            --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=mapvolt_test \
+            --publish 127.0.0.1:54329:5432 mapvolt-testdb
+          for i in $(seq 1 60); do
+            docker exec mapvolt-testdb pg_isready --host 127.0.0.1 --username postgres --dbname mapvolt_test && break
+            sleep 1
+          done
+          docker exec -i mapvolt-testdb psql --username postgres --dbname mapvolt_test \
+            --set ON_ERROR_STOP=1 --quiet --file - < tests/database/seed.sql
+
+      - name: Build the server
+        run: |
+          dotnet restore src/Mapvolt.Host/Mapvolt.Host.csproj --locked-mode
+          dotnet build src/Mapvolt.Host/Mapvolt.Host.csproj --configuration Release --no-restore -warnaserror
+
+      - name: Install the client tools
+        working-directory: tests/clients
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          python3 -m venv .venv
+          .venv/bin/pip install --index-url https://pypi.org/simple --only-binary=:all: --requirement requirements.txt
+
+      # Recorded requests of all clients, Leaflet, OpenLayers and MapLibre GL JS in headless Chromium, and OWSLib.
+      # QGIS, GDAL in a container and the OGC test suites are not run here. They are for nightly runs.
+      - name: Run the client tests
+        working-directory: tests/clients
+        env:
+          CLIENTS_PYTHON: .venv/bin/python
+          MAPVOLT_HOST_DLL: ${{ github.workspace }}/src/Mapvolt.Host/bin/Release/net10.0/mapvolt.dll
+        run: node scripts/run.mjs
+
+      - name: Database log
+        if: failure()
+        run: docker logs mapvolt-testdb || true

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="System.IO.Hashing" />
+    <!-- The tests compare the generated SQL with stored files. -->
+    <InternalsVisibleTo Include="Mapvolt.Sources.PostGis.Tests" />
+  </ItemGroup>
+</Project>

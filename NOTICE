@@ -1,0 +1,13 @@
+Mapvolt
+Copyright 2026 The Mapvolt authors
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+It uses software developed by others. THIRD-PARTY-NOTICES.md lists it with its licences.
+
+OGC and OpenGIS are trademarks of the Open Geospatial Consortium. QGIS, GDAL, ArcGIS, GeoServer,
+Leaflet, OpenLayers, MapLibre and other product names belong to their owners. Using a name states a fact and
+does not imply endorsement.
+
+The demo data in demo/data/istanbul.sql.gz is (c) OpenStreetMap contributors and available under the Open Database
+License 1.0 (https://opendatacommons.org/licenses/odbl/1-0/). It is not covered by the Apache License of this product.

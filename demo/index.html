@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapvolt demo</title>
+<link rel="icon" href="../assets/icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  #problem { position: absolute; z-index: 1000; left: 50%; top: 1rem; transform: translateX(-50%); max-width: 34rem;
+             padding: .6rem 1rem; background: #fff; border-left: 4px solid #c0392b; font: 15px/1.4 system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="problem" hidden></div>
+<script>
+  // Another port: start with MAPVOLT_PORT=8090 and open index.html?port=8090
+  const port = Number(new URLSearchParams(location.search).get("port")) || 8080;
+  const address = `http://127.0.0.1:${port}/wms`;
+  const land = { default: "#f6f2ea", night: "#17211e" };
+
+  const map = L.map("map", { minZoom: 13, maxZoom: 19, maxBounds: [[40.98, 28.91], [41.06, 29.055]] });
+  const layer = style => {
+    const layers = ["sea", "green", "buildings", "roads", "rails", "stops"];
+    return L.tileLayer.wms(address, {
+      layers: layers.join(), styles: layers.map(() => style).join(), format: "image/png", transparent: true,
+      version: "1.3.0", tileSize: 512, maxZoom: 19, bounds: [[41.0, 28.945], [41.04, 29.02]], look: style,
+      attribution: 'Map: Mapvolt, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+    }).on("tileerror", () => {
+      const box = document.getElementById("problem");
+      box.textContent = `No map from ${address}. Is the demo running? See "docker compose -f demo/compose.yaml ps".`;
+      box.hidden = false;
+    }).on("tileload", () => { document.getElementById("problem").hidden = true; });
+  };
+  const show = style => { map.getContainer().style.background = land[style]; };
+  const styles = { Day: layer("default"), Night: layer("night") };
+  const first = new URLSearchParams(location.search).get("style") === "night" ? "Night" : "Day";
+  map.on("layeradd", e => { if (e.layer.options.look) show(e.layer.options.look); });
+  map.setView([41.0165, 28.9790], 15);
+  styles[first].addTo(map);
+  L.control.layers(styles, null, { collapsed: false }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+</script>
+</body>
+</html>

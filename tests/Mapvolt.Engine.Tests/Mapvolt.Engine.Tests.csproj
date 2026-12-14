@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Engine\Mapvolt.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Render\Mapvolt.Render.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- One test reads the Dockerfile. -->
+    <AssemblyMetadata Include="RepositoryRoot" Value="$(MSBuildThisFileDirectory)../../" />
+  </ItemGroup>
+</Project>

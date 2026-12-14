@@ -1,0 +1,191 @@
+using System.Globalization;
+using Mapvolt.Core;
+using Npgsql;
+
+namespace Mapvolt.Sources.PostGis;
+
+/// <summary>The connections of one source, and the only place where messages of the driver are handled.</summary>
+internal sealed class Database : IAsyncDisposable
+{
+    private const string GssKey = "GSS Encryption Mode";
+
+    private readonly NpgsqlDataSource _connections;
+    private readonly SemaphoreSlim _free;
+    private readonly TimeSpan _deadline;
+
+    public Database(SourceDefinition definition, Func<string, string?> resolve, PostGisLimits limits)
+    {
+        Name = definition.Name;
+        _deadline = limits.Deadline;
+        _free = new SemaphoreSlim(limits.MaxConnections, limits.MaxConnections);
+        var text = resolve(definition.Connection);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw Wrong(definition, "has no value");
+        }
+
+        try
+        {
+            _connections = NpgsqlDataSource.Create(Settings(text, definition, limits));
+        }
+        catch (Exception error) when (error is ArgumentException or FormatException or InvalidOperationException)
+        {
+            // Without the original: its message can contain a part of the text.
+            throw Wrong(definition, "cannot be read");
+        }
+    }
+
+    public string Name { get; }
+
+    /// <summary>The operator's connection text with our settings. Opens nothing.</summary>
+    internal static NpgsqlConnectionStringBuilder Settings(
+        string text,
+        SourceDefinition definition,
+        PostGisLimits limits
+    )
+    {
+        var builder = new NpgsqlConnectionStringBuilder(text)
+        {
+            ApplicationName = "mapvolt",
+            MaxPoolSize = limits.MaxConnections,
+            MinPoolSize = 0,
+            Timeout = Math.Clamp((int)Math.Ceiling(limits.Deadline.TotalSeconds), 1, 1024),
+            // PostgreSQL and the caller's token end a query. This ends the wait for a server that went silent.
+            CommandTimeout = (int)Math.Ceiling(limits.Deadline.TotalSeconds) + 5,
+            MaxAutoPrepare = 0, // a kept plan does not know the box and may read the whole table
+            Multiplexing = false,
+            Enlist = false,
+            IncludeErrorDetail = false,
+            PersistSecurityInfo = false,
+        };
+        if (!builder.Keys.Cast<string>().Contains(GssKey, StringComparer.OrdinalIgnoreCase))
+        {
+            // The driver would look for a Kerberos library that the container image does not have, and the runtime
+            // would write a line about it to the error stream. Who needs GSS encryption asks for it in the text.
+            builder.GssEncryptionMode = GssEncryptionMode.Disable;
+        }
+
+        builder.Options = string.Join(' ', new[] { builder.Options, StartOptions(definition, limits) }).Trim();
+        return builder;
+    }
+
+    /// <summary>Waits for a connection. The caller disposes the lease, which gives the connection back.</summary>
+    public async ValueTask<ConnectionLease> OpenAsync(CancellationToken ct)
+    {
+        if (!await _free.WaitAsync(_deadline, ct).ConfigureAwait(false))
+        {
+            throw new MapvoltException(
+                ErrorKind.Busy,
+                $"The server is busy: all connections to source {Name} are in use. Try again in a moment."
+            );
+        }
+
+        try
+        {
+            return new ConnectionLease(await _connections.OpenConnectionAsync(ct).ConfigureAwait(false), _free);
+        }
+        catch
+        {
+            _free.Release();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Our own text for an error of the driver. Its message can name the host, the user or the database, so it
+    /// stays in <see cref="Exception.InnerException"/> and is for the log only. A statement that ran out of time is
+    /// <c>Busy</c>: the database answered, so it must not count as down.
+    /// </summary>
+    public MapvoltException Translate(Exception error, string? layer)
+    {
+        var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
+        var text = error is not PostgresException postgres
+            ? $"{where}: the database does not answer. Try again later."
+            : postgres.SqlState switch
+            {
+                PostgresErrorCodes.QueryCanceled => string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{where}: the query did not end within {_deadline.TotalSeconds:0.###} s. Zoom in, or ask the operator to check the spatial index."
+                ),
+                PostgresErrorCodes.InsufficientPrivilege =>
+                    $"{where}: the database does not let this server read the table. Ask the operator to grant SELECT.",
+                PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn =>
+                    $"{where}: the table has changed since the configuration was loaded. Ask the operator to check it.",
+                PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject =>
+                    $"{where}: the functions of PostGIS were not found. Ask the operator to install PostGIS and to "
+                        + "put its schema into the search path of the database user.",
+                PostgresErrorCodes.InvalidPassword
+                or PostgresErrorCodes.InvalidAuthorizationSpecification
+                or PostgresErrorCodes.InvalidCatalogName
+                or PostgresErrorCodes.TooManyConnections
+                or PostgresErrorCodes.CannotConnectNow
+                or PostgresErrorCodes.AdminShutdown
+                or PostgresErrorCodes.CrashShutdown =>
+                    $"{where}: the database does not accept the connection. Try again later, or ask the operator.",
+                _ => $"{where}: the database reported an error. The operator finds it in the log.",
+            };
+        var kind = error is PostgresException { SqlState: PostgresErrorCodes.QueryCanceled }
+            ? ErrorKind.Busy
+            : ErrorKind.SourceUnavailable;
+        return new MapvoltException(kind, text, error);
+    }
+
+    /// <summary>Errors of the driver and the network, as opposed to our own and to a cancelled request.</summary>
+    public static bool IsDriverError(Exception error) =>
+        error is NpgsqlException or TimeoutException or IOException or System.Net.Sockets.SocketException;
+
+    public async ValueTask DisposeAsync()
+    {
+        await _connections.DisposeAsync().ConfigureAwait(false);
+        _free.Dispose();
+    }
+
+    private static string StartOptions(SourceDefinition definition, PostGisLimits limits) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"-c random_page_cost={definition.RandomPageCost} -c statement_timeout={(long)limits.Deadline.TotalMilliseconds} -c default_transaction_read_only=on -c jit=off"
+        );
+
+    private static MapvoltException Wrong(SourceDefinition definition, string what)
+    {
+        // Only a reference may be shown. Anything else could be a connection text with a password.
+        var reference = definition.Connection;
+        var shown =
+            reference.StartsWith("env:", StringComparison.Ordinal)
+            || reference.StartsWith("file:", StringComparison.Ordinal)
+                ? reference
+                : "of the document";
+        return new MapvoltException(
+            ErrorKind.InvalidParameter,
+            $"Source {definition.Name}: the connection {shown} {what}. "
+                + "Write it as Host=...;Port=5432;Database=...;Username=...;Password=... "
+                + "A text that starts with postgresql:// is not supported."
+        );
+    }
+}
+
+/// <summary>An open connection and the right to hold it.</summary>
+internal sealed class ConnectionLease(NpgsqlConnection connection, SemaphoreSlim free) : IAsyncDisposable
+{
+    private bool _disposed;
+
+    public NpgsqlConnection Connection => connection;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        try
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            free.Release();
+        }
+    }
+}

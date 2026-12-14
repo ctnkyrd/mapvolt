@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Every module is named, so that its compiled form lies in the output folder of the tests. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Engine\Mapvolt.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Sources.PostGis\Mapvolt.Sources.PostGis.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Projection\Mapvolt.Projection.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Render\Mapvolt.Render.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Overviews\Mapvolt.Overviews.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Config\Mapvolt.Config.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wms\Mapvolt.Protocols.Wms.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wfs\Mapvolt.Protocols.Wfs.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Host\Mapvolt.Host.csproj" />
+  </ItemGroup>
+  <!-- The tests read the project files. The output folder may lie anywhere, so the build says where they are. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="RepositoryRoot" Value="$(MSBuildThisFileDirectory)../../" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,55 @@
+# The layers that the client tests draw. All of them read tables of tests/database/seed.sql.
+# The line "cors" is filled in by scripts/server.mjs with the address of the test page.
+version: 1
+server:
+  title: Client tests
+  cors: __CORS__
+sources:
+  seed: { type: postgis, connection: "env:MAPVOLT_TEST_DB" }
+
+layers:
+  # Two rectangles that are not alike and not on a line: the north-west one is 40 x 40 units,
+  # the south-east one 60 x 30. They show where north is and whether anything is mirrored.
+  compass:
+    title: Compass
+    source: seed
+    table: mapvolt_acceptance.compass
+    styles:
+      default: { rules: [ { fill: "#d02010" } ] }
+      night: { rules: [ { fill: "#1040c0" } ] }
+
+  parcels:
+    title: Parcels
+    source: seed
+    table: cadastre.parcels
+    styles:
+      default:
+        rules:
+          - when: { status: disputed }
+            fill: "#d05040"
+            stroke: { color: "#602010", width: 1.5 }
+          - fill: "#b08060"
+            stroke: { color: "#604020", width: 1 }
+
+  roads:
+    title: Roads
+    source: seed
+    table: osm.roads
+    styles:
+      default:
+        rules:
+          - when: { class: motorway }
+            stroke: { color: "#f0a050", width: 5, casing: { color: "#804010", width: 1 } }
+          - when: { class: [primary, secondary] }
+            stroke: { color: "#f8e080", width: 3, casing: { color: "#808080", width: 1 } }
+          - stroke: { color: "#ffffff", width: 2, casing: { color: "#a0a0a0", width: 1 } }
+
+  stops:
+    title: Stops
+    source: seed
+    table: transit.stops
+    key: stop_code
+    styles:
+      default:
+        rules:
+          - symbol: { shape: circle, size: 8, fill: "#2060c0", stroke: { color: "#ffffff", width: 1 } }

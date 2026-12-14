@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mapvolt.Core/Mapvolt.Core.csproj" />
+    <Project Path="src/Mapvolt.Engine/Mapvolt.Engine.csproj" />
+    <Project Path="src/Mapvolt.Sources.PostGis/Mapvolt.Sources.PostGis.csproj" />
+    <Project Path="src/Mapvolt.Projection/Mapvolt.Projection.csproj" />
+    <Project Path="src/Mapvolt.Render/Mapvolt.Render.csproj" />
+    <Project Path="src/Mapvolt.Overviews/Mapvolt.Overviews.csproj" />
+    <Project Path="src/Mapvolt.Config/Mapvolt.Config.csproj" />
+    <Project Path="src/Mapvolt.Protocols.Wms/Mapvolt.Protocols.Wms.csproj" />
+    <Project Path="src/Mapvolt.Protocols.Wfs/Mapvolt.Protocols.Wfs.csproj" />
+    <Project Path="src/Mapvolt.Host/Mapvolt.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mapvolt.Architecture.Tests/Mapvolt.Architecture.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Acceptance.Tests/Mapvolt.Acceptance.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Config.Tests/Mapvolt.Config.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Revisions.Worker/Mapvolt.Revisions.Worker.csproj" />
+    <Project Path="tests/Mapvolt.Sources.PostGis.Tests/Mapvolt.Sources.PostGis.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Projection.Tests/Mapvolt.Projection.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Render.Tests/Mapvolt.Render.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Engine.Tests/Mapvolt.Engine.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Protocols.Wms.Tests/Mapvolt.Protocols.Wms.Tests.csproj" />
+    <Project Path="tests/Mapvolt.Host.Tests/Mapvolt.Host.Tests.csproj" />
+  </Folder>
+</Solution>

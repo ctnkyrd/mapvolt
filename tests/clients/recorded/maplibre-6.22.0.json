@@ -1,0 +1,105 @@
+{
+  "client": "MapLibre GL JS",
+  "version": "6.22.0",
+  "source": "recorded",
+  "how": "The library ran in headless Chromium 160.0.8195.19 on a test page (pages/maplibre.html); the browser's requests to the server were logged. Only the options named under \"settings\" were set. The 3 first requests of each set-up, sorted by query string, are kept.",
+  "document": "documents/clients.yaml",
+  "requests": [
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.3.0",
+      "settings": "tiles: [url with BBOX={bbox-epsg-3857}], tileSize: 256",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4799939.628195927,3600031.15817523,4800092.502252497",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.3.0",
+      "settings": "tiles: [url with BBOX={bbox-epsg-3857}], tileSize: 256",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4800092.502252497,3600031.15817523,4800245.376309067",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.3.0",
+      "settings": "tiles: [url with BBOX={bbox-epsg-3857}], tileSize: 256",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&CRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4800245.376309067,3600031.15817523,4800398.250365637",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.1.1",
+      "settings": "same, with VERSION=1.1.1 and SRS",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4799939.628195927,3600031.15817523,4800092.502252497",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.1.1",
+      "settings": "same, with VERSION=1.1.1 and SRS",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4800092.502252497,3600031.15817523,4800245.376309067",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "raster source with {bbox-epsg-3857}, WMS 1.1.1",
+      "settings": "same, with VERSION=1.1.1 and SRS",
+      "method": "GET",
+      "path": "/wms",
+      "query": "SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true&LAYERS=compass&STYLES=&SRS=EPSG:3857&WIDTH=256&HEIGHT=256&BBOX=3599878.28411866,4800245.376309067,3600031.15817523,4800398.250365637",
+      "headers": {
+        "accept": "image/webp,*/*",
+        "origin": "<page origin>",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-mode": "cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    }
+  ]
+}

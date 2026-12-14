@@ -1,0 +1,35 @@
+# Private instructions and settings
+CLAUDE.local.md
+.claude/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+
+# Data sets and working data of the server
+/data/
+/revisions/
+/overviews/
+/spool/
+
+# .NET
+bin/
+obj/
+artifacts/
+TestResults/
+BenchmarkDotNet.Artifacts/
+*.user
+*.binlog
+*.nupkg
+
+# Editors and operating systems
+.idea/
+.vs/
+.vscode/
+.DS_Store

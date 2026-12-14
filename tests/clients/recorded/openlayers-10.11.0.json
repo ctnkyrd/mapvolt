@@ -1,0 +1,318 @@
+{
+  "client": "OpenLayers",
+  "version": "10.11.0",
+  "source": "recorded",
+  "how": "The library ran in headless Chromium 160.0.8195.19 on a test page (pages/openlayers.html); the browser's requests to the server were logged. Only the options named under \"settings\" were set. The 3 first requests of each set-up, sorted by query string, are kept.",
+  "document": "documents/clients.yaml",
+  "requests": [
+    {
+      "name": "TileWMS, defaults",
+      "settings": "new TileWMS({ url, params: { LAYERS } })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS, defaults",
+      "settings": "new TileWMS({ url, params: { LAYERS } })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS, defaults",
+      "settings": "new TileWMS({ url, params: { LAYERS } })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS, version 1.1.1",
+      "settings": "params: { LAYERS, VERSION: '1.1.1' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.1.1&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&SRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS, version 1.1.1",
+      "settings": "params: { LAYERS, VERSION: '1.1.1' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.1.1&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&SRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS, version 1.1.1",
+      "settings": "params: { LAYERS, VERSION: '1.1.1' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.1.1&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&SRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS on a screen of pixel ratio 2",
+      "settings": "defaults, devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS on a screen of pixel ratio 2",
+      "settings": "defaults, devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS on a screen of pixel ratio 2",
+      "settings": "defaults, devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType qgis on a screen of pixel ratio 2",
+      "settings": "new TileWMS({ url, params: { LAYERS }, serverType: 'qgis' }), devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&DPI=180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType qgis on a screen of pixel ratio 2",
+      "settings": "new TileWMS({ url, params: { LAYERS }, serverType: 'qgis' }), devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&DPI=180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType qgis on a screen of pixel ratio 2",
+      "settings": "new TileWMS({ url, params: { LAYERS }, serverType: 'qgis' }), devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&DPI=180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType geoserver on a screen of pixel ratio 2",
+      "settings": "serverType: 'geoserver', devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&FORMAT_OPTIONS=dpi%3A180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType geoserver on a screen of pixel ratio 2",
+      "settings": "serverType: 'geoserver', devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&FORMAT_OPTIONS=dpi%3A180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS with serverType geoserver on a screen of pixel ratio 2",
+      "settings": "serverType: 'geoserver', devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&FORMAT_OPTIONS=dpi%3A180&WIDTH=512&HEIGHT=512&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "ImageWMS on a screen of pixel ratio 2",
+      "settings": "defaults, devicePixelRatio 2",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=768&HEIGHT=768&CRS=EPSG%3A3857&BBOX=3599898.6889151447%2C4799898.688915145%2C3600357.3110848553%2C4800357.311084855",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "ImageWMS, defaults (ratio 1.5)",
+      "settings": "new ImageWMS({ url, params: { LAYERS } })",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=768&HEIGHT=768&CRS=EPSG%3A3857&BBOX=3599898.6889151447%2C4799898.688915145%2C3600357.3110848553%2C4800357.311084855",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "ImageWMS, version 1.1.1",
+      "settings": "params: { LAYERS, VERSION: '1.1.1' }",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.1.1&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=compass&WIDTH=768&HEIGHT=768&SRS=EPSG%3A3857&BBOX=3599898.6889151447%2C4799898.688915145%2C3600357.3110848553%2C4800357.311084855",
+      "headers": {
+        "accept": "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        "sec-fetch-dest": "image",
+        "sec-fetch-mode": "no-cors"
+      },
+      "expect": {
+        "kind": "png"
+      }
+    },
+    {
+      "name": "TileWMS asks for a layer that does not exist",
+      "settings": "defaults, LAYERS nosuchlayer",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=nosuchlayer&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4799939.628195928%2C3600031.15817523%2C4800092.502252499",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "LayerNotDefined",
+        "contains": "nosuchlayer"
+      }
+    },
+    {
+      "name": "TileWMS asks for a layer that does not exist",
+      "settings": "defaults, LAYERS nosuchlayer",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=nosuchlayer&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800092.502252499%2C3600031.15817523%2C4800245.376309069",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "LayerNotDefined",
+        "contains": "nosuchlayer"
+      }
+    },
+    {
+      "name": "TileWMS asks for a layer that does not exist",
+      "settings": "defaults, LAYERS nosuchlayer",
+      "method": "GET",
+      "path": "/wms",
+      "query": "REQUEST=GetMap&SERVICE=WMS&VERSION=1.3.0&FORMAT=image%2Fpng&STYLES=&TRANSPARENT=TRUE&LAYERS=nosuchlayer&WIDTH=256&HEIGHT=256&CRS=EPSG%3A3857&BBOX=3599878.28411866%2C4800245.376309069%2C3600031.15817523%2C4800398.250365639",
+      "headers": {},
+      "expect": {
+        "kind": "error",
+        "code": "LayerNotDefined",
+        "contains": "nosuchlayer"
+      }
+    }
+  ]
+}

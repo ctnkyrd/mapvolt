@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Projection\Mapvolt.Projection.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <!-- PostGIS is the independent tool that the formulas are compared with. -->
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+</Project>

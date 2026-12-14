@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mapvolt.Config\Mapvolt.Config.csproj" />
+    <ProjectReference Include="..\..\src\Mapvolt.Core\Mapvolt.Core.csproj" />
+    <!-- A program, started as a second process by the tests of the revision store. -->
+    <ProjectReference Include="..\Mapvolt.Revisions.Worker\Mapvolt.Revisions.Worker.csproj" />
+  </ItemGroup>
+</Project>

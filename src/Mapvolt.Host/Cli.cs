@@ -1,0 +1,80 @@
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Mapvolt.Host;
+
+/// <summary>The program: the commands and their exit codes. 0 done, 1 the server cannot run, 2 wrong use.</summary>
+internal static class Cli
+{
+    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error)
+    {
+        CommandLine line;
+        try
+        {
+            line = CommandLine.Parse(args, Environment.GetEnvironmentVariable);
+        }
+        catch (ArgumentException wrong)
+        {
+            await error.WriteLineAsync($"mapvolt: {wrong.Message}");
+            return 2;
+        }
+
+        switch (line.Command)
+        {
+            case CommandKind.Help:
+                await output.WriteLineAsync(CommandLine.Usage);
+                return 0;
+            case CommandKind.Version:
+                await output.WriteLineAsync($"mapvolt {MapvoltHost.Version}");
+                return 0;
+            case CommandKind.Health:
+                return await HealthProbe.RunAsync(line, error);
+            default:
+                return await ServeAsync(args, error);
+        }
+    }
+
+    private static async Task<int> ServeAsync(string[] args, TextWriter error)
+    {
+        WebApplication app;
+        try
+        {
+            app = MapvoltHost.Build(args);
+        }
+        catch (StartupRefusedException refused)
+        {
+            foreach (var text in refused.Lines)
+            {
+                await error.WriteLineAsync(text);
+            }
+            return 1;
+        }
+
+        // RunAsync disposes the services when it ends.
+        var secrets = app.Services.GetRequiredService<Secrets>();
+        var outcome = app.Services.GetRequiredService<Outcome>();
+        await using (app)
+        {
+            try
+            {
+                await app.RunAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // The shutdown time ran out while a request was still running. The server is stopped, as asked.
+            }
+            catch (Exception failure) when (failure is IOException or SocketException or InvalidOperationException)
+            {
+                // Mostly an address that is taken. Whatever the text holds went through the log filter before.
+                await error.WriteLineAsync(
+                    secrets.Clean(
+                        $"mapvolt: the server cannot run: {failure.Message} Change --listen if the address is taken."
+                    )
+                );
+                return 1;
+            }
+            return outcome.ExitCode;
+        }
+    }
+}

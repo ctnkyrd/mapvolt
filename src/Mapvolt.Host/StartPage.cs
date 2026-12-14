@@ -1,0 +1,153 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Mapvolt.Core;
+using Mapvolt.Protocols.Wms;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Mapvolt.Host;
+
+/// <summary>
+/// The page at <c>/</c>: plain HTML, no script and no external file. What it says comes from the document, so every
+/// name is escaped, and the policy allows nothing but its own style.
+/// </summary>
+internal static class StartPage
+{
+    private const int MostLayersShown = 100;
+
+    private const string Style =
+        "body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#222}"
+        + "code,pre{font-family:ui-monospace,monospace;background:#f2f2f2;padding:.1rem .3rem}"
+        + "pre{padding:.7rem;overflow-x:auto}h1{font-size:1.6rem}h2{font-size:1.1rem;margin-top:1.6rem}";
+
+    // The policy lists the hash of the one style block. Nothing else may load or run.
+    private static readonly string Policy =
+        $"default-src 'none'; style-src 'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Style)))}'; "
+        + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+    public static void Map(IEndpointRouteBuilder routes, ServerState state, string version)
+    {
+        routes.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], async context =>
+        {
+            var response = context.Response;
+            response.ContentType = "text/html; charset=utf-8";
+            response.Headers.CacheControl = "no-store";
+            response.Headers.ContentSecurityPolicy = Policy;
+            response.Headers.XContentTypeOptions = "nosniff";
+            response.Headers["Referrer-Policy"] = "no-referrer";
+            var page = Encoding.UTF8.GetBytes(Write(context, state, version));
+            response.ContentLength = page.Length;
+            if (!HttpMethods.IsHead(context.Request.Method))
+            {
+                await response.Body.WriteAsync(page, context.RequestAborted);
+            }
+        });
+    }
+
+    private static string Write(HttpContext context, ServerState state, string version)
+    {
+        var snapshot = state.Current;
+        var listening = context
+            .RequestServices.GetRequiredService<IServer>()
+            .Features.Get<IServerAddressesFeature>()
+            ?.Addresses.Order(StringComparer.Ordinal)
+            .ToList()
+            ?? [];
+        var html = new StringBuilder();
+        html.Append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
+        html.Append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        html.Append("<title>").Append(Encode(snapshot?.Server.Title ?? "Mapvolt")).Append("</title>");
+        html.Append("<style>").Append(Style).Append("</style></head><body>");
+        html.Append("<h1>").Append(Encode(snapshot?.Server.Title ?? "Mapvolt")).Append("</h1>");
+        html.Append("<p>Mapvolt ")
+            .Append(Encode(version))
+            .Append(", state: <strong>")
+            .Append(state.Status)
+            .Append("</strong>.</p>");
+
+        if (snapshot is null)
+        {
+            html.Append(
+                "<p>The server is starting. The configuration is not loaded yet. Reload this page in a few seconds.</p>"
+            );
+        }
+        else if (snapshot.Layers.Count == 0)
+        {
+            Start(html);
+        }
+        else
+        {
+            Layers(html, snapshot);
+        }
+
+        html.Append("<h2>Listening on</h2><ul>");
+        foreach (var address in listening)
+        {
+            html.Append("<li><code>").Append(Encode(address)).Append("</code></li>");
+        }
+        html.Append("</ul>");
+
+        if (snapshot is not null)
+        {
+            var address = PublicAddress.Of(context, snapshot.Server);
+            html.Append(
+                "<h2>Capabilities</h2><p>WMS 1.3.0 and 1.1.1, for clients such as QGIS, OpenLayers and Leaflet:</p><ul><li><code>"
+            );
+            html.Append(Encode($"{address}/wms?SERVICE=WMS&REQUEST=GetCapabilities")).Append("</code></li></ul>");
+        }
+        html.Append("<h2>Health</h2><ul><li><code>/health/live</code></li><li><code>/health/ready</code></li></ul>");
+        html.Append("</body></html>");
+        return html.ToString();
+    }
+
+    private static void Layers(StringBuilder html, Snapshot snapshot)
+    {
+        html.Append("<h2>Layers</h2><p>")
+            .Append(snapshot.Layers.Count)
+            .Append(snapshot.Layers.Count == 1 ? " layer" : " layers")
+            .Append(", revision ")
+            .Append(snapshot.Revision)
+            .Append(".</p><ul>");
+        // The order of the document, as in Capabilities.
+        foreach (var layer in snapshot.InOrder.Take(MostLayersShown))
+        {
+            html.Append("<li><code>").Append(Encode(layer.Definition.Name)).Append("</code></li>");
+        }
+        if (snapshot.Layers.Count > MostLayersShown)
+        {
+            html.Append("<li>and ").Append(snapshot.Layers.Count - MostLayersShown).Append(" more</li>");
+        }
+        html.Append("</ul>");
+    }
+
+    private static void Start(StringBuilder html)
+    {
+        html.Append("<h2>No layers yet</h2><p>This server has no configuration document, so it publishes nothing. ");
+        html.Append("Write a document, for example <code>mapvolt.yaml</code>:</p><pre>");
+        html.Append(
+            Encode(
+                """
+                version: 1
+                sources:
+                  city: { type: postgis, connection: "env:CITY_DB" }
+                layers:
+                  roads:
+                    source: city
+                    table: osm.roads
+                """
+            )
+        );
+        html.Append(
+            "</pre><p>Then start the server with it. The connection is read from the variable <code>CITY_DB</code>:</p>"
+        );
+        html.Append("<pre>mapvolt serve --config mapvolt.yaml</pre>");
+        html.Append("<p>In a container, mount the document and pass <code>--config</code> with its path.</p>");
+    }
+
+    private static string Encode(string text) => WebUtility.HtmlEncode(text);
+}

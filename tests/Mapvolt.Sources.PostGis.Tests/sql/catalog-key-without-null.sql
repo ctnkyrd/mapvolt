@@ -1,0 +1,1 @@
+SELECT EXISTS (SELECT FROM "osm"."roads" WHERE "id" IS NULL OR "class" IS NULL)

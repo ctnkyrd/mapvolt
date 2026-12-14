@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    The complete list of direct dependencies. A new entry needs the maintainer's approval.
+    Versions are pinned here and nowhere else.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup Label="Product">
+    <!-- PostgreSQL protocol. Licence: PostgreSQL. Used by Mapvolt.Sources.PostGis only. -->
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <!-- Drawing. Licence: MIT. Used by Mapvolt.Render only. Contains native code. -->
+    <PackageVersion Include="SkiaSharp" Version="4.159.0" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
+    <!-- Reads the configuration document. Licence: MIT. Used by Mapvolt.Config only. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <!-- Hashes and checksums from the .NET team. Licence: MIT. -->
+    <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup Label="Tests">
+    <!-- Licence: Apache-2.0. Runs on Microsoft.Testing.Platform, so no other test package is needed. -->
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+</Project>

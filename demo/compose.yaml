@@ -1,0 +1,34 @@
+# A complete Mapvolt with a map of Istanbul. From the folder above this one:
+#   docker compose -f demo/compose.yaml up --build --wait
+# Only for trying it out. The database has no password, and no port of it is open outside this network.
+name: mapvolt-demo
+
+services:
+  database:
+    build: ../tests/database
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./data/istanbul.sql.gz:/docker-entrypoint-initdb.d/10-istanbul.sql.gz:ro
+      - ./data/reader.sql:/docker-entrypoint-initdb.d/20-reader.sql:ro
+    healthcheck:
+      # Asks over TCP: while the data is loaded, the database answers on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  mapvolt:
+    build: ..
+    command: ["serve", "--config", "/etc/mapvolt/mapvolt.yaml"]
+    environment:
+      DEMO_DB: Host=database;Database=postgres;Username=reader
+    volumes:
+      - ./mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro
+    ports:
+      - "127.0.0.1:${MAPVOLT_PORT:-8080}:8080"
+    mem_limit: 1g
+    stop_grace_period: 15s
+    depends_on:
+      database:
+        condition: service_healthy

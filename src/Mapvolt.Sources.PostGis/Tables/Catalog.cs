@@ -1,0 +1,304 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using Mapvolt.Core;
+using Npgsql;
+
+namespace Mapvolt.Sources.PostGis.Tables;
+
+internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<string> Columns);
+
+/// <summary>Reads the catalogs of PostgreSQL. Names of the document travel only as parameters here.</summary>
+internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
+{
+    public async Task<TableInfo> FindTableAsync(LayerDefinition layer)
+    {
+        if (!SqlName.TryParseTable(layer.Table, out var schema, out var name))
+        {
+            throw Refuse(
+                layer,
+                $"the table name {layer.Table} cannot be read. Write schema.table or table, and put a name that contains a dot in double quotes"
+            );
+        }
+
+        uint oid;
+        string foundSchema;
+        char kind;
+        double rows;
+        bool hasChildren;
+        await using (var reader = await QueryAsync(CatalogSql.Table, name, schema).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                throw Refuse(
+                    layer,
+                    $"there is no table or view {layer.Table}"
+                        + (schema is null ? " in the search path. Write schema.table" : "")
+                        + ". Check the spelling; capital letters count"
+                );
+            }
+
+            oid = reader.GetFieldValue<uint>(0);
+            foundSchema = reader.GetString(1);
+            kind = reader.GetString(2)[0];
+            rows = reader.GetDouble(3);
+            hasChildren = reader.GetBoolean(4);
+        }
+
+        var columns = await ColumnsAsync(oid).ConfigureAwait(false);
+        return new TableInfo(
+            oid,
+            foundSchema,
+            name,
+            kind switch
+            {
+                'v' => TableKind.View,
+                'm' => TableKind.MaterialisedView,
+                'f' => TableKind.Foreign,
+                'p' => TableKind.Partitioned,
+                _ => TableKind.Table,
+            },
+            hasChildren,
+            rows,
+            columns,
+            ChooseGeometry(layer, $"{foundSchema}.{name}", columns)
+        );
+    }
+
+    /// <summary>Usable indexes, the primary key first. Unique means here: usable as a key, so without NULL.</summary>
+    public async Task<ImmutableArray<IndexInfo>> IndexesAsync(TableInfo table, HashSet<string> unreadable)
+    {
+        var found = ImmutableArray.CreateBuilder<IndexInfo>();
+        var nullable = new List<bool>();
+        await using var reader = await QueryAsync(CatalogSql.Indexes, table.Oid).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            found.Add(
+                new IndexInfo(reader.GetBoolean(0), reader.GetBoolean(1), [.. reader.GetFieldValue<string[]>(3)])
+            );
+            nullable.Add(!reader.GetBoolean(2));
+        }
+
+        await reader.DisposeAsync().ConfigureAwait(false);
+        for (var i = 0; i < found.Count; i++)
+        {
+            if (found[i].IsUnique && nullable[i])
+            {
+                // In a table a NULL can come at any time. A materialised view keeps its rows until the next refresh.
+                // Nothing is proven about a column that may not be read, and the layer may not need it.
+                var proven =
+                    table.Kind == TableKind.MaterialisedView
+                    && !found[i].Columns.Any(unreadable.Contains)
+                    && !await ScalarAsync<bool>(CatalogSql.HasNull(table, found[i].Columns)).ConfigureAwait(false);
+                found[i] = found[i] with { IsUnique = proven };
+            }
+        }
+
+        return found.ToImmutable();
+    }
+
+    /// <summary>The planner's estimate. Good enough for views, foreign tables and tables that were never analysed.</summary>
+    public async Task<long> EstimateRowsAsync(TableInfo table)
+    {
+        var json = await ScalarAsync<string>(CatalogSql.EstimateRows(table)).ConfigureAwait(false);
+        using var plan = JsonDocument.Parse(json ?? "[]");
+        return plan.RootElement.GetArrayLength() > 0
+            ? (long)plan.RootElement[0].GetProperty("Plan").GetProperty("Plan Rows").GetDouble()
+            : -1;
+    }
+
+    /// <summary>The different SRIDs among the first 1,000 geometries: for columns whose type does not say it.</summary>
+    public async Task<int[]> SampleSridsAsync(TableInfo table) =>
+        await ScalarAsync<int[]>(CatalogSql.SampleSrids(table)).ConfigureAwait(false) ?? [];
+
+    public async Task<bool> AllPartitionsHaveSpatialIndexAsync(TableInfo table) =>
+        await ScalarAsync<bool>(CatalogSql.PartitionsWithSpatialIndex, table.Oid, table.GeometryColumn.Name)
+            .ConfigureAwait(false);
+
+    /// <summary>The names of the columns that the user of the connection may not read, and <c>ctid</c>.</summary>
+    public async Task<HashSet<string>> UnreadableColumnsAsync(TableInfo table)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await QueryAsync(CatalogSql.UnreadableColumns, table.Oid).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            found.Add(reader.GetString(0));
+        }
+
+        return found;
+    }
+
+    public Task<Box?> EstimatedExtentAsync(TableInfo table) =>
+        BoxAsync(CatalogSql.EstimatedExtent, table.Schema, table.Name, table.GeometryColumn.Name);
+
+    public Task<Box?> ExactExtentAsync(TableInfo table) => BoxAsync(CatalogSql.ExactExtent(table));
+
+    public static MapvoltException Refuse(
+        LayerDefinition layer,
+        string text,
+        ErrorKind kind = ErrorKind.InvalidParameter,
+        Exception? cause = null
+    ) => new(kind, $"Layer {layer.Name}: {text}.", cause);
+
+    /// <summary>
+    /// The user of the connection may not read the table. PostgreSQL has one code for a missing right on the schema
+    /// and on the table, and its message follows the language of the server, so the text names both rights.
+    /// </summary>
+    public static MapvoltException RefuseUnreadable(LayerDefinition layer, TableInfo table, PostgresException cause)
+    {
+        var behind =
+            table.Kind == TableKind.View
+                ? ". A view with security_invoker needs the same for the tables that it reads"
+                : "";
+        return Refuse(
+            layer,
+            $"the database does not let this server read {table.Schema}.{table.Name}. Grant the user of the connection "
+                + $"USAGE on schema {SqlName.Quote(table.Schema)} and SELECT on {table.QuotedName}{behind}",
+            cause: cause
+        );
+    }
+
+    private async Task<ImmutableArray<ColumnInfo>> ColumnsAsync(uint oid)
+    {
+        var found = ImmutableArray.CreateBuilder<ColumnInfo>();
+        await using var reader = await QueryAsync(CatalogSql.Columns, oid).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var type = reader.GetString(2);
+            var (columnClass, attribute) = Classify(type, reader.GetString(3)[0]);
+            GeometryType? geometry = null;
+            if (columnClass == ColumnClass.Geometry)
+            {
+                var name = reader.GetString(4).ToUpperInvariant().TrimEnd('M').TrimEnd('Z');
+                // Without a type modifier a column takes everything, also Z and M.
+                var free = reader.GetInt32(7) < 0;
+                geometry = new GeometryType(name, reader.GetInt32(5), free || reader.GetInt32(6) > 2);
+            }
+
+            found.Add(
+                new ColumnInfo(reader.GetString(0), columnClass, attribute, type, reader.GetBoolean(1), geometry)
+            );
+        }
+
+        return found.ToImmutable();
+    }
+
+    private static (ColumnClass, AttributeType) Classify(string type, char typeKind) =>
+        type switch
+        {
+            "int2" or "int4" => (ColumnClass.Integer, AttributeType.Int32),
+            "int8" => (ColumnClass.Integer, AttributeType.Int64),
+            "float4" => (ColumnClass.Real, AttributeType.Double),
+            "float8" => (ColumnClass.Double, AttributeType.Double),
+            "numeric" => (ColumnClass.Decimal, AttributeType.Decimal),
+            "bool" => (ColumnClass.Boolean, AttributeType.Boolean),
+            "text" or "varchar" or "bpchar" or "name" => (ColumnClass.Text, AttributeType.Text),
+            "citext" => (ColumnClass.TextByCast, AttributeType.Text),
+            "date" => (ColumnClass.Date, AttributeType.Date),
+            "time" => (ColumnClass.Time, AttributeType.Time),
+            "timestamp" => (ColumnClass.Timestamp, AttributeType.LocalDateTime),
+            "timestamptz" => (ColumnClass.TimestampWithZone, AttributeType.Instant),
+            "interval" => (ColumnClass.Other, AttributeType.Duration),
+            "uuid" => (ColumnClass.Uuid, AttributeType.Text),
+            "bytea" => (ColumnClass.Other, AttributeType.Bytes),
+            "json" or "jsonb" => (ColumnClass.Other, AttributeType.Json),
+            "geometry" => (ColumnClass.Geometry, AttributeType.Bytes),
+            "geography" => (ColumnClass.Geography, AttributeType.Bytes),
+            _ => (typeKind == 'e' ? ColumnClass.TextByCast : ColumnClass.Other, AttributeType.Text),
+        };
+
+    private static ColumnInfo ChooseGeometry(LayerDefinition layer, string table, ImmutableArray<ColumnInfo> columns)
+    {
+        var geometries = columns.Where(c => c.Class == ColumnClass.Geometry).ToArray();
+        if (layer.Geometry is { } wanted)
+        {
+            var named = columns.FirstOrDefault(c => c.Name == wanted);
+            return named switch
+            {
+                null => throw Refuse(layer, $"table {table} has no column {wanted}. Change geometry"),
+                { Class: ColumnClass.Geometry } => named,
+                { Class: ColumnClass.Geography } => throw RefuseGeography(layer, table, named, columns),
+                _ => throw Refuse(layer, $"column {wanted} of table {table} is not a geometry. Change geometry"),
+            };
+        }
+
+        return geometries.Length switch
+        {
+            1 => geometries[0],
+            0 when columns.FirstOrDefault(c => c.Class == ColumnClass.Geography) is { } geography =>
+                throw RefuseGeography(layer, table, geography, columns),
+            0 => throw Refuse(layer, $"table {table} has no geometry column"),
+            _ => throw Refuse(
+                layer,
+                $"table {table} has several geometry columns. Name one with geometry: "
+                    + string.Join(" or ", geometries.Select(c => c.Name))
+            ),
+        };
+    }
+
+    /// <summary>Section 4 of the specification: the text holds the view and the index to create.</summary>
+    private static MapvoltException RefuseGeography(
+        LayerDefinition layer,
+        string table,
+        ColumnInfo geography,
+        ImmutableArray<ColumnInfo> columns
+    )
+    {
+        var dot = table.IndexOf('.', StringComparison.Ordinal);
+        string schema = table[..dot],
+            name = table[(dot + 1)..];
+        var column = SqlName.Quote(geography.Name);
+        var from = $"{SqlName.Quote(schema)}.{SqlName.Quote(name)}";
+        var others = string.Concat(columns.Where(c => c != geography).Select(c => SqlName.Quote(c.Name) + ", "));
+        return Refuse(
+            layer,
+            $"column {geography.Name} of table {table} has the type geography, which is not supported. Create an index and a view, "
+                + $"and use {schema}.{name}_map as table: "
+                + $"CREATE INDEX ON {from} USING gist (({column}::geometry)); "
+                + $"CREATE VIEW {SqlName.Quote(schema)}.{SqlName.Quote(name + "_map")} AS "
+                + $"SELECT {others}{column}::geometry AS geom FROM {from}",
+            ErrorKind.UnsupportedOperation
+        );
+    }
+
+    private async Task<Box?> BoxAsync(string sql, params object?[] values)
+    {
+        await using var reader = await QueryAsync(sql, values).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
+            ? new Box(reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3))
+            : null;
+    }
+
+    private async Task<T?> ScalarAsync<T>(string sql, params object?[] values)
+    {
+        await using var reader = await QueryAsync(sql, values).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
+            ? reader.GetFieldValue<T>(0)
+            : default;
+    }
+
+    private async Task<NpgsqlDataReader> QueryAsync(string sql, params object?[] values)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var value in values)
+        {
+            command.Parameters.Add(
+                value switch
+                {
+                    uint oid => new NpgsqlParameter<uint>
+                    {
+                        TypedValue = oid,
+                        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Oid,
+                    },
+                    _ => new NpgsqlParameter
+                    {
+                        Value = value is null ? DBNull.Value : Convert.ToString(value, CultureInfo.InvariantCulture),
+                        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text,
+                    },
+                }
+            );
+        }
+
+        return await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+    }
+}
