@@ -15,7 +15,8 @@ public sealed class PieceTests
     [InlineData(100)] // several, merged
     public async Task Large_features_come_in_small_pieces_and_in_the_same_order(int chunkRows)
     {
-        var rasterizer = new Recorder();
+        // 600 pictures full of colour take 20 seconds on a slow machine, and only the pieces count here.
+        var rasterizer = new Recorder(draws: false);
         using var world = new World(rasterizer: rasterizer);
         world.Source.ChunkRows = chunkRows;
         world.Source["a"] = Everywhere(600, 1024);
@@ -78,7 +79,7 @@ public sealed class PieceTests
                 )),
         ];
 
-    private sealed class Recorder : IRasterizer
+    private sealed class Recorder(bool draws = true) : IRasterizer
     {
         private readonly SkiaRasterizer _skia = new();
 
@@ -90,9 +91,9 @@ public sealed class PieceTests
             CompiledStyle style,
             bool polygonsOverlap,
             IMemoryLease memory
-        ) => new Painter(this, _skia.Begin(slot, target, style, polygonsOverlap, memory));
+        ) => new Painter(this, draws ? _skia.Begin(slot, target, style, polygonsOverlap, memory) : null);
 
-        private sealed class Painter(Recorder owner, ILayerPainter inner) : ILayerPainter
+        private sealed class Painter(Recorder owner, ILayerPainter? inner) : ILayerPainter
         {
             public void Draw(
                 ICpuSlot slot,
@@ -103,10 +104,10 @@ public sealed class PieceTests
             )
             {
                 owner.Pieces.Add([.. piece.ToArray().Select(item => item.Key)]);
-                inner.Draw(slot, batches, piece, pass, ct);
+                inner?.Draw(slot, batches, piece, pass, ct);
             }
 
-            public void Dispose() => inner.Dispose();
+            public void Dispose() => inner?.Dispose();
         }
     }
 
