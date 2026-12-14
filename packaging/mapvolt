@@ -1,0 +1,27 @@
+#!/bin/sh
+# Starts Mapvolt. Use this file, not lib/mapvolt, so that the memory settings below are applied.
+#
+# On Linux the C library (glibc) reads two settings before the program starts. Without them it keeps freed memory,
+# and under load the process grows far beyond the memory of its machine or container (the Dockerfile of the project
+# explains the measurements). This script sets them, unless you set them yourself, and then starts the program in
+# its place, so that signals and the exit code are the ones of the program.
+set -eu
+
+# Follow symbolic links, so that a link such as /usr/local/bin/mapvolt finds the program.
+self=$0
+while [ -L "$self" ]; do
+  target=$(readlink "$self")
+  case $target in
+    /*) self=$target ;;
+    *) self=$(dirname -- "$self")/$target ;;
+  esac
+done
+here=$(CDPATH= cd -P -- "$(dirname -- "$self")" && pwd)
+
+if [ "$(uname -s)" = Linux ]; then
+  MALLOC_MMAP_THRESHOLD_=${MALLOC_MMAP_THRESHOLD_:-32768}
+  MALLOC_TRIM_THRESHOLD_=${MALLOC_TRIM_THRESHOLD_:-1048576}
+  export MALLOC_MMAP_THRESHOLD_ MALLOC_TRIM_THRESHOLD_
+fi
+
+exec "$here/lib/mapvolt" "$@"

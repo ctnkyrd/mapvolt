@@ -12,6 +12,17 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
+  <PropertyGroup Label="Release files">
+    <!--
+      The release workflow builds one self-contained file set per runtime identifier. Listing them here puts their
+      targets in packages.lock.json, so a locked restore works for them. Only this project is concerned: it
+      is the only one that is published. MapvoltRid is a property of this project and not a global RuntimeIdentifier,
+      which would reach every project it references, and these hold no runtime in their lock files.
+    -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(MapvoltRid)' != ''">$(MapvoltRid)</RuntimeIdentifier>
+    <SelfContained Condition="'$(MapvoltRid)' != ''">true</SelfContained>
+  </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="40" />
     <InternalsVisibleTo Include="Mapvolt.Host.Tests" />
