@@ -76,7 +76,7 @@ internal static class StartPage
                 "<p>The server is starting. The configuration is not loaded yet. Reload this page in a few seconds.</p>"
             );
         }
-        else if (snapshot.Layers.Count == 0)
+        else if (snapshot.Layers.Count + snapshot.Unavailable.Length == 0)
         {
             Start(html);
         }
@@ -107,20 +107,27 @@ internal static class StartPage
 
     private static void Layers(StringBuilder html, Snapshot snapshot)
     {
+        // The order of the document, as in Capabilities.
+        var all = snapshot.InOrder.Select(layer => (layer.Definition.Name, Off: false)).ToList();
+        foreach (var layer in snapshot.Unavailable)
+        {
+            all.Insert(layer.Index, (layer.Definition.Name, Off: true));
+        }
+
         html.Append("<h2>Layers</h2><p>")
-            .Append(snapshot.Layers.Count)
-            .Append(snapshot.Layers.Count == 1 ? " layer" : " layers")
+            .Append(all.Count)
+            .Append(all.Count == 1 ? " layer" : " layers")
             .Append(", revision ")
             .Append(snapshot.Revision)
             .Append(".</p><ul>");
-        // The order of the document, as in Capabilities.
-        foreach (var layer in snapshot.InOrder.Take(MostLayersShown))
+        foreach (var (name, off) in all.Take(MostLayersShown))
         {
-            html.Append("<li><code>").Append(Encode(layer.Definition.Name)).Append("</code></li>");
+            html.Append("<li><code>").Append(Encode(name)).Append("</code>");
+            html.Append(off ? " (cannot be drawn now)</li>" : "</li>");
         }
-        if (snapshot.Layers.Count > MostLayersShown)
+        if (all.Count > MostLayersShown)
         {
-            html.Append("<li>and ").Append(snapshot.Layers.Count - MostLayersShown).Append(" more</li>");
+            html.Append("<li>and ").Append(all.Count - MostLayersShown).Append(" more</li>");
         }
         html.Append("</ul>");
     }
