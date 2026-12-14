@@ -6,6 +6,8 @@
 </h1>
 
 [![CI](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/ctnkyrd/mapvolt?include_prereleases&label=release&color=e2f03a&labelColor=17211e)](https://github.com/ctnkyrd/mapvolt/releases)
+[![Homebrew: with alpha.2](https://img.shields.io/badge/homebrew-with_alpha.2-e2f03a?labelColor=17211e&logo=homebrew&logoColor=white)](#state)
 [![Status: early development](https://img.shields.io/badge/status-early_development-e2f03a?labelColor=17211e)](#state)
 [![WMS 1.1.1 and 1.3.0](https://img.shields.io/badge/WMS-1.1.1_%7C_1.3.0-e2f03a?labelColor=17211e)](#state)
 [![.NET 10](https://img.shields.io/badge/.NET-10-e2f03a?labelColor=17211e)](global.json)
@@ -34,7 +36,8 @@ nothing here is ready for production. The first version is small on purpose. Wha
 - a database that is down costs only its own layers, also at the start; they come back without a restart
 - limits for time, rows and memory on every request; what is refused says why and what to change
 
-Not yet: WFS, other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login.
+Not yet: WFS, other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login. A container image
+and a Homebrew package are planned for `v0.1.0-alpha.2`.
 
 ## Try it
 
