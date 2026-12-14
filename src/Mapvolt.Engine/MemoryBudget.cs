@@ -104,14 +104,20 @@ public sealed class MemoryBudget : IMemoryBudget
     }
 
     /// <summary>The most bytes that one page of features may have: half of its share.</summary>
-    internal long LargestPage => throw new NotImplementedException();
+    internal long LargestPage => _features.Size / 2;
 
     /// <summary>
     /// The admission of a page, or of a count. Null: not free within <paramref name="patience"/>. The lease may grow to
     /// the whole share and never waits for that.
     /// </summary>
-    internal ValueTask<MemoryLease?> OpenFeaturesAsync(long first, TimeSpan patience, CancellationToken ct) =>
-        throw new NotImplementedException();
+    /// <param name="first">Booked at once. On a small server half of the share, so that two always fit.</param>
+    internal async ValueTask<MemoryLease?> OpenFeaturesAsync(long first, TimeSpan patience, CancellationToken ct)
+    {
+        first = Math.Min(first, LargestPage);
+        return await _features.TakeAsync(first, patience, ct).ConfigureAwait(false)
+            ? new MemoryLease(_features, Counter, first, _features.Size, _ => Texts.Memory(_features.Size))
+            : null;
+    }
 
     internal bool FitsAlone(long pixels) => pixels * BytesPerPixel + WorkBytes <= _maps.Size;
 

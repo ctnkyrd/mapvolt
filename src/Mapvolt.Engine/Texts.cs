@@ -51,6 +51,28 @@ internal static class Texts
     public static MapvoltException Memory(long limit) =>
         new(ErrorKind.LimitReached, $"The request needs more memory than the limit of {Size(limit)}. Ask for less.");
 
+    public static MapvoltException Page(long limit) =>
+        new(
+            ErrorKind.LimitReached,
+            $"This page needs more than {Size(limit)}. Ask for fewer features with COUNT, or ask the operator to lower limits.page_features."
+        );
+
+    public static MapvoltException PageDeadline(TimeSpan limit) =>
+        new(
+            ErrorKind.Busy,
+            Invariant(
+                $"The page was not finished within {limit.TotalSeconds:0.###} seconds. Try again, or ask for fewer features with COUNT."
+            )
+        );
+
+    public static MapvoltException CountDeadline(TimeSpan limit) =>
+        new(
+            ErrorKind.Busy,
+            Invariant(
+                $"The features were not counted within {limit.TotalSeconds:0.###} seconds. Try again, or ask for a smaller BBOX."
+            )
+        );
+
     /// <summary>The configuration counts 1 MB as 1,048,576 bytes, the shares are decimal. Both read as MB.</summary>
     public static string Size(long bytes)
     {
