@@ -13,6 +13,8 @@ public enum ErrorKind
     LimitReached,
     Busy,
     SourceUnavailable,
+    Unauthenticated, // a key is needed and none was sent, or the one sent is not valid
+    Forbidden, // the key is valid, but its client has no right to this
 }
 
 /// <summary>An error whose message may be shown to a client. Never put secrets or driver text in it.</summary>

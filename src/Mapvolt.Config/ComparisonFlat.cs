@@ -114,7 +114,7 @@ internal sealed class Flat
             refresh,
             overview,
             finest,
-            _ // stub of the acceptance tests of part A1: the access
+            access
         ) = layer;
         var f = new Flat();
         f.Put("title", title == name ? null : Show.Quote(title)); // the reader fills in the name
@@ -137,6 +137,7 @@ internal sealed class Flat
             "overview",
             overview == OverviewMode.Fixed ? $"{{ finest: {finest} }}" : $"{overview}".ToLowerInvariant()
         );
+        f.PutAll(access.Select(a => ($"access.{Show.Word(a.Key)}", $"{a.Value}".ToLowerInvariant())));
         return f;
     }
 

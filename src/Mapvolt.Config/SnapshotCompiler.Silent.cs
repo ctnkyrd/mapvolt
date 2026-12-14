@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Mapvolt.Core;
 
@@ -226,7 +227,7 @@ public static partial class SnapshotCompiler
 
         /// <summary>
         /// The canonical text of a layer without the keys that are known not to matter for the facts (title, abstract,
-        /// services, refresh, overview, finest level). A key counts as changed if <c>Canonical.Layer</c> writes it, so a
+        /// services, refresh, overview, finest level, access). A key counts as changed if <c>Canonical.Layer</c> writes it, so a
         /// new key that <c>Canonical.Layer</c> does not write would be missed; tests check that it writes every property.
         /// </summary>
         private static string Question(LayerDefinition d) =>
@@ -239,6 +240,7 @@ public static partial class SnapshotCompiler
                     Refresh = null,
                     Overview = OverviewMode.Auto,
                     FinestLevel = null,
+                    Access = FrozenDictionary<string, LayerRights>.Empty,
                 },
                 []
             );

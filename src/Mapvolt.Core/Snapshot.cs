@@ -19,6 +19,7 @@ public sealed record Snapshot(
     /// </summary>
     public ImmutableArray<UnavailableLayer> Unavailable { get; init; } = [];
 
+    /// <summary>The names of the clients in the document. Empty: no key is ever needed.</summary>
     public FrozenSet<string> Clients { get; init; } = [];
 }
 

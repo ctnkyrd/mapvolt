@@ -24,6 +24,15 @@ internal sealed partial class Binder
         "styles",
     ];
 
+    /// <summary>
+    /// What every layer has until the document can say more: public, with everything. Frozen, so all layers share it.
+    /// </summary>
+    private static readonly FrozenDictionary<string, LayerRights> EveryoneMayDoAll =
+        FrozenDictionary.ToFrozenDictionary(
+            [KeyValuePair.Create(LayerDefinition.Public, LayerRights.All)],
+            StringComparer.Ordinal
+        );
+
     private ImmutableArray<LayerModel> BindLayers(Section section, HashSet<string> sourceNames)
     {
         var result = ImmutableArray.CreateBuilder<LayerModel>();
@@ -159,7 +168,7 @@ internal sealed partial class Binder
             refresh,
             overview,
             finest,
-            FrozenDictionary<string, LayerRights>.Empty // stub of the acceptance tests of part A1
+            EveryoneMayDoAll
         );
         return new LayerModel(definition, at, styles, [.. uses]);
     }
