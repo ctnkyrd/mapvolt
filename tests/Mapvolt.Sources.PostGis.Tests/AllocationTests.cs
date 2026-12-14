@@ -44,6 +44,38 @@ public sealed class AllocationTests(ITestOutputHelper output)
         var layer = Layers.Layer("reader_tests.rows", key: key is null ? null : [key]);
         var query = Layers.Query(layer, await source.InspectAsync(layer, Ct), Layers.Everything, style: style);
 
+        await CheckAsync(source, query, BytesPerRow);
+    }
+
+    /// <summary>
+    /// A page with six values per row. 10,000 rows may create 100 KB of objects in all (acceptance test 10 of the WFS),
+    /// so one object per row, or one text per value, is far beyond the limit.
+    /// </summary>
+    [Fact]
+    public async Task Reading_six_values_of_a_feature_creates_no_object()
+    {
+        TestDatabase.ConnectionString();
+        await ReaderDatabase.RunAsync(
+            $"""
+            CREATE TABLE IF NOT EXISTS reader_tests.six AS
+              SELECT i AS id, 'name ' || i AS name, i * 0.5::float8 AS width, i::numeric / 8 AS cost, i % 2 = 0 AS open,
+                     '2026-12-14'::date + i % 1000 AS built, now() + i * interval '1 s' AS seen,
+                     ST_SetSRID(ST_MakePoint(i, 0), 3857)::geometry(Point, 3857) AS geom
+              FROM generate_series(1, {Rows}) i;
+            ANALYZE reader_tests.six;
+            """
+        );
+        await using var sources = ReaderDatabase.Sources();
+        var source = sources.Get("city");
+        var layer = Layers.Layer("reader_tests.six", key: ["id"]);
+        var facts = await source.InspectAsync(layer, Ct);
+        string[] columns = ["name", "width", "cost", "open", "built", "seen"];
+
+        await CheckAsync(source, Features.Page(layer, facts, columns, Rows), limit: 10);
+    }
+
+    private async Task CheckAsync(IVectorSource source, LayerQuery query, double limit)
+    {
         using var watch = new AllocationWatch();
         var rounds = new List<(DateTime From, DateTime To)>();
         for (var round = 0; round < 5; round++)
@@ -75,7 +107,7 @@ public sealed class AllocationTests(ITestOutputHelper output)
             output.WriteLine($"{(double)bytes / Rows, 8:F2} bytes per row: {type}");
         }
 
-        Assert.True(PerRow(best) < BytesPerRow, $"{PerRow(best):F1} bytes per row, the limit is {BytesPerRow}");
+        Assert.True(PerRow(best) < limit, $"{PerRow(best):F1} bytes per row, the limit is {limit}");
     }
 
     private static double PerRow(List<(string Type, long Bytes)> found) =>
@@ -91,6 +123,11 @@ public sealed class AllocationTests(ITestOutputHelper output)
         await foreach (var chunk in source.ReadAsync([query], new PooledLease(), Ct))
         {
             rows += chunk.Count;
+            for (var column = 0; column < (query.Columns.IsDefault ? 0 : query.Columns.Length); column++)
+            {
+                Assert.True(chunk.TryValue(chunk.Count - 1, column, out var text) && text.Length > 0);
+            }
+
             chunk.Dispose();
         }
 
