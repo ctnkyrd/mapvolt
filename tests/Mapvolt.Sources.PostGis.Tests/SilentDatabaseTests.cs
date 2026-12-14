@@ -102,7 +102,11 @@ public sealed class SilentDatabaseTests(ITestOutputHelper output)
     }
 
     /// <summary>Runs the call with a token that ends at the deadline and checks how long it took to end.</summary>
-    private async Task<Exception> EndsAtTheDeadlineAsync(Func<CancellationToken, Task> run)
+    /// <param name="orBusy">
+    /// The call may wait for a connection that another one still holds. That wait has the same time as the token, so
+    /// either of the two may end it.
+    /// </param>
+    private async Task<Exception> EndsAtTheDeadlineAsync(Func<CancellationToken, Task> run, bool orBusy = false)
     {
         using var cancel = new CancellationTokenSource(_deadline);
         var clock = Stopwatch.StartNew();
@@ -111,7 +115,8 @@ public sealed class SilentDatabaseTests(ITestOutputHelper output)
 
         Assert.NotNull(error);
         Assert.True(
-            error is OperationCanceledException or MapvoltException { Kind: ErrorKind.SourceUnavailable },
+            error is OperationCanceledException or MapvoltException { Kind: ErrorKind.SourceUnavailable }
+                || (orBusy && error is MapvoltException { Kind: ErrorKind.Busy }),
             error.ToString()
         );
         Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(1), _deadline + _margin);
@@ -222,9 +227,8 @@ public sealed class SilentDatabaseTests(ITestOutputHelper output)
         var accepted = rig.Proxy.Accepted;
 
         await EndsAtTheDeadlineAsync(rig.ReadAsync);
-        var second = await EndsAtTheDeadlineAsync(rig.ReadAsync); // the place may still be taken, or the proxy answers nothing
+        await EndsAtTheDeadlineAsync(rig.ReadAsync, orBusy: true); // the place is still taken, or the proxy is silent
 
-        Assert.True(second is OperationCanceledException or MapvoltException);
         // The connection of the pool, and at most one cancel request on its way. The second request found no place.
         Assert.True(rig.Proxy.Peak <= 2, $"{rig.Proxy.Peak} connections were open at the same time");
         Assert.True(rig.Proxy.Accepted <= accepted + 1, $"{rig.Proxy.Accepted - accepted} new connections");
