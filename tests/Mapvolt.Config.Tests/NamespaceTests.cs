@@ -15,9 +15,10 @@ public sealed class NamespaceTests
 
     private const string Unusable =
         "wfs.namespace: the value (not shown) cannot be a namespace. Write an address that starts with http://, "
-        + "https:// or urn:, without spaces and with ASCII characters only, for example "
+        + "https:// or urn:, for example "
         + Example
-        + ".";
+        + ". Use only the letters a to z, digits and - . _ ~ : / with at most one #, and write any other character as % "
+        + "and two hex digits. A ? is not possible, because QGIS cuts the name there.";
 
     /// <summary>Replaces the namespace of the example of the specification. The text is written as quoted YAML.</summary>
     private static (ParseResult Result, int Line) Parse(string text)
@@ -81,6 +82,48 @@ public sealed class NamespaceTests
     [InlineData("urn:mapvolt:\U0001F5FA")]
     [InlineData("urn:mapvolt:\uFFFE")]
     [InlineData("urn:mapvolt:\u00A0x")] // no-break space
+    // QGIS joins the namespace and the name with a question mark, and cuts at the first one.
+    [InlineData("https://maps.example.org/?a=1&b=2")]
+    [InlineData("https://maps.example.org/gis?")]
+    [InlineData("urn:mapvolt:a?b")]
+    // Not possible in an address: libxml2 then refuses the whole document.
+    [InlineData("https://maps.example.org/{x}")]
+    [InlineData("https://maps.example.org/[x]")]
+    [InlineData("https://maps.example.org/<x>")]
+    [InlineData("https://maps.example.org/a\"b")]
+    [InlineData("https://maps.example.org/a\\b")]
+    [InlineData("https://maps.example.org/a|b")]
+    [InlineData("https://maps.example.org/a^b")]
+    [InlineData("https://maps.example.org/a`b")]
+    [InlineData("https://maps.example.org/%zz")]
+    [InlineData("https://maps.example.org/%3")]
+    [InlineData("https://maps.example.org/%")]
+    [InlineData("https://maps.example.org/a#b#c")]
+    [InlineData("https://maps.example.org:/x")]
+    [InlineData("https://:80/x")]
+    [InlineData("https://[::1]/x")]
+    [InlineData("urn:a:]]>")]
+    // Signs of XML, or of the list of namespaces in a request.
+    [InlineData("https://maps.example.org/a&b")]
+    [InlineData("https://maps.example.org/a'b")]
+    [InlineData("https://maps.example.org/a(b")]
+    [InlineData("https://maps.example.org/a)b")]
+    [InlineData("https://maps.example.org/a,b")]
+    [InlineData("https://maps.example.org/a!b")]
+    [InlineData("https://maps.example.org/a$b")]
+    [InlineData("https://maps.example.org/a*b")]
+    [InlineData("https://maps.example.org/a+b")]
+    [InlineData("https://maps.example.org/a;b")]
+    [InlineData("https://maps.example.org/a=b")]
+    // Not ASCII, but "the same letter" for a comparison that ignores capitals: Kelvin sign, long s, Turkish i.
+    [InlineData("https://maps.example.org/\u212A")]
+    [InlineData("https://\u212A.example.org/x")]
+    [InlineData("urn:\u212A:x")]
+    [InlineData("http\u017F://maps.example.org/x")]
+    [InlineData("https://maps.example.org/\u0130l\u0131")]
+    // The address starts right, but nothing like it follows.
+    [InlineData("http:maps.example.org/x")]
+    [InlineData("https:/maps.example.org/x")]
     // Looks like a user name.
     [InlineData("https://user@maps.example.org/features")]
     [InlineData("urn:mapvolt:a@b")]
@@ -93,8 +136,11 @@ public sealed class NamespaceTests
     [InlineData(Example)]
     [InlineData("HTTPS://Maps.Example.Org/x")]
     [InlineData("http://maps.example.org/gis/features")]
-    [InlineData("https://maps.example.org/?a=1&b=2")]
     [InlineData("https://maps.example.org/gis#features")]
+    [InlineData("https://maps.example.org:8080/x#")]
+    [InlineData("https://maps.example.org/%C4%B0l%c3%a7e")]
+    [InlineData("https://xn--mller-kva.example/a-b.c_d~e:f")]
+    [InlineData("urn:example:maps:%20#x")]
     [InlineData("https://maps.example.org/gis/features/")]
     [InlineData("https://maps.example.org:8443")]
     [InlineData("https://www.w3.org.example.org/features")] // another host
