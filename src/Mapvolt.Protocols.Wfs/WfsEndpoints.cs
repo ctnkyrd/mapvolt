@@ -3,6 +3,8 @@ using Mapvolt.Engine;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wfs;
 
@@ -18,16 +20,16 @@ public sealed class WfsOptions
 
 public static class WfsEndpoints
 {
-    /// <summary>Adds GET and HEAD on <c>/wfs</c>. Needs <see cref="ISnapshotProvider"/> as a singleton.</summary>
+    /// <summary>Adds GET and HEAD on <c>/wfs</c>. Needs <see cref="ISnapshotProvider"/> as a singleton, and fails at start if it is missing.</summary>
     public static IEndpointConventionBuilder MapWfs(this IEndpointRouteBuilder endpoints, WfsOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return endpoints.MapMethods("/wfs", [HttpMethods.Get, HttpMethods.Head], NotBuiltYet);
-    }
-
-    private static Task NotBuiltYet(HttpContext context)
-    {
-        context.Response.StatusCode = StatusCodes.Status501NotImplemented;
-        return Task.CompletedTask;
+        var services = endpoints.ServiceProvider;
+        var handler = new WfsHandler(
+            services.GetRequiredService<ISnapshotProvider>(),
+            options,
+            services.GetRequiredService<ILogger<WfsHandler>>()
+        );
+        return endpoints.MapMethods("/wfs", [HttpMethods.Get, HttpMethods.Head], handler.HandleAsync);
     }
 }
