@@ -27,10 +27,11 @@ internal sealed class AccessHost : IAsyncDisposable
         "The request has no valid access key. Send one key as the password of HTTP Basic or as a Bearer token, "
         + "in one Authorization header of at most 1,024 characters, never in the address.";
 
-    /// <summary>The warning for a key of the file that came in the address.</summary>
-    public static string Exposed(TestKey key, string client) =>
-        $"access: the key {key.Id} of client {client} was sent in the address of a request. Proxies and access logs "
-        + "on the way may now hold it: revoke it, and send keys only in the Authorization header.";
+    /// <summary>The warning for a key of the file that came in the address, at most one a minute for each key id.</summary>
+    public static string Exposed(TestKey key, string client, int count = 1) =>
+        $"access: the key {key.Id} of client {client} was sent in the address of {count} request(s) since the last "
+        + "line about it. Proxies and access logs on the way may now hold it: revoke it, and send keys only in the "
+        + "Authorization header.";
 
     /// <summary>The error for a route that is neither open nor marked.</summary>
     public static string Unmarked(string method, string pattern) =>
