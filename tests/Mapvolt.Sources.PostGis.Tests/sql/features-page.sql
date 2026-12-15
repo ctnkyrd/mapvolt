@@ -5,7 +5,7 @@ SELECT ST_AsBinary("geom"),
        "class"::text,
        "lanes"::text
 FROM "osm"."roads" AS t
-WHERE ("geom" && ST_MakeEnvelope($1, $2, $3, $4, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($1, $2, $3, $4, 3857))))
+WHERE ("geom" && ST_MakeEnvelope($1, $2, $3, $4, 3857) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($1, $2, $3, $4, 3857))))
 ORDER BY t."id"
 LIMIT $5 OFFSET $6
 

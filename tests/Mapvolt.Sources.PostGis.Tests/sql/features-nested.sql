@@ -3,7 +3,7 @@ SELECT ST_AsBinary("geom"),
        "id"::text
 FROM "osm"."roads" AS t
 WHERE ("tunnel" = $1)
-  AND (("class"::text ILIKE $2 OR NOT ("lanes" IS NULL) OR ("geom" && ST_MakeEnvelope($3, $4, $5, $6, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($3, $4, $5, $6, 3857)))) OR ("lanes" = ANY ($7) AND NOT (("class" = $8 OR false)))))
+  AND (("class"::text ILIKE $2 OR NOT ("lanes" IS NULL) OR ("geom" && ST_MakeEnvelope($3, $4, $5, $6, 3857) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($3, $4, $5, $6, 3857)))) OR ("lanes" = ANY ($7) AND NOT (("class" = $8 OR false)))))
 ORDER BY t."id"
 LIMIT $9 OFFSET $10
 

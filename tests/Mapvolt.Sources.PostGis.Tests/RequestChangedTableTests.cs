@@ -139,7 +139,8 @@ public sealed class RequestChangedTableTests
         await ReaderDatabase.RunAsync(
             """
             INSERT INTO reader_tests.hiding VALUES (3, 9, 'secret\x', 1e400, 'SRID=3857;POLYGON((0 0, 5 5, 5 0, 0 5, 0 0))'),
-              (4, 9, 'secret', -1e400, ST_SetSRID(ST_MakePoint('NaN', 5), 3857)), (5, 9, NULL, NULL, NULL);
+              (4, 9, 'secret', -1e400, ST_SetSRID(ST_MakePoint('NaN', 5), 3857)), (5, 9, NULL, NULL, NULL),
+              (6, 9, 'secret', 0, ST_SetSRID(ST_MakeLine(ST_MakePoint('Infinity', 5), ST_MakePoint(0, 0)), 3857));
             """
         );
         for (var i = 0; i < questions.Length; i++)
@@ -182,24 +183,53 @@ public sealed class RequestChangedTableTests
     }
 
     /// <summary>
-    /// PostgreSQL 17 has no LIKE for a collation in which different texts are equal. It says so only when there is a row
-    /// to test. The client gets our error without a name, not a wrong answer.
+    /// PostgreSQL 17 has no LIKE for a collation in which different texts are equal, and says so only when a row reaches
+    /// the test. So the source refuses it from what the inspection read. The table is gone before the question: an
+    /// answer from the database would be "the table has changed".
     /// </summary>
-    [Fact]
-    public async Task Like_under_a_collation_without_a_fixed_order_is_an_error()
+    [Theory]
+    [InlineData("reader_tests.any_case_names", "plain")]
+    [InlineData("reader_tests.any_case_names", "typed")]
+    [InlineData("reader_tests.any_case_view", "plain")]
+    [InlineData("reader_tests.any_case_view", "typed")]
+    [InlineData("reader_tests.any_case_view", "joined")]
+    public async Task Like_on_a_nondeterministic_collation_is_refused_before_any_query(string table, string column)
     {
-        var layer = await DroppedColumnTests.CreateAsync("state", false, false);
+        TestDatabase.ConnectionString();
         await ReaderDatabase.RunAsync(
             """
-            DROP COLLATION IF EXISTS reader_tests.any_case CASCADE;
+            DROP TABLE IF EXISTS reader_tests.any_case_names CASCADE;
+            DROP DOMAIN IF EXISTS reader_tests.any_case_text;
+            DROP COLLATION IF EXISTS reader_tests.any_case;
             CREATE COLLATION reader_tests.any_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
-            ALTER TABLE reader_tests.dropped ADD COLUMN name text COLLATE reader_tests.any_case DEFAULT 'Ada';
+            CREATE DOMAIN reader_tests.any_case_text AS text COLLATE reader_tests.any_case;
+            CREATE TABLE reader_tests.any_case_names (id int PRIMARY KEY, plain text COLLATE reader_tests.any_case,
+                                             typed reader_tests.any_case_text, geom geometry(Point, 3857));
+            INSERT INTO reader_tests.any_case_names VALUES (1, 'Ada', 'Ada', 'SRID=3857;POINT(1 1)'), (2, 'Bob', 'Bob', 'SRID=3857;POINT(2 2)');
+            CREATE VIEW reader_tests.any_case_view AS SELECT id, plain, typed, plain || '' AS joined, geom FROM reader_tests.any_case_names;
             """
         );
-        await using var asked = await Asked.StartAsync(layer);
+        await using var asked = await Asked.StartAsync(Layers.Layer(table, key: ["id"]));
+        Assert.Equal("1", await asked.IdsAsync(new Compare(column, CompareOperator.Equal, "ADA")));
+        await ReaderDatabase.RunAsync("DROP TABLE reader_tests.any_case_names CASCADE");
 
-        Assert.Equal("1 2", await asked.IdsAsync(new Compare("name", CompareOperator.Equal, "ADA")));
-        await asked.FailsAsync(ErrorKind.SourceUnavailable, new Like("name", "A%", true));
-        await asked.FailsAsync(ErrorKind.SourceUnavailable, new Like("name", "a%", false));
+        foreach (
+            var filter in new RowFilter[]
+            {
+                new Like(column, "A%", true),
+                new Like(column, "a%", false),
+                new Not(new Or([new IsNull(column), new Like(column, "%", false)])),
+            }
+        )
+        {
+            var error = await asked.FailsAsync(ErrorKind.InvalidParameter, filter);
+            Assert.Contains(
+                $"column {column} uses a nondeterministic collation",
+                error.Message,
+                StringComparison.Ordinal
+            );
+        }
+
+        await asked.SaysThatTheTableHasChangedAsync(new Compare(column, CompareOperator.Equal, "ADA"));
     }
 }
