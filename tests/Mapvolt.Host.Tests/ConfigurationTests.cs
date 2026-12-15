@@ -118,13 +118,13 @@ public sealed class ConfigurationTests : IDisposable
     [InlineData("frobnicate")]
     [InlineData("--frobnicate")]
     [InlineData("--listen")]
-    public async Task A_wrong_use_ends_with_exit_code_2_and_a_helpful_line(string argument)
+    public async Task A_wrong_use_ends_with_exit_code_64_and_a_helpful_line(string argument)
     {
         var (output, error) = (new StringWriter(), new StringWriter());
 
         var code = await Cli.RunAsync(["serve", argument], output, error);
 
-        Assert.Equal(2, code);
+        Assert.Equal(64, code); // section 4 of the specification
         Assert.Empty(output.ToString());
         Assert.StartsWith("mapvolt: ", error.ToString(), StringComparison.Ordinal);
     }
