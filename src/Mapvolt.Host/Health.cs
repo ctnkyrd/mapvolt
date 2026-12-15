@@ -12,12 +12,16 @@ internal static class Health
     public static void Map(IEndpointRouteBuilder routes, ServerState state)
     {
         // The process answers. Nobody shall restart a server because its database is away.
-        routes.MapMethods("/health/live", [HttpMethods.Get, HttpMethods.Head], context =>
-            Send(context, 200, "live", [], 0)
-        );
-        routes.MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
-            Send(context, state.IsReady ? 200 : 503, state.Status, state.DownSources, state.UnavailableLayers)
-        );
+        routes
+            .MapMethods("/health/live", [HttpMethods.Get, HttpMethods.Head], context =>
+                Send(context, 200, "live", [], 0)
+            )
+            .WithMetadata(new ReadsNoKey());
+        routes
+            .MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
+                Send(context, state.IsReady ? 200 : 503, state.Status, state.DownSources, state.UnavailableLayers)
+            )
+            .WithMetadata(new ReadsNoKey());
     }
 
     private static Task Send(HttpContext context, int status, string text, string[] down, int unavailable)

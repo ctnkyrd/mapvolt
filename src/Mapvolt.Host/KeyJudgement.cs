@@ -14,10 +14,11 @@ internal sealed class KeyJudgement
 {
     private const int MostLinesNamed = 10;
 
-    private KeyJudgement(Dictionary<string, KeyEntry> valid)
+    private KeyJudgement(Dictionary<string, KeyEntry> valid, Dictionary<string, string> known)
     {
         Valid = valid;
         Lookup = valid.GetAlternateLookup<ReadOnlySpan<char>>();
+        Known = known.GetAlternateLookup<ReadOnlySpan<char>>();
     }
 
     /// <summary>Hash in lower case hexadecimal to its client.</summary>
@@ -25,6 +26,12 @@ internal sealed class KeyJudgement
 
     /// <summary>The same, found by a span of characters: a lookup then allocates nothing.</summary>
     public Dictionary<string, KeyEntry>.AlternateLookup<ReadOnlySpan<char>> Lookup { get; }
+
+    /// <summary>
+    /// Hash to client for every key that has one client in the lines, valid or not: a revoked key sent in the address
+    /// is still a key that leaked.
+    /// </summary>
+    public Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> Known { get; }
 
     public int Revoked { get; private set; }
 
@@ -85,8 +92,11 @@ internal sealed class KeyJudgement
         damaged.Sort();
 
         var valid = new Dictionary<string, KeyEntry>(StringComparer.Ordinal);
+        var known = groups
+            .Where(g => !g.Value.IsMixed)
+            .ToDictionary(g => g.Key, g => g.Value.Client, StringComparer.Ordinal);
         var named = lines.Named.GetAlternateLookup<ReadOnlySpan<char>>();
-        var result = new KeyJudgement(valid) { Damaged = [.. damaged] };
+        var result = new KeyJudgement(valid, known) { Damaged = [.. damaged] };
         foreach (var (hash, group) in groups)
         {
             if (group.IsRevoked || remembered.Contains(hash))

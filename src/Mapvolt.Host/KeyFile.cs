@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Host;
@@ -204,6 +205,31 @@ internal sealed partial class KeyFile : IDisposable
         return state.Lookup.TryGetValue(hash, out var entry) && _clock.GetUtcNow().UtcTicks < entry.ExpiresEnd
             ? entry.Client
             : null;
+    }
+
+    /// <summary>
+    /// The id and the client of a key that a line of the file holds, valid or not, or false. For the warning about a
+    /// key that came in an address; never for a decision.
+    /// </summary>
+    public bool TryKnow(
+        ReadOnlySpan<char> key,
+        [NotNullWhen(true)] out string? id,
+        [NotNullWhen(true)] out string? client
+    )
+    {
+        id = client = null;
+        if (!AccessKey.HasForm(key) || Volatile.Read(ref _state) is not { } state)
+        {
+            return false;
+        }
+        Span<char> hash = stackalloc char[AccessKey.HashLength];
+        AccessKey.HashInto(key, hash);
+        if (!state.Known.TryGetValue(hash, out client))
+        {
+            return false;
+        }
+        id = new string(hash[..KeyLines.PrefixLength]);
+        return true;
     }
 
     public void Dispose()
