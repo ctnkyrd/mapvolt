@@ -43,6 +43,7 @@ public sealed class GeometryCaseTests
         Assert.Equal(0, answer.Skipped);
     }
 
+    /// <summary>A collection that would lose a part counts as a surface too: its point alone would look complete.</summary>
     [Theory]
     [InlineData(GeometryEncoding.Twkb)]
     [InlineData(GeometryEncoding.Wkb)]
@@ -60,9 +61,8 @@ public sealed class GeometryCaseTests
         var answer = await ReadAsync(transfer);
 
         Assert.Equal(5, answer.Rows);
-        Assert.Equal(3, answer.Skipped);
-        Assert.Equal([4, 5], answer.Ids());
-        Assert.Equal([5, 6], answer.Shapes.Single(s => s.Id() == 5).Parts[0][0]);
+        Assert.Equal(4, answer.Skipped);
+        Assert.Equal([4], answer.Ids());
     }
 
     [Fact]
