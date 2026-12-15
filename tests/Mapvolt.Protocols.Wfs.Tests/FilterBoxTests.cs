@@ -73,6 +73,9 @@ public sealed class FilterBoxTests
     [InlineData(
         "<gml:Envelope srsName=\"EPSG:3857\"><gml:upperCorner>3 4</gml:upperCorner><gml:lowerCorner>1 2</gml:lowerCorner><gml:upperCorner>3 4</gml:upperCorner></gml:Envelope>"
     )]
+    [InlineData(
+        "<gml:Envelope srsName=\"EPSG:3857\"><gml:lowerCorner>1 2</gml:lowerCorner><gml:lowerCorner>0 0</gml:lowerCorner><gml:upperCorner>3 4</gml:upperCorner></gml:Envelope>"
+    )]
     [InlineData("<gml:Envelope srsName=\"EPSG:3857\"/>")]
     [InlineData("")]
     public void An_Envelope_without_its_corners_is_refused(string envelope) =>

@@ -140,6 +140,60 @@ public sealed class FilterXmlTests
         Assert.StartsWith("Layer parcels has no property '", error.Message);
     }
 
+    /// <summary>FES 2.0 allows only elements between the elements of a condition.</summary>
+    [Theory]
+    [InlineData(
+        "<fes:And>x<fes:PropertyIsNull><fes:ValueReference>kind</fes:ValueReference></fes:PropertyIsNull></fes:And>"
+    )]
+    [InlineData("<fes:PropertyIsNull><fes:ValueReference>kind</fes:ValueReference>&#160;</fes:PropertyIsNull>")]
+    [InlineData(
+        "<fes:Not><![CDATA[x]]><fes:PropertyIsNull><fes:ValueReference>kind</fes:ValueReference></fes:PropertyIsNull></fes:Not>"
+    )]
+    public void Text_between_elements_is_refused(string predicate) => Assert.Equal(Parsing, RefusedOf(predicate).Code);
+
+    [Fact]
+    public void Two_properties_are_named()
+    {
+        var error = RefusedOf(
+            "<fes:PropertyIsEqualTo><fes:ValueReference>kind</fes:ValueReference><fes:ValueReference>ad</fes:ValueReference></fes:PropertyIsEqualTo>"
+        );
+
+        AssertIs(
+            NotSupported,
+            "FILTER compares two properties in PropertyIsEqualTo. Compare a property with a literal.",
+            error
+        );
+    }
+
+    /// <summary>The prefix counts by its namespace: mapvolt bound elsewhere is not ours, and the configured one is.</summary>
+    [Fact]
+    public void Only_the_namespace_of_the_features_makes_a_prefix_ours()
+    {
+        string Filter(string spaces, string name) =>
+            $"<Filter xmlns=\"{Fes}\" {spaces}><PropertyIsNull><ValueReference>{name}</ValueReference></PropertyIsNull></Filter>";
+        var type = FeatureTypes.Find(Document, "parcels")!;
+
+        AssertIs(
+            Invalid,
+            NoProperty("parcels", "mapvolt:kind"),
+            Refused(Filter("xmlns:mapvolt=\"urn:other\"", "mapvolt:kind"))
+        );
+        Assert.Equal(
+            "IsNull(kind)",
+            Text(FilterReader.Read(Filter("xmlns:c=\"urn:city\"", "c:kind"), type, null, new Projection(), "urn:city"))
+        );
+        var error = Assert.Throws<WfsException>(() =>
+            FilterReader.Read(
+                Filter("xmlns:m=\"urn:mapvolt:features\"", "m:kind"),
+                type,
+                null,
+                new Projection(),
+                "urn:city"
+            )
+        );
+        Assert.Equal((Invalid, "filter"), (error.Code, error.Locator));
+    }
+
     [Fact]
     public void The_geometry_cannot_be_compared() =>
         Assert.Equal(NotComparable("geom"), RefusedOf(Compare("PropertyIsEqualTo", "mapvolt:geom", "a")).Message);
