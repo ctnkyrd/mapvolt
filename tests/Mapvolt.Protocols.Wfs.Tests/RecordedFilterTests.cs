@@ -87,7 +87,11 @@ public sealed class RecordedFilterTests
     [InlineData("gdal313-spat-t-srs", "parcels")]
     [InlineData("gdal313-spat-places-t-srs", "places")]
     public void A_box_without_srsName_and_another_SRSNAME_is_refused(string file, string layer) =>
-        AssertIs(Invalid, NoSrsName(layer), Refused(Recorded(file), layer, layer == "parcels" ? Urn4326 : Urn3857));
+        AssertIs(
+            Invalid,
+            NoSrsName(layer, layer == "parcels" ? Urn4326.Name : Urn3857.Name),
+            Refused(Recorded(file), layer, layer == "parcels" ? Urn4326 : Urn3857)
+        );
 
     [Fact]
     public void The_bounding_box_of_OWSLib_is_no_geometry() =>
