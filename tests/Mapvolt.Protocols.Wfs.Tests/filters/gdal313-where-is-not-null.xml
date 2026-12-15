@@ -1,0 +1,11 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <Not>
+    <PropertyIsNull>
+      <ValueReference>kind</ValueReference>
+    </PropertyIsNull>
+  </Not>
+</Filter>

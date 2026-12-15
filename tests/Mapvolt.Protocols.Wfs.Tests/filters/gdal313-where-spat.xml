@@ -1,0 +1,13 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <And>
+    <PropertyIsEqualTo><ValueReference>kind</ValueReference><Literal>konut</Literal></PropertyIsEqualTo><BBOX>
+      <ValueReference>mapvolt:geom</ValueReference><gml:Envelope>
+        <gml:lowerCorner>3224000.0000000000000000 5012000.0000000000000000</gml:lowerCorner><gml:upperCorner>3225000.0000000000000000 5013000.0000000000000000</gml:upperCorner>
+      </gml:Envelope>
+    </BBOX>
+  </And>
+</Filter>

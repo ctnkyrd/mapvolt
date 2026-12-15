@@ -1,0 +1,10 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+  <fes:BBOX>
+    <fes:ValueReference>ows:BoundingBox</fes:ValueReference><gml311:Envelope
+      xmlns:gml311="http://www.opengis.net/gml"
+      srsName="urn:ogc:def:crs:EPSG::3857"
+    >
+      <gml311:lowerCorner>3224000 5012000</gml311:lowerCorner><gml311:upperCorner>3225000 5013000</gml311:upperCorner>
+    </gml311:Envelope>
+  </fes:BBOX>
+</fes:Filter>

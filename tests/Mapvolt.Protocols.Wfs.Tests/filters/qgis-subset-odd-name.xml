@@ -1,0 +1,6 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsEqualTo>
+    <fes:ValueReference>mapvolt:İlçe_x0020_Sınırı</fes:ValueReference>
+    <fes:Literal>Tuzla</fes:Literal>
+  </fes:PropertyIsEqualTo>
+</fes:Filter>

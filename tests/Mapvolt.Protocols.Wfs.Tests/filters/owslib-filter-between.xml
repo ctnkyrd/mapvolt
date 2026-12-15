@@ -1,0 +1,9 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+  <fes:PropertyIsBetween>
+    <fes:ValueReference>floors</fes:ValueReference><fes:LowerBoundary>
+      <fes:Literal>2</fes:Literal>
+    </fes:LowerBoundary><fes:UpperBoundary>
+      <fes:Literal>5</fes:Literal>
+    </fes:UpperBoundary>
+  </fes:PropertyIsBetween>
+</fes:Filter>

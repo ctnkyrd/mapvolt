@@ -1,0 +1,5 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+  <fes:PropertyIsLike wildCard="%" singleChar="_" escapeChar="\" matchCase="false">
+    <fes:ValueReference>ad</fes:ValueReference><fes:Literal>&#231;%</fes:Literal>
+  </fes:PropertyIsLike>
+</fes:Filter>

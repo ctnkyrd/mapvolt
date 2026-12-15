@@ -1,0 +1,19 @@
+<fes:Filter
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:fes="http://www.opengis.net/fes/2.0"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <fes:And>
+    <fes:BBOX>
+      <fes:ValueReference>mapvolt:geom</fes:ValueReference>
+      <gml:Envelope srsName="urn:ogc:def:crs:EPSG::4326">
+        <gml:lowerCorner>40.89999999999999858 28.82000000000000028</gml:lowerCorner>
+        <gml:upperCorner>41.10000000000000142 29.17999999999999972</gml:upperCorner>
+      </gml:Envelope>
+    </fes:BBOX>
+    <fes:PropertyIsEqualTo xmlns:fes="http://www.opengis.net/fes/2.0">
+      <fes:ValueReference>mapvolt:name</fes:ValueReference>
+      <fes:Literal xmlns:fes="http://www.opengis.net/fes/2.0">Taksim</fes:Literal>
+    </fes:PropertyIsEqualTo>
+  </fes:And>
+</fes:Filter>

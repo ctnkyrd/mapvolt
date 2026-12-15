@@ -1,0 +1,32 @@
+<fes:Filter
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+  xmlns:fes="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+>
+  <fes:And>
+    <fes:BBOX>
+      <fes:ValueReference>mapvolt:geom</fes:ValueReference>
+      <gml:Envelope srsName="urn:ogc:def:crs:EPSG::3857">
+        <gml:lowerCorner>3223820 5011900</gml:lowerCorner>
+        <gml:upperCorner>3224540 5012300</gml:upperCorner>
+      </gml:Envelope>
+    </fes:BBOX>
+    <fes:Or xmlns:fes="http://www.opengis.net/fes/2.0">
+      <fes:Not xmlns:fes="http://www.opengis.net/fes/2.0">
+        <fes:Or xmlns:fes="http://www.opengis.net/fes/2.0">
+          <fes:PropertyIsEqualTo xmlns:fes="http://www.opengis.net/fes/2.0">
+            <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+            <fes:Literal xmlns:fes="http://www.opengis.net/fes/2.0">konut</fes:Literal>
+          </fes:PropertyIsEqualTo>
+          <fes:PropertyIsEqualTo xmlns:fes="http://www.opengis.net/fes/2.0">
+            <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+            <fes:Literal xmlns:fes="http://www.opengis.net/fes/2.0">ticari</fes:Literal>
+          </fes:PropertyIsEqualTo>
+        </fes:Or>
+      </fes:Not>
+      <fes:PropertyIsNull xmlns:fes="http://www.opengis.net/fes/2.0">
+        <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+      </fes:PropertyIsNull>
+    </fes:Or>
+  </fes:And>
+</fes:Filter>

@@ -1,0 +1,13 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:Or>
+    <fes:Not>
+      <fes:PropertyIsEqualTo>
+        <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+        <fes:Literal>ticari</fes:Literal>
+      </fes:PropertyIsEqualTo>
+    </fes:Not>
+    <fes:PropertyIsNull>
+      <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+    </fes:PropertyIsNull>
+  </fes:Or>
+</fes:Filter>

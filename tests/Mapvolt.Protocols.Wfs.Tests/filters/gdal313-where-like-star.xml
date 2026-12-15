@@ -1,0 +1,13 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <And>
+    <PropertyIsLike wildCard="*" singleChar="_" escapeChar="!" matchCase="true">
+      <ValueReference>ad</ValueReference><Literal>!*ı!*</Literal>
+    </PropertyIsLike><PropertyIsLike wildCard="*" singleChar="_" escapeChar="!" matchCase="true">
+      <ValueReference>ad</ValueReference><Literal>I_ık*</Literal>
+    </PropertyIsLike>
+  </And>
+</Filter>

@@ -1,0 +1,6 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsEqualTo>
+    <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+    <fes:Literal>konut</fes:Literal>
+  </fes:PropertyIsEqualTo>
+</fes:Filter>

@@ -1,0 +1,18 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:Or>
+    <fes:PropertyIsGreaterThan>
+      <fes:ValueReference>mapvolt:floors</fes:ValueReference>
+      <fes:Literal>3</fes:Literal>
+    </fes:PropertyIsGreaterThan>
+    <fes:And>
+      <fes:PropertyIsEqualTo>
+        <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+        <fes:Literal>konut</fes:Literal>
+      </fes:PropertyIsEqualTo>
+      <fes:PropertyIsLessThan>
+        <fes:ValueReference>mapvolt:area</fes:ValueReference>
+        <fes:Literal>200</fes:Literal>
+      </fes:PropertyIsLessThan>
+    </fes:And>
+  </fes:Or>
+</fes:Filter>

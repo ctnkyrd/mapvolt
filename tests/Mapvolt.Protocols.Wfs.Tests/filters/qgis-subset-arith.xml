@@ -1,0 +1,9 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsGreaterThan>
+    <fes:Add>
+      <fes:ValueReference>mapvolt:floors</fes:ValueReference>
+      <fes:Literal>1</fes:Literal>
+    </fes:Add>
+    <fes:Literal>3</fes:Literal>
+  </fes:PropertyIsGreaterThan>
+</fes:Filter>
