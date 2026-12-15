@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 using Mapvolt.Core;
 
 namespace Mapvolt.Engine;
@@ -18,6 +21,14 @@ internal sealed record FeatureRules
 /// <summary>Reads pages of features. One instance for the server. Owns neither the budget nor the slots.</summary>
 public sealed class FeatureReader
 {
+    private const long CountBytes = 1L << 20;
+
+    private readonly IVectorSources _sources;
+    private readonly IProjection _projection;
+    private readonly MemoryBudget _budget;
+    private readonly CpuSlots _slots;
+    private readonly FeatureRules _rules;
+
     public FeatureReader(IVectorSources sources, IProjection projection, MemoryBudget budget, CpuSlots slots)
         : this(sources, projection, budget, slots, new FeatureRules()) { }
 
@@ -27,14 +38,31 @@ public sealed class FeatureReader
         MemoryBudget budget,
         CpuSlots slots,
         FeatureRules rules
-    ) { }
+    )
+    {
+        _sources = sources;
+        _projection = projection;
+        _budget = budget;
+        _slots = slots;
+        _rules = rules;
+    }
 
+    /// <summary>
+    /// The finished page, or an error and nothing else. Every row of the page is written, or there is no page.
+    /// </summary>
+    /// <exception cref="UnwritableFeatureException">The first row of the page that cannot be written.</exception>
     public ValueTask<FeaturePage> ReadAsync(
         FeatureRequest request,
         IFeatureWriter writer,
         LimitSettings limits,
         CancellationToken ct
-    ) => throw new NotImplementedException();
+    ) =>
+        WithinAsync(
+            limits.Deadline,
+            Texts.PageDeadline,
+            (clock, both) => ReadPageAsync(request, writer, clock, both),
+            ct
+        );
 
     /// <summary>The number of features. Exact or an error, never an estimate.</summary>
     public ValueTask<long> CountAsync(
@@ -43,7 +71,7 @@ public sealed class FeatureReader
         RowFilter? filter,
         LimitSettings limits,
         CancellationToken ct
-    ) => throw new NotImplementedException();
+    ) => WithinAsync(limits.Deadline, Texts.CountDeadline, (_, both) => ReadNumberAsync(layer, box, filter, both), ct);
 
     /// <summary>A box of a request in table units. Null: nothing is left of it.</summary>
     public ValueTask<Box?> ToTableAsync(
@@ -52,5 +80,271 @@ public sealed class FeatureReader
         CompiledLayer layer,
         LimitSettings limits,
         CancellationToken ct
-    ) => throw new NotImplementedException();
+    ) =>
+        WithinAsync(
+            limits.Deadline,
+            Texts.PageDeadline,
+            (clock, both) => TransformAsync(from, box, layer, clock, both),
+            ct
+        );
+
+    /// <summary>
+    /// The client comes first: if it has left, nobody wants to know what failed meanwhile. A cancellation by the
+    /// deadline gets its own text. All other errors stay as they are.
+    /// </summary>
+    private static async ValueTask<T> WithinAsync<T>(
+        TimeSpan limit,
+        Func<TimeSpan, MapvoltException> late,
+        Func<StageClock, CancellationToken, Task<T>> work,
+        CancellationToken ct
+    )
+    {
+        using var deadline = new CancellationTokenSource(limit);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        try
+        {
+            return await work(new StageClock(limit), both.Token).ConfigureAwait(false);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (OperationCanceledException e) when (deadline.IsCancellationRequested)
+        {
+            var error = late(limit);
+            error.Data["cause"] = e.Data["cause"];
+            throw error;
+        }
+    }
+
+    /// <summary>
+    /// One loop, and no second task that reads ahead. A slot is held only inside the loop body and for the head, never
+    /// while the source waits. The query is closed before the last slot is asked for. The permit goes back here; the
+    /// bytes and their memory go to the page, or back here after any error.
+    /// </summary>
+    private async Task<FeaturePage> ReadPageAsync(
+        FeatureRequest request,
+        IFeatureWriter writer,
+        StageClock clock,
+        CancellationToken ct
+    )
+    {
+        var isHeavy = request.Count > _rules.HeavyCount;
+        using var permit = isHeavy ? await EnterHeavyAsync(ct).ConfigureAwait(false) : null;
+        var memory = await OpenAsync(_rules.FirstBytes, PatienceOf(isHeavy, clock), ct).ConfigureAwait(false);
+        var bytes = new NativeWriter(memory, ct, _budget.LargestPage);
+        var begins = true;
+        try
+        {
+            var rows = await WriteRowsAsync().ConfigureAwait(false);
+            var (returned, more) = (Math.Min(rows, request.Count), rows > request.Count);
+            using (await RentSlotAsync().ConfigureAwait(false))
+            {
+                writer.WriteEnd(more, bytes);
+                bytes.BeginHead();
+                writer.WriteHead(returned, more, bytes);
+            }
+            bytes.Finish();
+            memory.Shrink();
+            return new FeaturePage(bytes, memory, writer.ContentType, returned, more);
+        }
+        catch
+        {
+            bytes.Dispose();
+            memory.Dispose();
+            throw;
+        }
+
+        // The number of rows that came: one more than the page may have, if there are more.
+        async Task<int> WriteRowsAsync()
+        {
+            var most = checked(request.Count + 1);
+            var source = _sources.Get(request.Layer.Definition.Source);
+            var query = new LayerQuery(
+                request.Layer,
+                QueryPurpose.Features,
+                request.Box,
+                request.Filter,
+                Style: null,
+                ScaleDenominator: 0,
+                Tolerance: 0,
+                new PageRange(most, request.StartIndex, AfterKey: null),
+                [.. request.Layer.Facts.Key, .. request.Columns]
+            );
+            var (rows, sequence, isComplete) = (0, 0, false);
+            await foreach (var chunk in source.ReadAsync([query], memory, ct).ConfigureAwait(false))
+            {
+                using (chunk)
+                {
+                    if (isComplete || chunk.Layer != 0 || chunk.Sequence != sequence++ || chunk.Count > most - rows)
+                    {
+                        throw new InvalidOperationException("The source returned a chunk that nobody asked for.");
+                    }
+                    isComplete = chunk.IsLast;
+                    var count = Math.Min(chunk.Count, request.Count - rows);
+                    rows += chunk.Count;
+                    if (count > 0)
+                    {
+                        using var slot = await RentSlotAsync().ConfigureAwait(false);
+                        Write(source, chunk, count, slot);
+                    }
+                }
+            }
+            return isComplete
+                ? rows
+                : throw new InvalidOperationException("The source ended before the last chunk of the page.");
+        }
+
+        // Only the first one can be refused. Later the work is paid already.
+        ValueTask<CpuSlots.SlotRental> RentSlotAsync()
+        {
+            var isFirst = begins;
+            begins = false;
+            return isFirst
+                ? RentFirstSlotAsync(isHeavy, clock, ct)
+                : _slots.RentAsync(Timeout.InfiniteTimeSpan, begins: false, ct);
+        }
+
+        void Write(IVectorSource source, RawChunk chunk, int count, CpuSlots.SlotRental slot)
+        {
+            var decoded = source.Decode(chunk, memory);
+            using var shapes = decoded.Batch;
+            if (decoded is { SkippedRows: > 0, FirstSkipped: < 0 })
+            {
+                throw new InvalidOperationException("The source skipped a row and did not say which.");
+            }
+            if (decoded.FirstSkipped >= 0 && decoded.FirstSkipped < count)
+            {
+                throw Unwritable(request.Layer, chunk, decoded.FirstSkipped, hasNoPlace: false);
+            }
+            if (request.Layer.Facts.Crs.Id == request.Crs.Id)
+            {
+                writer.WriteBatch(chunk, count, shapes, shapes.Xy, bytes);
+                return;
+            }
+            var stored = MemoryMarshal.AsBytes(shapes.Xy);
+            using var copy = memory.Rent(stored.Length);
+            stored.CopyTo(copy.Span);
+            var xy = MemoryMarshal.Cast<byte, double>(copy.Span);
+            var failed = _projection.Transform(slot, request.Layer.Facts.Crs, request.Crs, xy);
+            if (failed >= 0 && RowOf(shapes, failed) is var row && row < count)
+            {
+                throw Unwritable(request.Layer, chunk, row, hasNoPlace: true);
+            }
+            writer.WriteBatch(chunk, count, shapes, xy, bytes);
+        }
+    }
+
+    private static int RowOf(GeometryBatch shapes, int vertex)
+    {
+        var shape = 0;
+        while (shapes.FirstVertex[shapes.FirstRing[shapes.FirstPart[shape + 1]]] <= vertex)
+        {
+            shape++;
+        }
+        return shapes.SourceRow[shape];
+    }
+
+    private static UnwritableFeatureException Unwritable(CompiledLayer layer, RawChunk rows, int row, bool hasNoPlace)
+    {
+        var key = layer.Facts.Key.Select(
+            (_, column) => rows.TryValue(row, column, out var text) ? Encoding.UTF8.GetString(text) : null
+        );
+        return new UnwritableFeatureException([.. key], hasNoPlace);
+    }
+
+    /// <summary>Needs no slot: it reads one number.</summary>
+    private async Task<long> ReadNumberAsync(CompiledLayer layer, Box? box, RowFilter? filter, CancellationToken ct)
+    {
+        using var permit = await EnterHeavyAsync(ct).ConfigureAwait(false);
+        using var memory = await OpenAsync(CountBytes, Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+        var source = _sources.Get(layer.Definition.Source);
+        var query = new LayerQuery(layer, QueryPurpose.Count, box, filter, Style: null, 0, 0, Page: null);
+        long? number = null;
+        await foreach (var chunk in source.ReadAsync([query], memory, ct).ConfigureAwait(false))
+        {
+            using (chunk)
+            {
+                if (
+                    number is not null
+                    || chunk is not { Layer: 0, Sequence: 0, Count: 1, IsLast: true }
+                    || !chunk.TryValue(0, 0, out var text)
+                    || !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+                )
+                {
+                    throw new InvalidOperationException("The source returned something else than one number.");
+                }
+                number = value;
+            }
+        }
+        return number ?? throw new InvalidOperationException("The source returned no number.");
+    }
+
+    private async Task<Box?> TransformAsync(
+        Crs from,
+        Box box,
+        CompiledLayer layer,
+        StageClock clock,
+        CancellationToken ct
+    )
+    {
+        var table = layer.Facts.Crs;
+        if (from.Id == table.Id)
+        {
+            return box;
+        }
+        var area = from.AreaOfUse;
+        var cut = new Box(
+            Math.Max(box.MinX, area.MinX),
+            Math.Max(box.MinY, area.MinY),
+            Math.Min(box.MaxX, area.MaxX),
+            Math.Min(box.MaxY, area.MaxY)
+        );
+        if (!(cut.MinX <= cut.MaxX && cut.MinY <= cut.MaxY)) // a point is a box too, NaN is not
+        {
+            return null;
+        }
+        using var slot = await RentFirstSlotAsync(isHeavy: false, clock, ct).ConfigureAwait(false);
+        return _projection.TransformBounds(slot, from, table, cut);
+    }
+
+    // ---- the door
+
+    /// <summary>
+    /// Infinite for the heavy class, and if the deadline comes before the end of the patience. The token ends the wait
+    /// then, and the client reads the text of the deadline.
+    /// </summary>
+    private TimeSpan PatienceOf(bool isHeavy, StageClock clock) =>
+        isHeavy || clock.Left <= _rules.Patience ? Timeout.InfiniteTimeSpan : _rules.Patience;
+
+    private ValueTask<CpuSlots.SlotRental> RentFirstSlotAsync(bool isHeavy, StageClock clock, CancellationToken ct)
+    {
+        var patience = PatienceOf(isHeavy, clock);
+        TimeSpan? left = patience == Timeout.InfiniteTimeSpan ? clock.Left : null;
+        return _slots.RentAsync(patience, begins: true, ct, left);
+    }
+
+    private Task<CpuSlots.HeavyPermit> EnterHeavyAsync(CancellationToken ct) =>
+        AtDoorAsync("heavy permit", _slots.EnterHeavyAsync(Timeout.InfiniteTimeSpan, ct));
+
+    private async Task<MemoryLease> OpenAsync(long first, TimeSpan patience, CancellationToken ct)
+    {
+        const string Cause = "memory at the start";
+        return await AtDoorAsync(Cause, _budget.OpenFeaturesAsync(first, patience, ct)).ConfigureAwait(false)
+            ?? throw Texts.Busy(Cause);
+    }
+
+    /// <summary>Notes what the request was waiting for when the deadline ended it.</summary>
+    private static async Task<T> AtDoorAsync<T>(string cause, ValueTask<T> waits)
+    {
+        try
+        {
+            return await waits.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException e)
+        {
+            e.Data["cause"] = cause;
+            throw;
+        }
+    }
 }
