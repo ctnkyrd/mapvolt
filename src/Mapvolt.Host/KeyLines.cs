@@ -22,8 +22,8 @@ internal sealed class KeyLines
 {
     public const int NoteLength = 100;
 
-    /// <summary>Longest name of a client, in UTF-8 bytes, as for the names of the document.</summary>
-    public const int ClientBytes = 63;
+    /// <summary>Longest name of a client, in characters.</summary>
+    public const int ClientLength = 63;
 
     /// <summary>The digits of a hash that an id holds, and that a damaged line names.</summary>
     public const int PrefixLength = 12;
@@ -333,8 +333,11 @@ internal sealed class KeyLines
         return count <= NoteLength;
     }
 
+    /// <summary>The rule for the names of layers, <c>[A-Za-z_][A-Za-z0-9_-]*</c>: names share one name space.</summary>
     private static bool IsClientName(string name) =>
-        name.Length > 0 && Encoding.UTF8.GetByteCount(name) <= ClientBytes && !name.Any(char.IsControl);
+        name.Length is > 0 and <= ClientLength
+        && (char.IsAsciiLetter(name[0]) || name[0] == '_')
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     /// <summary>A real day as <c>YYYY-MM-DD</c>. <paramref name="number"/> counts the days from 0001-01-01.</summary>
     private static bool IsDay(ReadOnlySpan<byte> text, out int number)

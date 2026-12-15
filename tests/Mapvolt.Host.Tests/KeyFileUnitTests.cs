@@ -17,24 +17,25 @@ public sealed class KeyFileUnitTests
         using var rig = new KeyRig();
         rig.Applies(KeyRig.Content(K.Line(more: ",\"expires\":\"2027-06-30\"")));
         var unknown = TestKey.Make(Seed).Key;
-        for (var warm = 0; warm < 2_000; warm++)
+
+        // The compiler may allocate on this thread while it optimises the code, once, during a round. A lookup that
+        // allocates does so in every round: so the least of several rounds is what the lookup itself allocates.
+        var least = long.MaxValue;
+        for (var round = 0; round < 8; round++)
         {
-            rig.File.ClientOf(K.Key);
-            rig.File.ClientOf(unknown);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var found = 0;
+            for (var i = 0; i < 2_000; i++)
+            {
+                found += rig.File.ClientOf(K.Key) is null ? 0 : 1;
+                found += rig.File.ClientOf(unknown) is null ? 0 : 1;
+            }
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(2_000, found);
+            least = Math.Min(least, allocated);
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var found = 0;
-        for (var i = 0; i < 10_000; i++)
-        {
-            found += rig.File.ClientOf(K.Key) is null ? 0 : 1;
-            found += rig.File.ClientOf(unknown) is null ? 0 : 1;
-        }
-
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.Equal(10_000, found);
-        Assert.Equal(0, allocated);
+        Assert.Equal(0, least);
     }
 
     [Fact]
