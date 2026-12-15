@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Xml.Linq;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,6 +42,18 @@ internal sealed class TestServer : IAsyncDisposable
 
     /// <summary>What the host does for the module: the public address of a request.</summary>
     public Func<HttpContext, ServerSettings, string> PublicAddress { get; set; } = (_, _) => DefaultAddress;
+
+    /// <summary>Whom the host takes for the client: the name in a header that only these tests know.</summary>
+    public const string ClientHeader = "Test-Client";
+
+    /// <summary>What the host answers when the WFS asks who sends a request. Null: nobody.</summary>
+    public Func<HttpContext, string?> ClientOf { get; set; } =
+        context => context.Request.Headers.TryGetValue(ClientHeader, out var name) ? name.ToString() : null;
+
+    /// <summary>False while the WFS has no option through which it asks the host for the client.</summary>
+    public bool CanNameClients { get; }
+
+    public Endpoint[] Routes => [.. ((IEndpointRouteBuilder)_app).DataSources.SelectMany(source => source.Endpoints)];
 
     /// <summary>Requests that the server is done with. A client has its answer a moment before.</summary>
     public int Finished => Volatile.Read(ref _finished);
@@ -86,13 +100,17 @@ internal sealed class TestServer : IAsyncDisposable
                 }
             }
         );
-        _app.MapWfs(
-            new WfsOptions
-            {
-                PublicAddress = (context, settings) => PublicAddress(context, settings),
-                SlowClients = slowClients ?? SlowClientRule.Default,
-            }
-        );
+        var options = new WfsOptions
+        {
+            PublicAddress = (context, settings) => PublicAddress(context, settings),
+            SlowClients = slowClients ?? SlowClientRule.Default,
+        };
+        if (ClientOption() is { } client)
+        {
+            client.SetValue(options, new Func<HttpContext, string?>(context => ClientOf(context)));
+            CanNameClients = true;
+        }
+        _app.MapWfs(options);
         _app.Start();
         Address = new Uri(_app.Urls.Single());
         Client = new HttpClient { BaseAddress = Address };
@@ -101,6 +119,17 @@ internal sealed class TestServer : IAsyncDisposable
     /// <param name="rateOfKestrel">The rule that Kestrel has by itself. Null: it never cuts a slow client.</param>
     public static TestServer Start(SlowClientRule? slowClients = null, MinDataRate? rateOfKestrel = null) =>
         new(slowClients, rateOfKestrel);
+
+    /// <summary>
+    /// The option that names the client, as the WMS has it: public, given once, of this type. It is found by its name, so
+    /// that these tests compile before the WFS has it. Null: there is none.
+    /// </summary>
+    public static PropertyInfo? ClientOption() =>
+        typeof(WfsOptions).GetProperty("Client", BindingFlags.Public | BindingFlags.Instance) is { } option
+        && option.PropertyType == typeof(Func<HttpContext, string?>)
+        && option.SetMethod is { IsPublic: true }
+            ? option
+            : null;
 
     public Task<HttpResponseMessage> GetAsync(string query) => SendAsync(HttpMethod.Get, query);
 
