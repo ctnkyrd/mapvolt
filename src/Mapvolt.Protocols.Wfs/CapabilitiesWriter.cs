@@ -230,15 +230,11 @@ internal static class CapabilitiesWriter
                 Text(xml, "wfs", Wfs, "Abstract", definition.Abstract);
             }
             // Only the form as a URN: QGIS takes the form from here and swaps the axes by the definition.
-            var system = CrsNames.Urn(type.CrsId);
-            Text(xml, "wfs", Wfs, "DefaultCRS", system);
-            foreach (var id in new[] { "EPSG:4326", "EPSG:3857", CrsNames.Crs84 })
+            var offered = CrsNames.Offered(type);
+            Text(xml, "wfs", Wfs, "DefaultCRS", CrsNames.Urn(offered[0]));
+            foreach (var other in offered[1..])
             {
-                var other = CrsNames.Urn(id);
-                if (other != system)
-                {
-                    Text(xml, "wfs", Wfs, "OtherCRS", other);
-                }
+                Text(xml, "wfs", Wfs, "OtherCRS", CrsNames.Urn(other));
             }
             if (type.Geographic is { } box)
             {
