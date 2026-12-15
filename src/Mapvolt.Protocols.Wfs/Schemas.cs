@@ -1,15 +1,102 @@
+using System.Buffers;
+using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.Text;
 using Mapvolt.Core;
 
 namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>
 /// The answers of DescribeFeatureType for one snapshot: one piece of bytes for each available type, plus head and end.
-/// They are made once and never copied.
+/// They are made once and never copied. They hold no address, so all clients share them.
 /// </summary>
-internal sealed class Schemas(Snapshot snapshot)
+internal sealed class Schemas
 {
-    /// <summary>The pieces of one schema with these types, in this order.</summary>
+    private readonly ReadOnlyMemory<byte> _head;
+    private readonly ReadOnlyMemory<byte> _end = Encoding.UTF8.GetBytes("</xsd:schema>\n");
+    private readonly FrozenDictionary<string, ReadOnlyMemory<byte>> _pieces; // by the name of the layer
+
+    /// <summary>All types of the snapshot, also those that are away.</summary>
+    public ImmutableArray<FeatureType> Types { get; }
+
+    public Schemas(Snapshot snapshot)
+    {
+        Types = FeatureTypes.Visible(snapshot);
+        _head = Head(FeatureTypes.NamespaceOf(snapshot.Server));
+        _pieces = Types
+            .Where(type => type.IsAvailable)
+            .ToFrozenDictionary(type => type.Definition.Name, Piece, StringComparer.Ordinal);
+    }
+
+    /// <summary>The pieces of one schema with these types, in this order. All of them are available.</summary>
     public IReadOnlyList<ReadOnlyMemory<byte>> Of(ImmutableArray<FeatureType> types) =>
-        throw new NotImplementedException($"{types.Length} types of revision {snapshot.Revision}");
+        [_head, .. types.Select(type => _pieces[type.Definition.Name]), _end];
+
+    private static ReadOnlyMemory<byte> Head(string ns)
+    {
+        var escaped = new ArrayBufferWriter<byte>();
+        GmlWriter.WriteText(Encoding.UTF8.GetBytes(ns), isAttribute: true, escaped);
+        ns = Encoding.UTF8.GetString(escaped.WrittenSpan);
+        return Encoding.UTF8.GetBytes(
+            $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:{FeatureTypes.Prefix}="{ns}" targetNamespace="{ns}" elementFormDefault="qualified" version="1.0">
+            <xsd:import namespace="http://www.opengis.net/gml/3.2" schemaLocation="http://schemas.opengis.net/gml/3.2.1/gml.xsd"/>
+
+            """
+        );
+    }
+
+    private static ReadOnlyMemory<byte> Piece(FeatureType type)
+    {
+        var name = type.Definition.Name; // the document allows only characters that need no escape
+        var text = new StringBuilder();
+        text.Append(
+            $"<xsd:complexType name=\"{name}Type\"><xsd:complexContent><xsd:extension base=\"gml:AbstractFeatureType\"><xsd:sequence>\n"
+        );
+        foreach (var column in type.Columns)
+        {
+            AppendElement(text, column.Name, $"xsd:{TypeOf(column.Type)}");
+        }
+        if (type.Geometry is { } geometry)
+        {
+            AppendElement(text, geometry, $"gml:{TypeOf(type.Layer!.Facts)}PropertyType");
+        }
+        text.Append(
+            $"</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>\n<xsd:element name=\"{name}\" type=\"{FeatureTypes.Prefix}:{name}Type\" substitutionGroup=\"gml:AbstractFeature\"/>\n"
+        );
+        return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    private static void AppendElement(StringBuilder text, string column, string type) =>
+        text.Append($"<xsd:element name=\"{XmlNames.Escape(column)}\" type=\"{type}\" minOccurs=\"0\"/>\n");
+
+    /// <summary>QGIS does not know duration and base64Binary, so ISO 8601 and Base64 are strings.</summary>
+    private static string TypeOf(AttributeType type) =>
+        type switch
+        {
+            AttributeType.Boolean => "boolean",
+            AttributeType.Int32 => "int",
+            AttributeType.Int64 => "long",
+            AttributeType.Decimal => "decimal",
+            AttributeType.Double => "double",
+            AttributeType.Date => "date",
+            AttributeType.Time => "time",
+            AttributeType.LocalDateTime or AttributeType.Instant => "dateTime",
+            _ => "string",
+        };
+
+    private static string TypeOf(LayerFacts facts)
+    {
+        var single = facts.OnlyKind switch
+        {
+            GeometryKind.Point => "Point",
+            GeometryKind.Line => "Curve",
+            GeometryKind.Polygon => "Surface",
+            _ => null,
+        };
+        return single is null ? "Geometry"
+            : facts.Multi ? $"Multi{single}"
+            : single;
+    }
 }

@@ -19,9 +19,6 @@ internal static class CapabilitiesWriter
     private const string Instance = "http://www.w3.org/2001/XMLSchema-instance";
     private const string Ows = OwsExceptionReport.Namespace;
 
-    public const string GmlFormat = "application/gml+xml; version=3.2";
-    public const string GeoJsonFormat = "application/geo+json";
-
     private static readonly string[] _implemented = ["KVPEncoding", "ImplementsResultPaging"];
 
     /// <summary>Table 13 of 09-025r2, and ImplementsSimpleWFS, which is no part of it. All of them shall be there.</summary>
@@ -150,11 +147,11 @@ internal static class CapabilitiesWriter
             Domain(xml, "Parameter", "AcceptVersions", WfsVersions.Served);
             Domain(xml, "Parameter", "AcceptFormats", "text/xml");
         });
-        Operation(xml, "DescribeFeatureType", href, () => Domain(xml, "Parameter", "outputFormat", GmlFormat));
+        Operation(xml, "DescribeFeatureType", href, () => Domain(xml, "Parameter", "outputFormat", OutputFormats.Gml));
         Operation(xml, "GetFeature", href, () =>
         {
             Domain(xml, "Parameter", "resultType", "results", "hits");
-            Domain(xml, "Parameter", "outputFormat", GmlFormat, GeoJsonFormat);
+            Domain(xml, "Parameter", "outputFormat", OutputFormats.Gml, OutputFormats.GeoJson);
             Domain(xml, "Parameter", "resolve", "none");
             Constraint(xml, "ows", Ows, "CountDefault", count);
         });

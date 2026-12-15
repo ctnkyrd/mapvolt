@@ -13,6 +13,7 @@ internal enum WfsParameter
 
     /// <summary>TYPENAMES of 2.0 and TYPENAME of 1.x are one parameter. QGIS sends both.</summary>
     TypeNames,
+    OutputFormat,
 }
 
 /// <summary>
@@ -33,9 +34,10 @@ internal sealed class WfsParameters
         ["ACCEPTVERSIONS"] = WfsParameter.AcceptVersions,
         ["TYPENAMES"] = WfsParameter.TypeNames,
         ["TYPENAME"] = WfsParameter.TypeNames,
+        ["OUTPUTFORMAT"] = WfsParameter.OutputFormat,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private readonly string?[] _values = new string?[(int)WfsParameter.TypeNames + 1]; // the last of the list
+    private readonly string?[] _values = new string?[(int)WfsParameter.OutputFormat + 1]; // the last of the list
     private WfsException? _error;
 
     private WfsParameters() { }
