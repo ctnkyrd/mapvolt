@@ -14,6 +14,9 @@ internal sealed class ErrorList
 
     public int Count => _items.Count;
 
+    /// <summary>No error is kept any more: more work for an error is wasted.</summary>
+    public bool IsFull => _items.Count >= Limit;
+
     public void Add(Position at, string path, string message)
     {
         if (_items.Count >= Limit)

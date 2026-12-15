@@ -25,28 +25,49 @@ internal static partial class KeyForm
         text.Contains("1_", StringComparison.Ordinal) ? Pattern().Replace(text, Hidden) : text;
 
     /// <summary>
-    /// One error for each key of the raw text, at the first character of its prefix, and one for each scalar whose value
-    /// holds a key that the raw text does not show (a key behind YAML escapes or folded over a line break).
+    /// One error for each key of the raw text, at the first character of its prefix, counted in lines as YAML counts
+    /// them (CR LF, CR and LF each end a line). It runs before the reader, so a key is never lost behind its errors. It
+    /// looks for line ends only between two keys, and stops at the first key that does not fit the list of errors.
     /// </summary>
-    public static void Report(string text, Node? root, ErrorList errors)
+    /// <returns>The keys that were found, so that a value that shows the same key is not reported twice.</returns>
+    public static HashSet<string> Report(string text, ErrorList errors)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var line = 1;
-        var lineStart = 0;
-        var from = 0;
-        foreach (var (index, body) in Find(text))
+        if (!text.Contains("1_", StringComparison.Ordinal))
         {
-            for (var i = text.IndexOf('\n', from); i >= 0 && i < index; i = text.IndexOf('\n', from))
-            {
-                line++;
-                lineStart = i + 1;
-                from = i + 1;
-            }
-
-            seen.Add(body);
-            errors.Add(new Position(line, index - lineStart + 1), "", Message);
+            return seen;
         }
 
+        var (line, lineStart, from) = (1, 0, 0);
+        foreach (var match in Pattern().EnumerateMatches(text))
+        {
+            var between = text.AsSpan(from, match.Index - from);
+            for (var i = between.IndexOfAny('\r', '\n'); i >= 0; i = between.IndexOfAny('\r', '\n'))
+            {
+                var length = between[i] == '\r' && i + 1 < between.Length && between[i + 1] == '\n' ? 2 : 1;
+                line++;
+                lineStart = from + i + length;
+                from += i + length;
+                between = between[(i + length)..];
+            }
+
+            from = match.Index + match.Length;
+            if (errors.IsFull)
+            {
+                errors.Add(new Position(line, match.Index - lineStart + 1), "", Message); // marks the list as cut
+                break;
+            }
+
+            seen.Add(text.Substring(match.Index + 5, 43));
+            errors.Add(new Position(line, match.Index - lineStart + 1), "", Message);
+        }
+
+        return seen;
+    }
+
+    /// <summary>One error for each scalar that holds a key the raw text did not show: behind a YAML escape or a fold.</summary>
+    public static void ReportValues(Node? root, HashSet<string> seen, ErrorList errors)
+    {
         if (root is not null)
         {
             Walk(root, seen, errors);

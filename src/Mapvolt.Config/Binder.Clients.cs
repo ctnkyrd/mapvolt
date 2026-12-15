@@ -6,6 +6,9 @@ namespace Mapvolt.Config;
 
 internal sealed partial class Binder
 {
+    /// <summary>The unknown-client error names this many clients and counts the others: its size does not grow with the document.</summary>
+    private const int MaxNamedClients = 10;
+
     private const string SayAccess = "Write `access: { public: all }` to keep it public, or name a client.";
 
     /// <summary>
@@ -216,13 +219,28 @@ internal sealed partial class Binder
         }
         else if (clients.IsReadable)
         {
+            if (errors.IsFull)
+            {
+                errors.Add(key.At, path, ""); // only marks the list as cut: nothing is worked out for a lost line
+                return false;
+            }
+
             var nearest = Display.Nearest(who, clients.Names);
-            var known = clients.Names.Length == 0 ? "none" : Display.Join(clients.Names.Select(Display.Clip));
+            var shown = (nearest is null ? [] : new[] { nearest })
+                .Concat(clients.Names.Where(n => n != nearest))
+                .Take(MaxNamedClients)
+                .Select(Display.Clip)
+                .ToList();
+            var others = clients.Names.Length - shown.Count;
+            var known =
+                clients.Names.Length == 0 ? "none"
+                : others == 0 ? Display.Join(shown)
+                : $"{Display.Join(shown)} and {Show.Count(others, "other client", "other clients")}";
             errors.Add(
                 key.At,
                 path,
                 $"{path}: {Display.Show(who)} is not a client of this document. "
-                    + (nearest is null ? "" : $"Did you mean \"{nearest}\"? ")
+                    + (nearest is null ? "" : $"Did you mean \"{Display.Clip(nearest)}\"? ")
                     + $"Clients: {known}; names are compared letter by letter. Use `public` for everybody."
             );
         }

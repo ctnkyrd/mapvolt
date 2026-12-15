@@ -48,8 +48,9 @@ public sealed class ConfigurationDocument
     {
         ArgumentNullException.ThrowIfNull(text);
         var errors = new ErrorList();
+        var found = KeyForm.Report(text, errors); // first: the reader's errors must not push a key out of the list
         var root = NodeReader.Read(text, errors);
-        KeyForm.Report(text, root, errors);
+        KeyForm.ReportValues(root, found, errors);
         var binder = new Binder(errors);
         var model = root is null ? null : binder.Bind(root);
         if (errors.Count > 0 || model is null)
