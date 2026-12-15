@@ -98,7 +98,12 @@ internal sealed class GetFeatureReader(IProjection projection)
                 "typenames",
                 "TYPENAMES is missing or empty. Name one layer, as GetCapabilities lists them."
             );
-        var distinct = names.Split(',').Select(FeatureTypes.WithoutPrefix).Distinct(StringComparer.Ordinal).Count();
+        // An empty piece is no layer; the lookup below refuses it as a name that does not exist.
+        var distinct = names
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(FeatureTypes.WithoutPrefix)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
         if (distinct > 1)
         {
             throw new WfsException(
