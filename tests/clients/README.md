@@ -13,6 +13,7 @@ Everything here is a test tool. It has its own pinned versions and lock files an
 | 2. Real clients in a browser | The page loads the library from `node_modules`, with no outside server or tile source. Playwright reads the screen | Leaflet, OpenLayers (`TileWMS` and `ImageWMS`), MapLibre GL JS, in headless Chromium | Node, Playwright, Chromium |
 | 2. Real client without a browser | Capabilities, layers, styles, CRS and boxes, a map fetched by the values found there, the error text | OWSLib, on a server with layers and on one without | Python |
 | 2. Real clients in a container | The layer is opened, a picture is written and known pixels are compared; what the client shows for an error | GDAL (WMS driver), QGIS (PyQGIS without a screen) | Docker |
+| 2. WFS clients | Every key of a layer arrives once over several pages (30 features a page), counted against PostgreSQL. CORS on every page | OpenLayers (GeoJSON, `VectorSource`, headless Chromium), OWSLib (`WebFeatureService` 2.0.0, both formats), GDAL (`ogr2ogr` to GeoPackage) | Node, Playwright, Python, Docker |
 | 3. Test suite | The CITE suite for WMS 1.3.0 in TEAM Engine, run against the seed tables. Failed tests are listed and judged by a person | `ets-wms13` | Docker |
 
 The Mapvolt server is started by the tests, from the source tree or from a built `mapvolt.dll`, on a free port,
@@ -27,7 +28,7 @@ with `server.cors` set to the address of the test page. It only reads from the d
 | MapLibre GL JS | 6.22.0 | same |
 | Playwright | 1.66.0, Chromium headless shell | same |
 | OWSLib | 0.36.0 and its dependencies | `requirements.txt` |
-| GDAL | 3.14.0 development build, image pinned by digest | `docker/gdal.mjs` |
+| GDAL | 3.14.0 development build, image pinned by digest | `docker/gdal.mjs`, `docker/gdal-wfs.mjs` |
 | QGIS | 3.44.16 (the `ltr` image), pinned by digest, x86-64 only | `docker/qgis.mjs` |
 | OGC test suite for WMS 1.3.0 | `ets-wms13` 1.34, pinned by digest, x86-64 only | `docker/ogc.mjs` |
 
@@ -60,6 +61,28 @@ CRS and boxes, fetches a map with the layer, style, CRS and box found in the Cap
 and reads the text of an error. OWSLib asks for version 1.1.1 when no version is given, and the server answers
 Capabilities of the version asked for (root element `WMT_MS_Capabilities` for 1.1.1, `WMS_Capabilities` for 1.3.0),
 so both the default and `version="1.3.0"` work. The replay of layer 1 checks the root element by version.
+
+### What the WFS tests check
+
+They use `documents/wfs.yaml`: the tables `cadastre.parcels` (676 polygons), `osm.roads` (40 lines) and `transit.stops`
+(80 points, text key), and `limits.page_features: 30`, so every layer comes in several pages. What a layer must hold
+(keys, counts in a box, extents) is asked from PostgreSQL by `scripts/postgres.mjs`, which runs `psql` inside the
+container `mapvolt-testdb` (`MAPVOLT_TEST_DB_CONTAINER` names another). The server is never asked what it should return.
+
+- **GDAL** (`docker/gdal-wfs.mjs`, in a container): `ogr2ogr` from `WFS:` to GeoPackage for each layer. Every key once
+  (a repeated row is seen, since the keys are listed and not only counted), the pages that GDAL asked for, the plain
+  geometry type without `-nlt` (`Point`, `Polygon`, `LineString`), `-spat` (GDAL 3.14 sends the box inside `FILTER`)
+  against `ST_Intersects`, and `-t_srs EPSG:4326` against the extent that PostGIS computes.
+- **OpenLayers** (`tests/wfs.spec.mjs`, page `pages/wfs-openlayers.html`): the page comes from another origin than the
+  server. A `VectorSource` with a loader that follows the `next` link reads all parcels, with the `bbox` strategy it
+  reads the stops in the box of the view, a page of another origin reads nothing, and a plain `url` source on a layer
+  of several pages fails with the text of the server and not with a short map. The keys are counted on what the loader
+  received, because OpenLayers does not add a feature with an id it already has and so hides a repeated row.
+- **OWSLib** (`python/test_owslib_wfs.py`): contents, `get_schema`, every page in GeoJSON and in GML, `bbox=`, and the
+  text of the server for a bad filter. OWSLib 0.36.0 sends `filter=` over GET as `QUERY`, which WFS 2.0.0 does not
+  have, so every `filter=` of OWSLib is refused with a text that says to send `FILTER`; the second test sends a bad
+  `FILTER` by hand. OWSLib calls a polygon layer "3D Polygon" and does not know the geometry of a line layer
+  (`gml:CurvePropertyType`).
 
 ### What the seam tests expect
 
@@ -102,10 +125,15 @@ for x86-64 only, so they run emulated on an ARM machine (slow to start, but a ru
 
 ```
 node docker/gdal.mjs [--record]                   # GDAL WMS driver: Capabilities, a picture, pixels, errors
+node docker/gdal-wfs.mjs                          # GDAL WFS driver: ogr2ogr of three layers to GeoPackage, -spat, -t_srs
 node docker/qgis.mjs [--record]                   # QGIS through PyQGIS without a screen: the same, and its message log
 node docker/ogc.mjs --suite wms13 --out <folder>  # CITE test suite, WMS 1.3.0
 node docker/ogc.mjs --suite wms11 --out <folder>  # CITE test suite, WMS 1.1.1
 ```
+
+`gdal-wfs.mjs` never pulls an image by itself: when the image is missing it stops and prints the `docker pull` command
+(`CLIENTS_PULL=1` makes it pull the pinned digest after a check of the free space). Like the other container tests it
+runs by hand, not in CI. On Linux its container shares the network of the host.
 
 The server and a recording proxy listen on 127.0.0.1 only. Docker Desktop lets a container reach them by the name
 `host.docker.internal`, and nothing else can, and they exist only while a script runs. The containers are named
@@ -150,5 +178,5 @@ change of what the client sends.
   a person and the data set of the suite.
 - **ArcGIS Earth and ArcGIS Pro.** By hand, before a release. The ArcGIS Maps SDK for JavaScript is not open
   source and is not used here.
-- **WFS clients.** There is no WFS in this version.
+- **QGIS as a WFS client.** Not in this folder yet.
 - **Other browsers.** Only Chromium. Firefox and Safari are not run.

@@ -1,0 +1,16 @@
+# The layers that the WFS client tests read. All of them are tables of tests/database/seed.sql.
+# A page holds at most 30 features, so that every layer needs several pages: 23 for parcels, 2 for roads, 3 for stops.
+# The line "cors" is filled in by scripts/server.mjs with the address of the test page.
+version: 1
+server:
+  title: WFS client tests
+  cors: __CORS__
+limits:
+  page_features: 30
+sources:
+  seed: { type: postgis, connection: "env:MAPVOLT_TEST_DB" }
+
+layers:
+  parcels: { title: Parcels, source: seed, table: cadastre.parcels }            # 676 polygons, key id
+  roads: { title: Roads, source: seed, table: osm.roads }                       # 40 lines, key id
+  stops: { title: Stops, source: seed, table: transit.stops, key: stop_code }   # 80 points, key stop_code (text)
