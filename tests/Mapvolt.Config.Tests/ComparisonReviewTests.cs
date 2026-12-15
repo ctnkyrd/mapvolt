@@ -247,7 +247,7 @@ public sealed class ComparisonReviewTests
     /// test fails: show the new member in the comparison first, then add it here.
     /// </summary>
     [Theory]
-    [InlineData(typeof(DocumentModel), "CrsPositions, Layers, Server, SourcePositions, Sources")]
+    [InlineData(typeof(DocumentModel), "Clients, CrsPositions, Layers, Server, SourcePositions, Sources")]
     [InlineData(typeof(LayerModel), "At, Definition, Styles, Uses")]
     [InlineData(typeof(Compare), "Column, Operator, Value")]
     [InlineData(typeof(AnyOf), "Column, Values")]
