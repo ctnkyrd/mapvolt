@@ -118,8 +118,7 @@ public sealed partial class AccessLimitTests
         var known = Text("c");
         Assert.Equal(known.Length, unknown.Length);
 
-        var unknownBytes = Allocated(unknown, out var unknownResult);
-        var knownBytes = Allocated(known, out var knownResult);
+        var (knownBytes, unknownBytes) = Allocated(known, unknown, out var knownResult, out var unknownResult);
 
         Assert.Equal(ErrorList.Limit, knownResult.Errors.Length);
         Assert.Equal(ErrorList.Limit + 1, unknownResult.Errors.Length); // the last line says the rest is not listed
@@ -145,8 +144,7 @@ public sealed partial class AccessLimitTests
         var all = Text(keys);
         var few = Text(ErrorList.Limit + 1);
 
-        var allBytes = Allocated(all, out var allResult);
-        var fewBytes = Allocated(few, out var fewResult);
+        var (fewBytes, allBytes) = Allocated(few, all, out var fewResult, out var allResult);
 
         Assert.All(allResult.Errors.Take(ErrorList.Limit), e =>
             Assert.Contains("revoke", e.Message, StringComparison.Ordinal)
@@ -159,18 +157,36 @@ public sealed partial class AccessLimitTests
         );
     }
 
-    /// <summary>The smallest of three runs, in bytes allocated by this thread, after one run to warm up.</summary>
-    private static long Allocated(string text, out ParseResult result)
+    /// <summary>
+    /// Bytes allocated by this thread for a cheap and a costly text, the smallest of five pairs after one pair to warm up.
+    /// Tiered compilation swaps methods for optimised code while the test runs, at a moment no test controls, and
+    /// optimised code allocates less (a step of about 500,000 bytes here). The costly text is therefore always measured
+    /// right after the cheap one: a swap can only make it look cheaper, never costlier, and the difference stays a fact
+    /// about the code. The other order failed when the swap came between the two texts.
+    /// </summary>
+    private static (long Cheap, long Costly) Allocated(
+        string cheap,
+        string costly,
+        out ParseResult cheapResult,
+        out ParseResult costlyResult
+    )
     {
-        result = ConfigurationDocument.Parse(text);
-        var least = long.MaxValue;
-        for (var run = 0; run < 3; run++)
+        cheapResult = ConfigurationDocument.Parse(cheap);
+        costlyResult = ConfigurationDocument.Parse(costly);
+        var least = (Cheap: long.MaxValue, Costly: long.MaxValue);
+        for (var pair = 0; pair < 5; pair++)
         {
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            ConfigurationDocument.Parse(text);
-            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+            least.Cheap = Math.Min(least.Cheap, Bytes(cheap));
+            least.Costly = Math.Min(least.Costly, Bytes(costly));
         }
 
         return least;
+    }
+
+    private static long Bytes(string text)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        ConfigurationDocument.Parse(text);
+        return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 }
