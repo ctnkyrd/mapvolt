@@ -9,6 +9,16 @@ internal sealed class Database : IAsyncDisposable
 {
     private const string GssKey = "GSS Encryption Mode";
 
+    /// <summary>
+    /// The names of the start options that do not hold. <c>$1</c> is the deadline in ms as text. <c>jit</c> and
+    /// <c>random_page_cost</c> are left out: they change speed, never a limit or a value.
+    /// </summary>
+    internal const string SettingsCheck = """
+        SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM pg_settings s
+        JOIN (VALUES ('statement_timeout', $1), ('default_transaction_read_only', 'on'), ('DateStyle', 'ISO'), ('IntervalStyle', 'iso_8601'), ('extra_float_digits', '1')) AS w (name, value) ON w.name = s.name
+        WHERE split_part(s.setting, ',', 1) <> w.value
+        """;
+
     private readonly NpgsqlDataSource _connections;
     private readonly SemaphoreSlim _free;
     private readonly TimeSpan _deadline;
