@@ -48,14 +48,14 @@ internal static partial class FilterSql
                 sql.Add(")");
                 break;
             case Compare compare:
-                AppendCompare(sql, compare, Column(table, compare.Column, asked), asked);
+                AppendCompare(sql, compare, Column(table, compare.Column, asked));
                 break;
             case AnyOf { Values.IsDefaultOrEmpty: true } any:
                 Column(table, any.Column, asked);
                 sql.Add("false");
                 break;
             case AnyOf any:
-                AppendAnyOf(sql, any, Column(table, any.Column, asked), asked);
+                AppendAnyOf(sql, any, Column(table, any.Column, asked));
                 break;
             case IsNull isNull:
                 sql.Add(SqlName.Quote(AnyColumn(table, isNull.Column, asked).Name)).Add(" IS NULL");
@@ -133,7 +133,7 @@ internal static partial class FilterSql
             .Value(ToText(column, like.Pattern), NpgsqlDbType.Text);
     }
 
-    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column, bool asked)
+    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column)
     {
         var range = compare.Operator is not (CompareOperator.Equal or CompareOperator.NotEqual);
         if (range && column.Class is (ColumnClass.Boolean or ColumnClass.TextByCast or ColumnClass.Uuid))
@@ -143,7 +143,7 @@ internal static partial class FilterSql
             );
         }
 
-        var (type, values) = Convert(column, [compare.Value], asked);
+        var (type, values) = Convert(column, [compare.Value]);
         sql.Add(Left(column))
             .Add(
                 compare.Operator switch
@@ -160,9 +160,9 @@ internal static partial class FilterSql
             .Value(values.GetValue(0)!, type);
     }
 
-    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column, bool asked)
+    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column)
     {
-        var (type, values) = Convert(column, [.. any.Values], asked);
+        var (type, values) = Convert(column, [.. any.Values]);
         sql.Add(Left(column)).Add(" = ANY (").Value(values, NpgsqlDbType.Array | type).Add(")");
     }
 
@@ -189,7 +189,7 @@ internal static partial class FilterSql
         );
 
     /// <summary>One array for all values, so that a list has a single type.</summary>
-    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values, bool asked)
+    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values)
     {
         switch (column.Class)
         {
@@ -201,10 +201,8 @@ internal static partial class FilterSql
                 return (NpgsqlDbType.Real, All(column, values, ToFloat));
             case ColumnClass.Double:
                 return (NpgsqlDbType.Double, All(column, values, ToDouble));
-            // The operator may compare with a number beyond a decimal, as a double. A request may not: PostgreSQL would
-            // turn every row into a double, and a row with 1e400 would raise an error.
-            case ColumnClass.Decimal when !asked && values.Any(v => v is double && ToDecimal(v) is null):
-                return (NpgsqlDbType.Double, All(column, values, ToDouble));
+            // Never as a double: PostgreSQL would turn every row into a double, and a row with 1e400, which the filter
+            // of the layer may hide, would raise an error. Apply keeps the numbers of the document within a decimal.
             case ColumnClass.Decimal:
                 return (NpgsqlDbType.Numeric, All(column, values, ToDecimal));
             case ColumnClass.Boolean:
