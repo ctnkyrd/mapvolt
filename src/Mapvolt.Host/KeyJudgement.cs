@@ -101,7 +101,7 @@ internal sealed class KeyJudgement
             {
                 continue;
             }
-            else if (damaged.Count > 0 && before is not null && !IsValidFor(before, hash, group.Client))
+            else if (damaged.Count > 0 && before is not null && !IsValidFor(before, hash, group.Client, now))
             {
                 result.Waiting++;
             }
@@ -114,8 +114,9 @@ internal sealed class KeyJudgement
         return result;
     }
 
-    private static bool IsValidFor(KeyJudgement judgement, string hash, string client) =>
-        judgement.Valid.TryGetValue(hash, out var entry) && entry.Client == client;
+    /// <summary>Valid at this moment: a key that has expired since the judgement is not valid before.</summary>
+    private static bool IsValidFor(KeyJudgement judgement, string hash, string client, long now) =>
+        judgement.Valid.TryGetValue(hash, out var entry) && entry.Client == client && now < entry.ExpiresEnd;
 
     private readonly record struct Group(string Client, bool IsMixed, bool IsRevoked, long End);
 }

@@ -29,6 +29,20 @@ internal interface IKeyFileSystem
     /// </summary>
     KeyFileRead Read(string path);
 
+    /// <summary>
+    /// The same read into a buffer that the caller keeps from check to check, so that a check of a file that did not
+    /// change allocates nothing large. The buffer grows as needed, never beyond <see cref="KeyFile.LargestBytes"/> and
+    /// one byte more. The content is the first <paramref name="length"/> bytes. The default reads whole and replaces
+    /// the buffer.
+    /// </summary>
+    KeyFileFault ReadInto(string path, ref byte[] buffer, out int length)
+    {
+        var read = Read(path);
+        buffer = read.Content ?? [];
+        length = buffer.Length;
+        return read.Fault;
+    }
+
     /// <summary>The text of <c>/proc/self/mountinfo</c>, or null where there is none.</summary>
     string? MountInfo();
 
@@ -70,6 +84,7 @@ internal sealed partial class KeyFile : IDisposable
     private readonly ILogger _logger;
     private readonly TaskCompletionSource _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _stop = new();
+    private readonly Func<KeyLines, long, HashSet<string>, KeyJudgement?, KeyJudgement> _judge;
 
     // What the other threads read. Each is written as a whole.
     private KeyJudgement? _state;
@@ -78,12 +93,12 @@ internal sealed partial class KeyFile : IDisposable
 
     // What a check keeps. Only the thread of checks, or a test that calls Check, touches these.
     private readonly HashSet<string> _revoked = new(StringComparer.Ordinal);
-    private KeyFileRead? _applied;
+    private byte[] _buffer = [];
+    private Applied? _applied;
     private KeyFileRead? _pending;
     private int _differing;
-    private KeyLines? _lines;
+    private int _equalToApplied; // reads in a row that equal the applied content
     private KeyJudgement? _judged; // the last judgement from lines, also while a fault takes all keys
-    private bool _isForced;
     private string? _loggedSummary;
     private string? _loggedProblem;
 
@@ -91,8 +106,16 @@ internal sealed partial class KeyFile : IDisposable
     private int _started;
     private int _disposed;
 
-    public KeyFile(string path, IKeyFileSystem files, TimeProvider clock, ILogger logger)
+    /// <param name="judge">How the lines are judged; null for <see cref="KeyJudgement.Of"/>. A test plants a fault here.</param>
+    public KeyFile(
+        string path,
+        IKeyFileSystem files,
+        TimeProvider clock,
+        ILogger logger,
+        Func<KeyLines, long, HashSet<string>, KeyJudgement?, KeyJudgement>? judge = null
+    )
     {
+        _judge = judge ?? KeyJudgement.Of;
         _path = path;
         _files = files;
         _clock = clock;
@@ -152,9 +175,14 @@ internal sealed partial class KeyFile : IDisposable
     {
         try
         {
-            var wait = Step(Read(), _clock.GetUtcNow().UtcTicks);
-            // Not in a finally: a check that fails ends nothing, and after 10 s no key is valid.
-            Volatile.Write(ref _lastEnded, _clock.GetTimestamp());
+            var fault = ReadFile(out var length);
+            var wait = Step(fault, _buffer.AsSpan(0, length), _clock.GetUtcNow().UtcTicks);
+            // Not in a finally: a check that fails ends nothing, and after 10 s no key is valid. Nor does a check
+            // end while a read waits for its second: only one that has no doubt about the file.
+            if (_pending is null)
+            {
+                Volatile.Write(ref _lastEnded, _clock.GetTimestamp());
+            }
             return wait;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -192,70 +220,79 @@ internal sealed partial class KeyFile : IDisposable
         }
     }
 
-    private KeyFileRead Read()
+    private KeyFileFault ReadFile(out int length)
     {
         try
         {
-            return _files.Read(_path);
+            return _files.ReadInto(_path, ref _buffer, out length);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            return KeyFileRead.Failed(KeyFileFault.Unreadable);
+            length = 0;
+            return KeyFileFault.Unreadable;
         }
     }
 
     /// <summary>
     /// A result applies when two reads in a row are equal, or when the fifth read in a row differs from the one
-    /// before. The first of two reads that are equal is the one that differs from the applied result.
+    /// before. The first of two reads that are equal is the one that differs from the applied result. A read that
+    /// equals the applied content drops the waiting read only when it is the second of them in a row: a file that
+    /// flips between two contents still applies the new one.
     /// </summary>
-    private TimeSpan Step(KeyFileRead read, long now)
+    private TimeSpan Step(KeyFileFault fault, ReadOnlySpan<byte> content, long now)
     {
-        if (_applied is not null && Same(read, _applied))
+        if (_applied is { } applied && Same(fault, content, applied.Read))
         {
-            _pending = null;
-            _differing = 0;
-            if (_isForced)
+            if (++_equalToApplied >= 2)
+            {
+                (_pending, _differing) = (null, 0);
+            }
+            if (applied.IsForced)
             {
                 // The forced read and this one are two equal reads.
-                _isForced = false;
-                Remember();
-                Publish(now);
+                var confirmed = applied with { IsForced = false };
+                Publish(confirmed, now);
+                Remember(confirmed.Lines);
+                _applied = confirmed;
             }
             else if (_state is { } state && now >= state.NextChange)
             {
-                Publish(now);
+                Publish(applied, now);
             }
             return CheckEvery;
         }
-        var confirmed = _pending is not null && Same(read, _pending);
-        _pending = read;
-        if (!confirmed && ++_differing < DifferentReads)
+        _equalToApplied = 0;
+        var isSecond = _pending is not null && Same(fault, content, _pending);
+        var read =
+            isSecond ? _pending!
+            : fault == KeyFileFault.None ? KeyFileRead.Of(content.ToArray())
+            : KeyFileRead.Failed(fault);
+        if (!isSecond && ++_differing < DifferentReads)
         {
+            _pending = read;
             return SecondReadAfter;
         }
-        Apply(read, confirmed, now);
+        // Nothing is kept before the result is published: if it fails, the old state and this read stay as they are.
+        var next = new Applied(read, read.Content is null ? null : KeyLines.Parse(read.Content), !isSecond);
+        Publish(next, now);
+        if (isSecond)
+        {
+            Remember(next.Lines);
+        }
+        (_applied, _pending, _differing) = (next, null, 0);
         return CheckEvery;
     }
 
-    private void Apply(KeyFileRead read, bool confirmed, long now)
-    {
-        (_applied, _pending, _differing, _isForced) = (read, null, 0, !confirmed);
-        _lines = read.Content is null ? null : KeyLines.Parse(read.Content);
-        if (confirmed)
-        {
-            Remember();
-        }
-        Publish(now);
-    }
-
     /// <summary>Only lines that are exactly format 1 and revoked, and only from two equal reads.</summary>
-    private void Remember() => _revoked.UnionWith(_lines?.Good.Where(l => l.IsRevoked).Select(l => l.Hash) ?? []);
+    private void Remember(KeyLines? lines) =>
+        _revoked.UnionWith(lines?.Good.Where(l => l.IsRevoked).Select(l => l.Hash) ?? []);
 
-    private void Publish(long now)
+    private void Publish(Applied applied, long now)
     {
-        var state = _lines is null ? null : _judged = KeyJudgement.Of(_lines, now, _revoked, _judged);
+        var state = applied.Lines is null ? null : _judge(applied.Lines, now, _revoked, _judged);
+        _judged = state ?? _judged;
         Volatile.Write(ref _state, state);
-        var problem = state is null ? NoLine() : ProblemOf(state);
+        var problem = state is null ? NoLine(applied.Read.Fault) : ProblemOf(state, applied.IsForced);
         Volatile.Write(ref _problem, problem);
         if ((state?.Summary) != _loggedSummary)
         {
@@ -281,20 +318,20 @@ internal sealed partial class KeyFile : IDisposable
         _first.TrySetResult();
     }
 
-    private string NoLine() =>
-        _applied?.Fault switch
+    private string NoLine(KeyFileFault fault) =>
+        fault switch
         {
             KeyFileFault.Missing => $"The file {_path} named by {Variable} does not exist. No key is valid.",
             KeyFileFault.TooLarge =>
                 $"The file {_path} is larger than {LargestBytes:N0} bytes. No key is valid. Delete the lines of keys that are revoked or expired.",
             KeyFileFault.Unreadable =>
-                $"The file {_path} cannot be read. No key is valid. Let the user of Mapvolt read it.",
+                $"The file {_path} is empty, is not a regular file, or cannot be read. No key is valid. Let the user of Mapvolt read it.",
             KeyFileFault.WritableByOthers =>
                 $"The file {_path} can be written by others. No key is valid. Remove that right, for example with chmod o-w.",
             _ => $"The file {_path} has no first line {{\"format\":1}}. No key is valid.",
         };
 
-    private string? ProblemOf(KeyJudgement state)
+    private string? ProblemOf(KeyJudgement state, bool isForced)
     {
         var problems = new List<string>(3);
         if (state.Damaged.Length > 0)
@@ -307,7 +344,7 @@ internal sealed partial class KeyFile : IDisposable
         {
             problems.Add($"{state.Waiting:N0} key(s) wait until no line is damaged.");
         }
-        if (_isForced)
+        if (isForced)
         {
             problems.Add(
                 $"The file changed in {DifferentReads} reads in a row. The last read applies. Look for what writes {_path}."
@@ -331,11 +368,13 @@ internal sealed partial class KeyFile : IDisposable
         }
     }
 
-    private static bool Same(KeyFileRead a, KeyFileRead b) =>
-        a.Fault == b.Fault
-        && (
-            a.Content is null ? b.Content is null : b.Content is not null && a.Content.AsSpan().SequenceEqual(b.Content)
-        );
+    /// <summary>Compared in place: no copy of a file that did not change.</summary>
+    private static bool Same(KeyFileFault fault, ReadOnlySpan<byte> content, KeyFileRead read) =>
+        read.Fault == fault
+        && (read.Content is null ? fault != KeyFileFault.None : content.SequenceEqual(read.Content));
+
+    /// <summary>What applies: the read, its lines (null where no line can be judged), and whether it was forced.</summary>
+    private sealed record Applied(KeyFileRead Read, KeyLines? Lines, bool IsForced);
 
     [LoggerMessage(LogLevel.Information, "keys read: {Summary}")]
     private partial void KeysRead(string summary);
