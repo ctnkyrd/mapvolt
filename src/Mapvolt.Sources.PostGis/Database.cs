@@ -57,6 +57,10 @@ internal sealed class Database : IAsyncDisposable
             Enlist = false,
             IncludeErrorDetail = false,
             PersistSecurityInfo = false,
+            // Both ends must agree on UTF-8, or the database reads the letters of a value as others. Set here, it
+            // also wins over PGCLIENTENCODING.
+            ClientEncoding = "UTF8",
+            Encoding = "UTF8",
         };
         if (!builder.Keys.Cast<string>().Contains(GssKey, StringComparer.OrdinalIgnoreCase))
         {
