@@ -164,22 +164,43 @@ public sealed class RequestChangedTableTests
         }
     }
 
-    /// <summary>The same number in a document is the choice of the operator, and it keeps working.</summary>
+    /// <summary>
+    /// A number of the document is compared as numeric too, at the largest value that apply lets through. So a row with
+    /// 1e400, which no double can hold, ends neither a map nor a page. A larger number is refused at the inspection.
+    /// </summary>
     [Fact]
-    public async Task A_condition_of_the_layer_may_still_compare_with_a_very_large_number()
+    public async Task A_condition_of_the_layer_compares_numeric_as_numeric()
     {
         var layer = await DroppedColumnTests.CreateAsync("state", false, false);
         await ReaderDatabase.RunAsync("ALTER TABLE reader_tests.dropped ADD COLUMN cost numeric DEFAULT 5");
-        await using var asked = await Asked.StartAsync(
-            layer with
-            {
-                Filter = new Compare("cost", CompareOperator.Less, 1e300),
-            }
-        );
+        foreach (var limit in new object[] { 7.9e28, -7.9e28, 1e-28 })
+        {
+            await using var asked = await Asked.StartAsync(
+                layer with
+                {
+                    Filter = new Compare("cost", CompareOperator.NotEqual, limit),
+                }
+            );
+            await ReaderDatabase.RunAsync(
+                "INSERT INTO reader_tests.dropped (id, state, cost, geom) VALUES (3, 'open', 1e400, 'SRID=3857;POINT(3 3)')"
+            );
 
-        Assert.Equal("1 2", await asked.IdsAsync());
-        Assert.Equal("1", await asked.IdsAsync(new Compare("state", CompareOperator.Equal, "open")));
-        Assert.Equal(2, (await Layers.ReadAsync(asked.Source, [asked.Map(_box)], ct: Ct)).Rows);
+            Assert.Equal("1 2 3", await asked.IdsAsync());
+            Assert.Equal("1 3", await asked.IdsAsync(new Compare("state", CompareOperator.Equal, "open")));
+            Assert.Equal(3, (await Layers.ReadAsync(asked.Source, [asked.Map(_box)], ct: Ct)).Rows);
+            await ReaderDatabase.RunAsync("DELETE FROM reader_tests.dropped WHERE id = 3");
+        }
+
+        await using var sources = ReaderDatabase.Sources();
+        foreach (var beyond in new object[] { 1e300, 1e29, -1e29, 1e-30 })
+        {
+            var refused = await Assert.ThrowsAsync<MapvoltException>(async () =>
+                await sources
+                    .Get("city")
+                    .InspectAsync(layer with { Filter = new Compare("cost", CompareOperator.Less, beyond) }, Ct)
+            );
+            Assert.Equal(ErrorKind.InvalidParameter, refused.Kind);
+        }
     }
 
     /// <summary>
