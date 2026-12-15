@@ -39,11 +39,10 @@ public sealed class ParameterTests
     {
         await using var server = TestServer.Start();
 
-        var equal = await server.GetErrorAsync(GetFeature + "&TYPENAMES=mapvolt:parcels&TYPENAME=mapvolt:parcels");
+        using var equal = await server.GetAsync(GetFeature + "&TYPENAMES=mapvolt:parcels&TYPENAME=mapvolt:parcels");
         var different = await server.GetErrorAsync(GetFeature + "&TYPENAMES=mapvolt:parcels&TYPENAME=mapvolt:roads");
 
-        // With the part that builds GetFeature the first line becomes an answer.
-        Assert.Equal(("OperationNotSupported", "GetFeature"), (equal.Code, equal.Locator));
+        Assert.Equal(200, (int)equal.StatusCode);
         Assert.Equal("InvalidParameterValue", different.Code);
         Assert.Contains(different.Locator?.ToLowerInvariant(), new[] { "typename", "typenames" });
     }
@@ -74,5 +73,55 @@ public sealed class ParameterTests
 
         Assert.Equal("InvalidParameterValue", error.Code);
         Assert.Matches("32[,. ]?768|32 KB", error.Text);
+    }
+
+    private const string TooLong =
+        "The limit is 32768 (32 KB). Use a filter with fewer values, for example fewer categories, or put the selection into the filter of the layer on the server.";
+
+    /// <summary>Test 29: the request of gdal313-where-in-250, 37,517 characters with its question mark.</summary>
+    [Fact]
+    public async Task A_long_filter_of_gdal_learns_its_length_and_the_way_out()
+    {
+        await using var server = TestServer.Start();
+        var query = await File.ReadAllTextAsync(
+            Path.Combine(AppContext.BaseDirectory, "filters", "gdal313-where-in-250.query"),
+            TestContext.Current.CancellationToken
+        );
+
+        var error = await server.GetErrorAsync(query);
+
+        Assert.Equal(
+            new OwsError(
+                "InvalidParameterValue",
+                "filter",
+                $"The query has 37517 characters, FILTER 37417 of them. {TooLong}"
+            ),
+            error
+        );
+    }
+
+    /// <summary>The length comes before everything else, also before SERVICE. FILTER counts as sent.</summary>
+    [Theory]
+    [InlineData(20_000, 13_000, "filter")]
+    [InlineData(13_000, 20_000, null)]
+    public async Task The_locator_is_filter_only_if_filter_is_the_longest_parameter(
+        int filter,
+        int other,
+        string? locator
+    )
+    {
+        await using var server = TestServer.Start();
+        var query = $"SERVICE=WMS&REQUEST=GetFeature&FILTER={new string('a', filter)}&x={new string('b', other)}";
+
+        var error = await server.GetErrorAsync(query);
+
+        Assert.Equal(
+            new OwsError(
+                "InvalidParameterValue",
+                locator,
+                $"The query has {query.Length + 1} characters, FILTER {filter} of them. {TooLong}"
+            ),
+            error
+        );
     }
 }

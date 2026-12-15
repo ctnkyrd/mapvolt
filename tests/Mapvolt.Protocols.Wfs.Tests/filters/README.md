@@ -47,3 +47,5 @@ QGIS 3.44.16 sends only the filter of a layer. A file named `replay` is the filt
 | `owslib-filter-like-ci.xml` | OWSLib 0.36.0 | filter PropertyIsLike matchCase=False |
 | `owslib-filter-bbox.xml` | OWSLib 0.36.0 | filter with fes2.BBox |
 | `qgis-replay-cat-1000-one-off.xml` | QGIS 3.44.16 | REPLAY of 'categorized style with 1000 categories (mah0000...), one off; option on': filter() of the style sent as layer filter, as QGIS 4.x sends a style filter |
+
+`gdal313-where-in-250.query` is no filter but a whole query: the GetFeature of ogr2ogr 3.13.3 with `-where ad IN (250 values)`, as it was sent, without the question mark. It is longer than the limit of 32 KB.

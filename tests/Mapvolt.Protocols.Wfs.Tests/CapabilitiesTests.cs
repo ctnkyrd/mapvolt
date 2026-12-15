@@ -121,8 +121,9 @@ public sealed class CapabilitiesTests
         Assert.Equal(["2.0.0"], Values("GetCapabilities", "AcceptVersions").Except(["2.0.2"]));
         Assert.Equal(["text/xml"], Values("GetCapabilities", "AcceptFormats"));
         Assert.Contains("application/gml+xml; version=3.2", Values("DescribeFeatureType", "outputFormat"));
+        // ArcGIS for JavaScript 4.20 to 4.27 knows only application/json. GDAL would pick json, so it is not announced.
         Assert.Equal(
-            ["application/gml+xml; version=3.2", "application/geo+json"],
+            ["application/gml+xml; version=3.2", "application/geo+json", "application/json"],
             Values("GetFeature", "outputFormat")
         );
         Assert.Equal(["results", "hits"], Values("GetFeature", "resultType"));
