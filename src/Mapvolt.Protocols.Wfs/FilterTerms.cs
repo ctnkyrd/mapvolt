@@ -264,8 +264,10 @@ internal static class FilterTerms
             crs = CrsNames.Default(type);
             if (requested is { } asked && (asked.Crs.Id != crs.Crs.Id || asked.NorthFirst != crs.NorthFirst))
             {
+                // WFS 2.0 (OGC 09-025r2, 7.9.2.5.3.4) reads a geometry without a CRS in the default CRS of the type.
+                // SRSNAME alone in the WFS: address does not help ogr2ogr: GDAL then labels its degrees with that CRS.
                 throw Invalid(
-                    $"The Envelope in FILTER has no srsName, and SRSNAME names another CRS than that of layer {type.Definition.Name}, so its numbers have no clear meaning. Write srsName in the Envelope. For ogr2ogr with -spat and -t_srs, put SRSNAME into the WFS: address."
+                    $"The Envelope in FILTER has no srsName. WFS 2.0 reads it in the CRS of layer {type.Definition.Name}, {crs.Name}, but SRSNAME names {RequestText.Quote(asked.Name)}, so it is not clear which CRS the numbers are in. Write srsName in the Envelope. For ogr2ogr with -spat and -t_srs, put SRSNAME with the same CRS as -t_srs into the WFS: address, or reproject in a second step."
                 );
             }
         }
