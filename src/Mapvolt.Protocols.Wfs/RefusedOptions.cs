@@ -13,15 +13,21 @@ internal static class RefusedOptions
 
     private static readonly FrozenDictionary<string, string> _replacements = new Dictionary<string, string>
     {
-        ["QUERY"] = "Use FILTER.",
         ["CQL_FILTER"] = "Use FILTER with a filter in XML.",
         ["FEATUREID"] = NoReplacement,
         ["RESOURCEID"] = NoReplacement,
         ["MAXFEATURES"] = "Use COUNT.",
-        ["SORTBY"] = NoReplacement,
         ["VIEWPARAMS"] = NoReplacement,
         ["STOREDQUERY_ID"] = NoReplacement,
         ["ALIASES"] = NoReplacement,
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Texts of their own, for programs that send these as recorded.</summary>
+    private static readonly FrozenDictionary<string, string> _texts = new Dictionary<string, string>
+    {
+        ["QUERY"] = "QUERY is not supported. Send the filter as FILTER; OWSLib sends it as QUERY with GET.",
+        ["SORTBY"] =
+            "SORTBY is not supported. Sort after reading; for ogr2ogr -sql with ORDER BY, add -dialect OGRSQL.",
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private const string Resolve = "RESOLVE";
@@ -39,6 +45,10 @@ internal static class RefusedOptions
             return value.Equals("none", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : Refuse(name, $"{name}={RequestText.Quote(value)} is not supported. Use RESOLVE=none.");
+        }
+        if (_texts.TryGetValue(name, out var text))
+        {
+            return Refuse(name, text);
         }
         return _replacements.TryGetValue(name, out var replacement)
             ? Refuse(name, $"{name} is not supported. {replacement}")

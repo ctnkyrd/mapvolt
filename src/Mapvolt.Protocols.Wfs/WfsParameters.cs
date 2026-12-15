@@ -14,6 +14,13 @@ internal enum WfsParameter
     /// <summary>TYPENAMES of 2.0 and TYPENAME of 1.x are one parameter. QGIS sends both.</summary>
     TypeNames,
     OutputFormat,
+    ResultType,
+    SrsName,
+    Bbox,
+    Filter,
+    PropertyName,
+    Count,
+    StartIndex,
 }
 
 /// <summary>
@@ -35,9 +42,16 @@ internal sealed class WfsParameters
         ["TYPENAMES"] = WfsParameter.TypeNames,
         ["TYPENAME"] = WfsParameter.TypeNames,
         ["OUTPUTFORMAT"] = WfsParameter.OutputFormat,
+        ["RESULTTYPE"] = WfsParameter.ResultType,
+        ["SRSNAME"] = WfsParameter.SrsName,
+        ["BBOX"] = WfsParameter.Bbox,
+        ["FILTER"] = WfsParameter.Filter,
+        ["PROPERTYNAME"] = WfsParameter.PropertyName,
+        ["COUNT"] = WfsParameter.Count,
+        ["STARTINDEX"] = WfsParameter.StartIndex,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    private readonly string?[] _values = new string?[(int)WfsParameter.OutputFormat + 1]; // the last of the list
+    private readonly string?[] _values = new string?[(int)WfsParameter.StartIndex + 1]; // the last of the list
     private WfsException? _error;
 
     private WfsParameters() { }
@@ -51,11 +65,7 @@ internal sealed class WfsParameters
         var result = new WfsParameters();
         if (query is { Length: > LongestQuery })
         {
-            result._error = new WfsException(
-                WfsException.InvalidParameterValue,
-                null,
-                $"The query has {query.Length} characters. The limit is {LongestQuery} (32 KB). Send fewer parameters."
-            );
+            result._error = TooLong(query);
             return result;
         }
         foreach (var pair in new QueryStringEnumerable(query))
@@ -72,6 +82,37 @@ internal sealed class WfsParameters
             }
         }
         return result;
+    }
+
+    /// <summary>The locator in errors: the name in lower case, but srsName as the standard writes it.</summary>
+    public static string Locator(WfsParameter parameter) =>
+        parameter == WfsParameter.SrsName ? "srsName" : parameter.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// Long queries are long filters: QGIS sends one value per category of a style. The text names the way out, and
+    /// counts the question mark, as the query arrives.
+    /// </summary>
+    private static WfsException TooLong(string query)
+    {
+        var (filter, other) = (0, 0);
+        foreach (var pair in new QueryStringEnumerable(query))
+        {
+            if (pair.DecodeName().Span.Equals("FILTER", StringComparison.OrdinalIgnoreCase))
+            {
+                filter += pair.EncodedValue.Length;
+            }
+            else
+            {
+                other = Math.Max(other, pair.EncodedValue.Length);
+            }
+        }
+        return new WfsException(
+            WfsException.InvalidParameterValue,
+            filter > other ? "filter" : null,
+            $"The query has {query.Length} characters, FILTER {filter} of them. The limit is {LongestQuery} (32 KB). "
+                + "Use a filter with fewer values, for example fewer categories, or put the selection into the filter "
+                + "of the layer on the server."
+        );
     }
 
     /// <summary>Throws the first error found while reading.</summary>
@@ -100,7 +141,7 @@ internal sealed class WfsParameters
             var name = parameter.ToString().ToUpperInvariant();
             _error ??= new WfsException(
                 WfsException.InvalidParameterValue,
-                name.ToLowerInvariant(),
+                Locator(parameter),
                 $"{name} is given more than once with different values, {RequestText.Quote(known)} "
                     + $"and {RequestText.Quote(value)}. Send it once."
             );
