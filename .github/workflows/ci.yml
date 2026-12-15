@@ -300,8 +300,9 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install --index-url https://pypi.org/simple --only-binary=:all: --requirement requirements.txt
 
-      # Recorded requests of all clients, Leaflet, OpenLayers and MapLibre GL JS in headless Chromium, and OWSLib.
-      # QGIS, GDAL in a container and the OGC test suites are not run here. They are for nightly runs.
+      # Recorded requests of all clients, Leaflet, OpenLayers and MapLibre GL JS in headless Chromium, and OWSLib
+      # (also its WFS tests, and OpenLayers reading /wfs). QGIS, GDAL in a container (WMS and WFS) and the OGC test
+      # suites are not run here. They are for nightly runs.
       - name: Run the client tests
         working-directory: tests/clients
         env:

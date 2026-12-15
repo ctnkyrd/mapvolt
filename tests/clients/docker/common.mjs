@@ -34,10 +34,11 @@ export function pull(image) {
  * Runs a container with --rm and a name that starts with mapvolt-. Returns { status, stdout, stderr }.
  * It must not block this process: the server and the proxy live in it.
  */
-export function run(name, image, args, { platform, volumes = [], env = {}, entrypoint, timeout = 900_000 } = {}) {
+export function run(name, image, args, { platform, volumes = [], env = {}, entrypoint, network, timeout = 900_000 } = {}) {
   const command = [
     "run", "--rm", "--name", `mapvolt-${name}`,
     ...(platform ? ["--platform", platform] : []),
+    ...(network ? ["--network", network] : []),
     ...(entrypoint !== undefined ? ["--entrypoint", entrypoint] : []),
     ...volumes.flatMap((v) => ["-v", v]),
     ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),

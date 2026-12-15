@@ -4,6 +4,8 @@
 //
 // Needs: Node 20 or later, `npm ci` and `npx playwright install chromium` for the browsers, and for OWSLib a Python
 // with `pip install -r requirements.txt` (set CLIENTS_PYTHON to its interpreter; default python3).
+// The WFS tests of the browsers and of OWSLib also need Docker and the container mapvolt-testdb: they ask PostgreSQL
+// what the layers must hold (psql inside the container, see scripts/postgres.mjs).
 // The Mapvolt server runs from MAPVOLT_HOST_DLL (a built mapvolt.dll) or, without it, through `dotnet run`.
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -44,16 +46,19 @@ if (!only || only === "owslib") {
   console.log("\n== Layer 2: OWSLib");
   const configured = await startServer({ origins: [] });
   const empty = await startServer({ empty: true });
+  const wfs = await startServer({ document: path.join(clientsDir, "documents", "wfs.yaml") }); // pages of 30 features
   try {
     const python = process.env.CLIENTS_PYTHON ?? "python3";
     outcome.owslib =
       (await run(python, ["-I", "-m", "unittest", "discover", "-s", "python", "-v"], {
         MAPVOLT_URL: configured.url,
         MAPVOLT_EMPTY_URL: empty.url,
+        MAPVOLT_WFS_URL: wfs.url,
       })) === 0;
   } finally {
     await configured.stop();
     await empty.stop();
+    await wfs.stop();
   }
 }
 
