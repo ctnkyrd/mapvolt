@@ -18,6 +18,9 @@ public sealed class ConfigurationDocument
 
     internal DocumentModel Model { get; }
 
+    /// <summary>What the document itself makes doubtful, before any database is asked.</summary>
+    internal ImmutableArray<ConfigurationError> Warnings { get; init; } = [];
+
     /// <summary>Settings of the server, with the defaults of section 1.2 filled in.</summary>
     public ServerSettings Server => Model.Server;
 
@@ -46,7 +49,9 @@ public sealed class ConfigurationDocument
         ArgumentNullException.ThrowIfNull(text);
         var errors = new ErrorList();
         var root = NodeReader.Read(text, errors);
-        var model = root is null ? null : new Binder(errors).Bind(root);
+        KeyForm.Report(text, root, errors);
+        var binder = new Binder(errors);
+        var model = root is null ? null : binder.Bind(root);
         if (errors.Count > 0 || model is null)
         {
             if (errors.Count == 0)
@@ -57,6 +62,12 @@ public sealed class ConfigurationDocument
             return new ParseResult(null, errors.ToSorted());
         }
 
-        return new ParseResult(new ConfigurationDocument(model, Canonical.Hash(Canonical.Document(model)), text), []);
+        return new ParseResult(
+            new ConfigurationDocument(model, Canonical.Hash(Canonical.Document(model)), text)
+            {
+                Warnings = binder.Warnings.ToSorted(),
+            },
+            []
+        );
     }
 }

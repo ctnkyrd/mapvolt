@@ -114,7 +114,10 @@ public static partial class SnapshotCompiler
             published,
             inOrder,
             inOrder.ToFrozenDictionary(layer => layer.Definition.Name, StringComparer.Ordinal)
-        );
+        )
+        {
+            Clients = document.Model.Clients.ToFrozenSet(StringComparer.Ordinal),
+        };
 
     /// <summary>Builds the layer. What <c>Build</c> added to its facts is a warning of this document.</summary>
     private static CompiledLayer BuildAndReport(

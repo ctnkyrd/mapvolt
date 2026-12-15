@@ -21,6 +21,7 @@ internal sealed partial class Binder
         "properties",
         "refresh",
         "overview",
+        "access",
         "styles",
     ];
 
@@ -33,7 +34,7 @@ internal sealed partial class Binder
             StringComparer.Ordinal
         );
 
-    private ImmutableArray<LayerModel> BindLayers(Section section, HashSet<string> sourceNames)
+    private ImmutableArray<LayerModel> BindLayers(Section section, HashSet<string> sourceNames, Clients? clients)
     {
         var result = ImmutableArray.CreateBuilder<LayerModel>();
         foreach (var entry in section.Entries)
@@ -41,7 +42,7 @@ internal sealed partial class Binder
             var name = entry.Key.Value;
             var path = $"layers.{Display.Clip(name)}";
             var nameOk = CheckName(entry.Key, path, "layer");
-            if (BindLayer(name, entry.Key.At, entry.Value, path, sourceNames) is { } layer && nameOk)
+            if (BindLayer(name, entry.Key.At, entry.Value, path, sourceNames, clients) is { } layer && nameOk)
             {
                 result.Add(layer);
             }
@@ -50,7 +51,14 @@ internal sealed partial class Binder
         return result.ToImmutable();
     }
 
-    private LayerModel? BindLayer(string name, Position at, Node node, string path, HashSet<string> sourceNames)
+    private LayerModel? BindLayer(
+        string name,
+        Position at,
+        Node node,
+        string path,
+        HashSet<string> sourceNames,
+        Clients? clients
+    )
     {
         if (Open(node, path, LayerKeys) is not { } section)
         {
@@ -148,6 +156,8 @@ internal sealed partial class Binder
             (overview, finest) = ReadOverview(overviewNode, section.PathOf("overview"));
         }
 
+        var access = BindAccess(section, clients, services);
+
         var styles = section.Get("styles") is { } stylesNode
             ? BindStyles(stylesNode, section.PathOf("styles"), uses)
             : [];
@@ -168,7 +178,7 @@ internal sealed partial class Binder
             refresh,
             overview,
             finest,
-            EveryoneMayDoAll
+            access
         );
         return new LayerModel(definition, at, styles, [.. uses]);
     }

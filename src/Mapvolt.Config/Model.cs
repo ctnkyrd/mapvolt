@@ -45,5 +45,6 @@ internal sealed record DocumentModel(
     ImmutableArray<Position> CrsPositions,
     ImmutableArray<SourceDefinition> Sources,
     ImmutableArray<Position> SourcePositions, // the name of each source, in the order of Sources
-    ImmutableArray<LayerModel> Layers
+    ImmutableArray<LayerModel> Layers,
+    ImmutableArray<string> Clients // in the order of the document; empty: no key is ever needed
 );

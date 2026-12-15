@@ -193,6 +193,11 @@ public static partial class SnapshotCompiler
     )
     {
         var layers = document.Model.Layers;
+        foreach (var warning in document.Warnings)
+        {
+            warnings.Add(new Position(warning.Line, warning.Column), warning.Path, warning.Message);
+        }
+
         var published = ImmutableArray.Create(projection.Resolve(OfferedCrs));
         using var slot = new BorrowedSlot();
         var extents = new LayerExtents(projection, slot, published);

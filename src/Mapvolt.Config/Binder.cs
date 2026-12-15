@@ -26,7 +26,10 @@ internal sealed class Section(string path, Position at, Dictionary<string, Node>
 /// </summary>
 internal sealed partial class Binder(ErrorList errors)
 {
-    private const string TopKeys = "version, server, wfs, limits, sources, layers";
+    private const string TopKeys = "version, server, wfs, limits, clients, sources, layers";
+
+    /// <summary>What the document itself makes doubtful. Read after <see cref="Bind"/>.</summary>
+    public ErrorList Warnings { get; } = new();
 
     public DocumentModel? Bind(Node root)
     {
@@ -58,7 +61,7 @@ internal sealed partial class Binder(ErrorList errors)
             return null;
         }
 
-        var section = Open(top, "", ["version", "server", "wfs", "limits", "sources", "layers"]);
+        var section = Open(top, "", ["version", "server", "wfs", "limits", "clients", "sources", "layers"]);
         if (section is null)
         {
             return null;
@@ -87,12 +90,15 @@ internal sealed partial class Binder(ErrorList errors)
         );
         server = server with { Limits = limits };
 
+        var clients = BindClients(section.Get("clients"));
         var (sources, sourcePositions) = BindSources(OpenSection(section, "sources", null));
         var layers = BindLayers(
             OpenSection(section, "layers", null),
-            sources.Select(s => s.Name).ToHashSet(StringComparer.Ordinal)
+            sources.Select(s => s.Name).ToHashSet(StringComparer.Ordinal),
+            clients
         );
-        return new DocumentModel(server, crsPositions, sources, sourcePositions, layers);
+        WarnAboutUnusedClients(clients, layers);
+        return new DocumentModel(server, crsPositions, sources, sourcePositions, layers, [.. clients?.Names ?? []]);
     }
 
     public const int FormatVersion = 1;
@@ -156,6 +162,7 @@ internal sealed partial class Binder(ErrorList errors)
                 var advice =
                     hintForUnknown is not null && LooksLikeSecret(key) ? hintForUnknown
                     : nearest is not null ? $"Did you mean \"{nearest}\"?"
+                    : allowed.Length == 0 ? "This mapping holds no keys in this version."
                     : $"Allowed keys: {Display.Join(allowed)}.";
                 errors.Add(entry.Key.At, own, $"{own}: unknown key \"{Display.Clip(key)}\". {advice}");
                 continue;
