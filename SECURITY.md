@@ -13,7 +13,9 @@ you are named in the fix if you like.
 
 ## What to know before you run it
 
-- There is no login. The server listens on `127.0.0.1` unless you tell it otherwise. Open other addresses only on a
-  network you trust, or put a proxy with a login in front.
-- Give the server a database role that can only read what may be public.
+- Without `clients` in the document every layer is public. The server listens on `127.0.0.1` unless you tell it
+  otherwise. Open other addresses only on a network you trust.
+- Access keys restrict layers to named clients (see the README). Mapvolt ends no TLS: where the network is not
+  trusted, put a proxy with TLS in front, or keys travel readable.
+- Give the server a database role that can only read what it serves.
 - A password in the configuration document is refused. It belongs in an environment variable or a file.

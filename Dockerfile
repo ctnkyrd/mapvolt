@@ -79,7 +79,7 @@ COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /app/
 WORKDIR /app
 
 # The image listens on all addresses, because a container is reached from outside by definition. A bare start
-# outside a container listens on 127.0.0.1 only (there is no login, so the address is the only guard).
+# outside a container listens on 127.0.0.1 only (a public layer needs no key, so for it the address is the only guard).
 # To change the port, set MAPVOLT_LISTEN (and publish that port). Do not pass --listen: the health check below
 # reads the variable and would ask the wrong port.
 ENV MAPVOLT_LISTEN=0.0.0.0:8080

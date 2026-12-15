@@ -1,4 +1,4 @@
-Mapvolt: a map server for PostGIS, with WMS 1.3.0 and 1.1.1.
+Mapvolt: a map server for PostGIS, with WMS 1.3.0 and 1.1.1 and WFS 2.0.0.
 
 You need a PostGIS database and a table with geometries in EPSG:3857 or EPSG:4326. Use a database role that can only
 read what may be public.
@@ -13,8 +13,8 @@ read what may be public.
         source: city
         table: public.roads
 
-2. Start the server (it listens on 127.0.0.1:8080, and there is no login). The password stays in the variable and
-   never goes into the document:
+2. Start the server (it listens on 127.0.0.1:8080, and without "clients" in the document every layer is public). The
+   password stays in the variable and never goes into the document:
 
     export CITY_DB="Host=localhost;Database=city;Username=reader;Password=..."
     ./mapvolt serve --config mapvolt.yaml
@@ -25,7 +25,10 @@ read what may be public.
     http://127.0.0.1:8080/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=roads&STYLES=&CRS=EPSG:3857&BBOX=-20037508,-20037508,20037508,20037508&WIDTH=800&HEIGHT=800&FORMAT=image/png
 
    In QGIS, add http://127.0.0.1:8080/wms as a WMS connection (Layer, Add Layer, Add WMS/WMTS Layer, New), and ask for
-   the image format PNG.
+   the image format PNG. The features come over WFS at http://127.0.0.1:8080/wfs (Layer, Add Layer, Add WFS Layer).
+
+To restrict layers to named clients with access keys, see the section "Access keys" of the README at
+https://github.com/ctnkyrd/mapvolt. "./mapvolt key new <client>" makes a key.
 
 The keys of the document (styles, limits, a title, more layers) are listed in section 1.2, "All keys", of
 design/v0.1-specification.md at https://github.com/ctnkyrd/mapvolt, and the README there has more examples. Not every
