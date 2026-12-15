@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Xml;
 using Mapvolt.Core;
@@ -85,17 +86,40 @@ internal static class FeatureTypes
 
     /// <summary>Takes <c>mapvolt:parcels</c> and <c>parcels</c>. Null: there is no such layer for WFS.</summary>
     /// <param name="client">A client of the snapshot. Null: nobody, who gets only what is public.</param>
-    public static FeatureType? Find(Snapshot snapshot, string name, string? client = null)
+    /// <remarks>Makes the names of away layers each time. Requests use the other form, with those of the snapshot.</remarks>
+    public static FeatureType? Find(Snapshot snapshot, string name, string? client = null) =>
+        Find(AwayByName(snapshot), snapshot, name, client);
+
+    /// <summary>
+    /// As above, with <see cref="AwayByName"/> of this snapshot. Two lookups by name for every name, so the time of an
+    /// answer does not tell whether a hidden layer exists, however many layers are away.
+    /// </summary>
+    public static FeatureType? Find(
+        FrozenDictionary<string, UnavailableLayer> away,
+        Snapshot snapshot,
+        string name,
+        string? client = null
+    )
     {
         var bare = WithoutPrefix(name);
         if (snapshot.Layers.TryGetValue(bare, out var layer))
         {
             return IsSeenBy(layer.Definition, client) ? Offer(layer) : null;
         }
-        var unavailable = snapshot.Unavailable.FirstOrDefault(other => other.Definition.Name == bare);
-        return unavailable is null || !IsSeenBy(unavailable.Definition, client)
-            ? null
-            : Offer(unavailable, snapshot.Server);
+        return away.TryGetValue(bare, out var unavailable) && IsSeenBy(unavailable.Definition, client)
+            ? Offer(unavailable, snapshot.Server)
+            : null;
+    }
+
+    /// <summary>The layers that are away, by name, with the case rule of <see cref="Snapshot.Layers"/>. The first wins.</summary>
+    public static FrozenDictionary<string, UnavailableLayer> AwayByName(Snapshot snapshot)
+    {
+        var away = new Dictionary<string, UnavailableLayer>(snapshot.Layers.Comparer);
+        foreach (var layer in snapshot.Unavailable)
+        {
+            away.TryAdd(layer.Definition.Name, layer);
+        }
+        return away.ToFrozenDictionary(snapshot.Layers.Comparer);
     }
 
     /// <summary>The one rule of rights: WFS offers the layer, and the client may take its features.</summary>
