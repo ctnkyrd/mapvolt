@@ -9,9 +9,8 @@ using static Mapvolt.Config.Tests.SilentSourceWorld;
 namespace Mapvolt.Config.Tests;
 
 /// <summary>
-/// The access of a layer in the configuration. No document can say it yet, so the reader writes <c>public: all</c>, and
-/// the tests that need another value change the model. The part that brings the key <c>access</c> replaces
-/// <see cref="With"/> by text.
+/// The access of a layer in the model. These tests change the model directly, so they also hold for values that a text
+/// cannot write; <see cref="AccessDocumentTests"/> asks the same questions with documents that name clients.
 /// </summary>
 [Trait("Package", "Access")]
 public sealed class LayerAccessTests
@@ -88,21 +87,6 @@ public sealed class LayerAccessTests
         Assert.All(active.Snapshot.Unavailable, l => IsPublic(l.Definition));
         Assert.All(active.Snapshot.InOrder, l => IsPublic(l.Definition));
         Assert.Empty(active.Snapshot.Clients);
-    }
-
-    /// <summary>Until the last part nobody can write a restriction, so nobody can believe in one that does not work.</summary>
-    [Theory]
-    [InlineData("clients", "clients: { planning: {} }\n", "")]
-    [InlineData("clients", "clients: {}\n", "")]
-    [InlineData("layers.lakes.access", "", "    access: { public: all }\n")]
-    [InlineData("layers.lakes.access", "", "    access:\n")]
-    public void The_keys_clients_and_access_are_unknown(string path, string top, string body)
-    {
-        var result = ConfigurationDocument.Parse(top + Head + Layer("lakes", body: body));
-
-        var error = Assert.Single(result.Errors);
-        Assert.Equal(path, error.Path);
-        Assert.Contains("unknown key", error.Message);
     }
 
     // ---- the canonical text ----

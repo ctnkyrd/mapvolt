@@ -550,6 +550,8 @@ public sealed partial class ComparisonPropertyTests(ITestOutputHelper output)
             "layers.*.styles",
             "layers.*.overview.finest", // counted as layers.*.overview
             "layers.*.styles.*.rules",
+            "clients", // names, compared in AccessDocumentTests
+            "layers.*.access", // names, compared in AccessDocumentTests and LayerAccessTests
         ];
         return sections
             .SelectMany(s => AllowedKeys(s.Text).Select(k => s.Pattern.Length == 0 ? k : $"{s.Pattern}.{k}"))

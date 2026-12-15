@@ -222,9 +222,10 @@ public sealed partial class SilentSourceDefinitionTests
         var ofSources = AllowedKeys(WithSourceKey(unknown, "1"), unknown);
 
         // Both groups one after the other: a key that is in both would be there twice. Styles have their own tests, and
-        // the type has one possible value.
+        // the type has one possible value. Access needs clients, so SilentSourceReviewTests and AccessDocumentTests
+        // change it while the source is silent.
         Assert.Equal(
-            ofLayers.Except(["styles"]).Order(),
+            ofLayers.Except(["styles", "access"]).Order(),
             LayerChanges.Select(c => c.Key).Distinct().Concat(HarmlessChanges.Select(c => c.Key).Distinct()).Order()
         );
         Assert.Equal(ofSources.Except(["type"]).Order(), SourceChanges.Select(c => c.Key).Distinct().Order());
