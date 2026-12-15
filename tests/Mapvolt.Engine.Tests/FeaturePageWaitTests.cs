@@ -163,6 +163,13 @@ public sealed class FeaturePageWaitTests
             var limit = $"The page was not finished within {seconds.ToString(CultureInfo.InvariantCulture)} seconds.";
             var text = $"{limit} Try again, or ask for fewer features with COUNT.";
             Assert.Equal((ErrorKind.Busy, text), (error.Kind, error.Message));
+            var cause = stage switch
+            {
+                Stage.Permit => "heavy permit",
+                Stage.Memory => "memory at the start",
+                _ => null,
+            };
+            Assert.Equal(cause, error.Data["cause"]); // for the log, as for maps
             halted.AssertNothingIsLeft();
         }
     }
