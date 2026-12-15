@@ -36,7 +36,9 @@ internal sealed class Database : IAsyncDisposable
 
         try
         {
-            _connections = NpgsqlDataSource.Create(Settings(text, definition, limits));
+            var builder = new NpgsqlDataSourceBuilder(Settings(text, definition, limits).ConnectionString);
+            builder.UsePhysicalConnectionInitializer(Check, CheckAsync);
+            _connections = builder.Build();
         }
         catch (Exception error) when (error is ArgumentException or FormatException or InvalidOperationException)
         {
@@ -122,6 +124,8 @@ internal sealed class Database : IAsyncDisposable
                     CultureInfo.InvariantCulture,
                     $"{where}: the query did not end within {_deadline.TotalSeconds:0.###} s. {Advice(purpose)}"
                 ),
+                // PgBouncer with its default settings refuses the start options.
+                PostgresErrorCodes.ProtocolViolation => Pooler(where),
                 PostgresErrorCodes.InsufficientPrivilege =>
                     $"{where}: the database does not let this server read the table. Ask the operator to grant SELECT.",
                 PostgresErrorCodes.ProgramLimitExceeded => $"{where}: a row is larger than PostgreSQL can send, which "
@@ -164,6 +168,53 @@ internal sealed class Database : IAsyncDisposable
     /// <summary>The table is not the one that the configuration was checked with.</summary>
     public MapvoltException TableChanged(string layer, Exception cause) =>
         new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause);
+
+    private static string Pooler(string where) =>
+        $"{where}: the database did not accept the settings of this server, such as its time limit. This happens "
+        + "behind a connection pooler like PgBouncer. Ask the operator to connect to PostgreSQL directly; Mapvolt "
+        + "keeps its own pool.";
+
+    /// <summary>
+    /// Once per physical connection, not per request. A pooler that drops the start options without a word would take
+    /// away the time limit, read only and the text of values. The driver closes the connection and gives its place back.
+    /// </summary>
+    private void Check(NpgsqlConnection connection)
+    {
+        using var command = SettingsCommand(connection);
+        Refuse(command.ExecuteScalar());
+    }
+
+    private async Task CheckAsync(NpgsqlConnection connection)
+    {
+        await using var command = SettingsCommand(connection);
+        Refuse(await command.ExecuteScalarAsync().ConfigureAwait(false));
+    }
+
+    private NpgsqlCommand SettingsCommand(NpgsqlConnection connection)
+    {
+        var command = new NpgsqlCommand(SettingsCheck, connection);
+        command.Parameters.Add(
+            new NpgsqlParameter
+            {
+                Value = ((long)_deadline.TotalMilliseconds).ToString(CultureInfo.InvariantCulture),
+                NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text,
+            }
+        );
+        return command;
+    }
+
+    /// <summary>The names are for the log, through the inner exception.</summary>
+    private void Refuse(object? lost)
+    {
+        if (lost is string names)
+        {
+            throw new MapvoltException(
+                ErrorKind.SourceUnavailable,
+                Pooler($"Source {Name}"),
+                new InvalidOperationException($"These settings of the connection did not hold: {names}.")
+            );
+        }
+    }
 
     private static string Changed(string where) =>
         $"{where}: the table has changed since the configuration was loaded. Ask the operator to check it.";

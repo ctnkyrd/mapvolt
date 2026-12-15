@@ -34,7 +34,7 @@ nothing here is ready for production. The first version is small on purpose. Wha
 - limits for time, rows and memory on every request; what is refused says why and what to change
 
 Not yet: WFS, other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login. A container image
-and a Homebrew package are planned for `v0.1.0-alpha.2`.
+and a Homebrew package are planned for `v0.1.0-alpha.2`. Connection poolers such as PgBouncer are not supported yet.
 
 ## Try it
 
