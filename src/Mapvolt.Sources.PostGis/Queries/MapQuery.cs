@@ -232,7 +232,7 @@ internal sealed record MapQuery(
             if (condition >= 0)
             {
                 sql.Add(" WHEN ");
-                FilterSql.Append(sql, layer.Conditions[condition], table);
+                AppendOwn(sql, layer.Conditions[condition], table);
                 sql.Add(" THEN ");
             }
             else
@@ -307,21 +307,29 @@ internal sealed record MapQuery(
             Next().Add(geometry).Add(" IS NOT NULL");
         }
 
-        foreach (var filter in new[] { query.Layer.Definition.Filter, query.Filter })
+        foreach (var (filter, asked) in new[] { (query.Layer.Definition.Filter, false), (query.Filter, true) })
         {
             if (filter is not null)
             {
                 // In parentheses, whatever it is: an OR without them would open the filter of the layer. The
                 // conditions of a map come from the document, which has no OR.
                 Next().Add(isMap ? "" : "(");
-                FilterSql.Append(sql, filter, table);
+                if (asked)
+                {
+                    FilterSql.Append(sql, filter, table, asked: true);
+                }
+                else
+                {
+                    AppendOwn(sql, filter, table);
+                }
+
                 sql.Add(isMap ? "" : ")");
             }
         }
 
         if (!isMap && query.Box is { } box)
         {
-            AppendBox(Next(), geometry, box);
+            AppendShapeInBox(Next(), table, box);
         }
 
         if (first)
@@ -331,6 +339,60 @@ internal sealed record MapQuery(
     }
 
     /// <summary>&amp;&amp; compares boxes only and does not look at the SRID.</summary>
+    /// <summary>
+    /// The shape itself has a point in the box or on its edge; a map only asks for the box of the shape. The first test
+    /// is for the index and for NULL. The second keeps shapes beyond about 1e38 away from GEOS, which fails on a line to
+    /// infinity, also on a row that the layer hides. ST_Envelope makes a point or a line of a box without area. A
+    /// column type without an SRID takes rows with any or none, so then both sides are SRID 0.
+    /// </summary>
+    public static void AppendShapeInBox(SqlText sql, TableInfo table, Box box)
+    {
+        if (
+            !(
+                double.IsFinite(box.MinX)
+                && double.IsFinite(box.MinY)
+                && double.IsFinite(box.MaxX)
+                && double.IsFinite(box.MaxY)
+            )
+        )
+        {
+            // With an infinite corner PostGIS misses points inside without a word, and NaN is an error of the database.
+            throw new MapvoltException(
+                ErrorKind.InvalidParameter,
+                "A condition is not valid: a box needs finite numbers."
+            );
+        }
+
+        var geometry = SqlName.Quote(table.GeometryColumn.Name);
+        var srid = table.GeometryColumn.Geometry!.Srid.ToString(CultureInfo.InvariantCulture);
+        string x1 = sql.Parameter(box.MinX, NpgsqlDbType.Double),
+            y1 = sql.Parameter(box.MinY, NpgsqlDbType.Double),
+            x2 = sql.Parameter(box.MaxX, NpgsqlDbType.Double),
+            y2 = sql.Parameter(box.MaxY, NpgsqlDbType.Double);
+        var envelope = $"ST_MakeEnvelope({x1}, {y1}, {x2}, {y2}, {srid})";
+        var shape = srid == "0" ? $"ST_SetSRID({geometry}, 0)" : geometry;
+        sql.Add(
+            $"({geometry} && {envelope} AND {geometry} @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, {srid}) "
+                + $"AND ST_Intersects({shape}, ST_Envelope({envelope})))"
+        );
+    }
+
+    /// <summary>
+    /// A condition of the document. It was checked at the inspection, so a value that does not fit now means that the
+    /// table has changed. The client is told neither that its request is wrong nor what the condition says.
+    /// </summary>
+    private static void AppendOwn(SqlText sql, RowFilter filter, TableInfo table)
+    {
+        try
+        {
+            FilterSql.Append(sql, filter, table);
+        }
+        catch (MapvoltException error) when (error.Kind == ErrorKind.InvalidParameter)
+        {
+            throw FilterSql.TableChanged(error);
+        }
+    }
+
     private static void AppendBox(SqlText sql, string geometry, Box box) =>
         sql.Add(geometry)
             .Add(" && ST_MakeEnvelope(")
@@ -355,7 +417,7 @@ internal sealed record MapQuery(
         for (var i = 0; i < rules.Count; i++)
         {
             sql.Add(i == 0 ? "" : " OR ");
-            FilterSql.Append(sql, query.Layer.Conditions[rules[i].Condition], table);
+            AppendOwn(sql, query.Layer.Conditions[rules[i].Condition], table);
         }
 
         sql.Add(")");

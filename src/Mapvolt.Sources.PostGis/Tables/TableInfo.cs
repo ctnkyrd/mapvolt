@@ -42,7 +42,11 @@ internal sealed record ColumnInfo(
     string TypeName,
     bool NotNull,
     GeometryType? Geometry
-);
+)
+{
+    /// <summary>Texts that differ can be equal in its collation. PostgreSQL has no LIKE for them.</summary>
+    public bool IsNondeterministic { get; init; }
+}
 
 /// <summary>The declared type of a geometry column. <c>Name</c> is upper case without Z and M.</summary>
 internal sealed record GeometryType(string Name, int Srid, bool MayHaveZOrM)

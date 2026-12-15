@@ -139,11 +139,27 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
             if (!_tables.TryGetValue((layer.Table, layer.Geometry), out var table))
             {
                 // A layer that another instance inspected. On the same connection: a request never holds two.
-                table = await new Catalog(connection, ct).FindTableAsync(layer).ConfigureAwait(false);
+                try
+                {
+                    table = await new Catalog(connection, ct).FindTableAsync(layer).ConfigureAwait(false);
+                }
+                catch (MapvoltException error) when (error.Kind == ErrorKind.InvalidParameter)
+                {
+                    // The text would name the schema, and a dropped table would look like a mistake of the request.
+                    throw _database.TableChanged(layer.Name, error);
+                }
+
                 _tables[(layer.Table, layer.Geometry)] = table;
             }
 
-            statements[i] = MapQuery.Build(queries[i], table, _definition.Transfer);
+            try
+            {
+                statements[i] = MapQuery.Build(queries[i], table, _definition.Transfer);
+            }
+            catch (MapvoltException error) when (error.Kind == ErrorKind.SourceUnavailable)
+            {
+                throw _database.TableChanged(layer.Name, error);
+            }
         }
 
         return statements;

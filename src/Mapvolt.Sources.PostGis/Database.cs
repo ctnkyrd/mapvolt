@@ -151,6 +151,10 @@ internal sealed class Database : IAsyncDisposable
         _free.Dispose();
     }
 
+    /// <summary>The table is not the one that the configuration was checked with.</summary>
+    public MapvoltException TableChanged(string layer, Exception cause) =>
+        new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause);
+
     private static string Changed(string where) =>
         $"{where}: the table has changed since the configuration was loaded. Ask the operator to check it.";
 

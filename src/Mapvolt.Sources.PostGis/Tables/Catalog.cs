@@ -194,6 +194,9 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
 
             found.Add(
                 new ColumnInfo(reader.GetString(0), columnClass, attribute, type, reader.GetBoolean(1), geometry)
+                {
+                    IsNondeterministic = reader.GetBoolean(8),
+                }
             );
         }
 
