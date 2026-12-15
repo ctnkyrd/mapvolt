@@ -1,4 +1,5 @@
 using Mapvolt.Core;
+using Mapvolt.Sources.PostGis.Queries;
 
 namespace Mapvolt.Sources.PostGis.Decoding;
 
@@ -11,7 +12,8 @@ internal static class GeometryDecoder
     private static readonly GeometryKind[] _shapes = [GeometryKind.Point, GeometryKind.Line, GeometryKind.Polygon];
 
     /// <param name="nullIsSkipped">
-    /// The query gives NULL only for surfaces that cannot be drawn. Otherwise NULL is a feature without geometry.
+    /// The query gives NULL only for surfaces that cannot be drawn. Otherwise NULL is a feature without geometry, except
+    /// in a row with the mark <see cref="PostGisChunk.Surface"/>.
     /// </param>
     /// <param name="source">Name of the source, for the error text.</param>
     public static DecodeResult Decode(RawChunk chunk, bool nullIsSkipped, string source, IMemoryLease memory)
@@ -36,7 +38,7 @@ internal static class GeometryDecoder
             );
         try
         {
-            return new DecodeResult(batch, Write(chunk, batch, twkb, nullIsSkipped, source));
+            return Write(chunk, batch, twkb, nullIsSkipped, source);
         }
         catch
         {
@@ -45,7 +47,7 @@ internal static class GeometryDecoder
         }
     }
 
-    private static int Write(RawChunk chunk, DecodedBatch batch, bool twkb, bool nullIsSkipped, string source)
+    private static DecodeResult Write(RawChunk chunk, DecodedBatch batch, bool twkb, bool nullIsSkipped, string source)
     {
         var offsets = chunk.Offsets;
         var data = chunk.Data;
@@ -59,13 +61,14 @@ internal static class GeometryDecoder
         batch.WriteFirstVertex[0] = 0;
 
         int features = 0,
-            skipped = 0;
+            skipped = 0,
+            firstSkipped = -1;
         for (var row = 0; row < chunk.Count; row++)
         {
             var bytes = data[offsets[row]..offsets[row + 1]];
-            if (bytes.IsEmpty && nullIsSkipped)
+            if (bytes.IsEmpty && (nullIsSkipped || rules[row] == PostGisChunk.Surface))
             {
-                skipped++;
+                Skip(row);
                 continue;
             }
 
@@ -92,7 +95,7 @@ internal static class GeometryDecoder
             {
                 sink.OutOfRange = false;
                 (features, sink.Parts, sink.Rings, sink.Vertices) = (rowFeatures, rowParts, rowRings, rowVertices);
-                skipped++;
+                Skip(row);
                 continue;
             }
 
@@ -108,7 +111,12 @@ internal static class GeometryDecoder
 
         firstPart[features] = sink.Parts;
         batch.Finish(features, sink.Parts, sink.Rings, sink.Vertices);
-        return skipped;
+        return new DecodeResult(batch, skipped) { FirstSkipped = firstSkipped };
+
+        void Skip(int row)
+        {
+            firstSkipped = skipped++ == 0 ? row : firstSkipped;
+        }
     }
 
     /// <summary>What a checked row holds. Only a collection has to be walked for it.</summary>
