@@ -260,6 +260,9 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         ImmutableArray<string>.Builder warnings
     )
     {
+        // The index of a parent covers none of the rows of its children, which a query reads as well. A partition
+        // can have a unique index only together with its parent.
+        var mayRepeat = table.HasChildren && table.Kind == TableKind.Table;
         if (!layer.Key.IsDefaultOrEmpty)
         {
             foreach (var name in layer.Key)
@@ -273,13 +276,13 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
                 }
             }
 
-            return (layer.Key, indexes.Any(i => i.IsUnique && i.Columns.All(layer.Key.Contains)));
+            return (layer.Key, !mayRepeat && indexes.Any(i => i.IsUnique && i.Columns.All(layer.Key.Contains)));
         }
 
         var chosen = indexes.FirstOrDefault(i => i.IsUnique && i.Columns.Length > 0);
         if (chosen is not null)
         {
-            return (chosen.Columns, true);
+            return (chosen.Columns, !mayRepeat);
         }
 
         warnings.Add(
