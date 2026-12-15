@@ -103,7 +103,7 @@ internal static class Samples
                 null,
                 _everyone
             ),
-            new LayerFacts(crs, GeometryKind.Polygon, key ?? ["id"], keyIsUnique, 1, stored, null, [], []),
+            new LayerFacts(crs, GeometryKind.Polygon, key ?? ["id"], keyIsUnique, 1, stored, null, [], [], "geom"),
             "build",
             [],
             [],

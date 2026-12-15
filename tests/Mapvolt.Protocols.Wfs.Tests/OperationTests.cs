@@ -56,17 +56,19 @@ public sealed class OperationTests
         Assert.Contains("GetCapabilities", error.Text, StringComparison.Ordinal);
     }
 
-    /// <summary>Delete each row with the part that builds the operation. A missing version counts as 2.0.0.</summary>
+    /// <summary>A missing version counts as 2.0.0.</summary>
     [Theory]
-    [InlineData("GetFeature", "&VERSION=2.0.0")]
-    [InlineData("GetFeature", "")]
-    public async Task Operations_that_are_not_built_yet_say_so(string operation, string version)
+    [InlineData("&VERSION=2.0.0")]
+    [InlineData("")]
+    public async Task GetFeature_is_answered(string version)
     {
         await using var server = TestServer.Start();
 
-        var error = await server.GetErrorAsync($"SERVICE=WFS{version}&REQUEST={operation}&TYPENAMES=mapvolt:parcels");
+        using var response = await server.GetAsync(
+            $"SERVICE=WFS{version}&REQUEST=GetFeature&TYPENAMES=mapvolt:parcels"
+        );
 
-        Assert.Equal(("OperationNotSupported", operation), (error.Code, error.Locator));
+        Assert.Equal(200, (int)response.StatusCode);
     }
 
     [Theory]

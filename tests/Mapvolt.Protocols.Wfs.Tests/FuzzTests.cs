@@ -60,6 +60,14 @@ public sealed class FuzzTests
         "&cql_filter=1",
         "&MAXFEATURES=-1",
         "&QUERY=%3C",
+        "&COUNT=0",
+        "&STARTINDEX=9223372036854775807",
+        "&RESULTTYPE=hits",
+        "&OUTPUTFORMAT=json",
+        "&SRSNAME=CRS:84",
+        "&BBOX=1,2,3,4",
+        "&PROPERTYNAME=(*)",
+        "&FILTER=%3Cfes:Filter%20xmlns:fes=%22http://www.opengis.net/fes/2.0%22/%3E",
     ];
 
     [Fact]
@@ -82,7 +90,11 @@ public sealed class FuzzTests
             {
                 documents++;
                 var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-                if (XDocument.Parse(body).Root!.Name != DescribeTests.XsdNs + "schema")
+                if (response.Content.Headers.ContentType?.MediaType == "application/geo+json")
+                {
+                    using var page = System.Text.Json.JsonDocument.Parse(body);
+                }
+                else if (XDocument.Parse(body).Root!.Name is not { LocalName: "schema" or "FeatureCollection" })
                 {
                     SchemaRules.Check(body);
                 }
