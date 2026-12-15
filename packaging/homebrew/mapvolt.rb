@@ -46,7 +46,7 @@ class Mapvolt < Formula
 
   def caveats
     <<~EOS
-      Mapvolt listens on 127.0.0.1:8080 and has no login. Start it with:
+      Mapvolt listens on 127.0.0.1:8080. Without clients in the document every layer is public. Start it with:
         mapvolt serve --config mapvolt.yaml
     EOS
   end

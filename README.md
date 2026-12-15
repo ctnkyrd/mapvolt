@@ -7,7 +7,7 @@
 
 [![CI](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ctnkyrd/mapvolt/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/ctnkyrd/mapvolt?include_prereleases&label=release&color=2f81f7&labelColor=17211e)](https://github.com/ctnkyrd/mapvolt/releases)
-[![Homebrew: with alpha.2](https://img.shields.io/badge/homebrew-with_alpha.2-fbb040?labelColor=17211e&logo=homebrew&logoColor=white)](#state)
+[![Homebrew: ctnkyrd/tap/mapvolt](https://img.shields.io/badge/homebrew-ctnkyrd%2Ftap%2Fmapvolt-fbb040?labelColor=17211e&logo=homebrew&logoColor=white)](#install)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?labelColor=17211e)](global.json)
 
 Mapvolt is an open source map server written in .NET 10. It reads PostGIS and serves maps over WMS and
@@ -25,8 +25,8 @@ information from [OpenStreetMap](https://www.openstreetmap.org/copyright), made 
 
 ## State
 
-Early development. The [releases](https://github.com/ctnkyrd/mapvolt/releases) are previews, source only, and
-nothing here is ready for production. The first version is small on purpose. What works today:
+Early development. The [releases](https://github.com/ctnkyrd/mapvolt/releases) are previews, and nothing here is
+ready for production. The first version is small on purpose. What works today:
 
 - WMS 1.3.0 and 1.1.1: GetCapabilities and GetMap as PNG, in EPSG:3857
 - WFS 2.0.0: GetCapabilities, DescribeFeatureType and GetFeature, by GET, as GML 3.2 and GeoJSON, in pages,
@@ -37,9 +37,8 @@ nothing here is ready for production. The first version is small on purpose. Wha
 - limits for time, rows and memory on every request; what is refused says why and what to change
 - access keys: a layer can be restricted to named clients, who send a key as HTTP Basic or Bearer
 
-Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and keys in the address. A container
-image and a Homebrew package are planned for `v0.1.0-alpha.2`. Connection poolers such as PgBouncer are not supported
-yet.
+Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and keys in the address. Connection
+poolers such as PgBouncer are not supported yet.
 
 ## Try it
 
@@ -53,9 +52,35 @@ Then open the file `demo/index.html` in a browser, or add `http://127.0.0.1:8080
 first start builds two images, so it takes longer. The page loads Leaflet from unpkg.com. The colours are in `demo/mapvolt.yaml`: change one, run
 `docker compose -f demo/compose.yaml restart mapvolt`, and reload the page. `down -v` instead of `up` removes everything.
 
+## Install
+
+Each release has a container image, archives for Linux and macOS with the .NET runtime inside, and a formula for
+Homebrew. All of them are previews.
+
+```
+docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.2
+brew install ctnkyrd/tap/mapvolt
+```
+
+The archives (`mapvolt-<version>-<system>.tar.gz` for linux-x64, linux-arm64, osx-arm64 and osx-x64) and
+`SHA256SUMS` are on the [releases](https://github.com/ctnkyrd/mapvolt/releases) page. The `README.txt` inside says
+how to start the server, and what macOS needs before the first start of a downloaded archive.
+
+The image takes the document from the host and the connection string from the environment:
+
+```
+docker run --rm -p 127.0.0.1:8080:8080 -e CITY_DB \
+  -v "$PWD/mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
+  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.2 serve --config /etc/mapvolt/mapvolt.yaml
+```
+
+The image does not run as root, so the document must be readable for everyone. In `CITY_DB`, `localhost` is the
+container itself: use the address of the database.
+
 ## Use your own data
 
-You need the .NET SDK 10.0.302 or a later 10.0 feature band, and a database with PostGIS.
+You need a database with PostGIS, and Mapvolt from a release (see [Install](#install)) or the .NET SDK 10.0.302
+or a later 10.0 feature band to run it from the source.
 
 Write `mapvolt.yaml`. One layer is enough, and without `styles` it gets a simple one:
 
@@ -83,8 +108,10 @@ Then start the server:
 
 ```
 export CITY_DB="Host=localhost;Port=5432;Database=city;Username=reader;Password=..."
-dotnet run --project src/Mapvolt.Host -c Release -- serve --config mapvolt.yaml
+mapvolt serve --config mapvolt.yaml
 ```
+
+From the source, the second line is `dotnet run --project src/Mapvolt.Host -c Release -- serve --config mapvolt.yaml`.
 
 The password stays in the environment. The document with a password in it is refused, and the log never
 shows it. Use a database role that can only read what may be public.

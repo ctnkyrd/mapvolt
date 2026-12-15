@@ -521,7 +521,7 @@ A **digest** (a hash of the content) names every compiled part, so unchanged lay
 
 **There is no administrative endpoint on the network.** Commands reach the running server through a local Unix socket, which only the user who runs the process may open. Without a setting the server itself listens on localhost only; the container image opens all addresses.
 
-**Nothing is published without an explicit word.** An empty server that gets a connection string (`MAPVOLT_DB`) writes a draft, shows how many tables it found and which `apply` command publishes them. `MAPVOLT_PUBLISH=all` beside it publishes at once. There is no login, so what is published is public.
+**Nothing is published without an explicit word.** An empty server that gets a connection string (`MAPVOLT_DB`) writes a draft, shows how many tables it found and which `apply` command publishes them. `MAPVOLT_PUBLISH=all` beside it publishes at once. Without `clients` in the document, what is published is public.
 
 A changed layer that fails to compile stops `apply`; nothing is half active.
 
