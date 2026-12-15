@@ -46,7 +46,7 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         {
             line.Append(" | ").Append(secrets.Clean(Mask(Describe(error, 0))));
         }
-        return OneLine(line.ToString());
+        return OneLine(KeyMask.Of(line.ToString()));
     }
 
     private static string Describe(Exception error, int depth)

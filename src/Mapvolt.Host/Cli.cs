@@ -19,7 +19,7 @@ internal static class Cli
         }
         catch (ArgumentException wrong)
         {
-            await error.WriteLineAsync($"mapvolt: {wrong.Message}");
+            await error.WriteLineAsync(KeyMask.Of($"mapvolt: {wrong.Message}"));
             return WrongUse;
         }
 
@@ -33,6 +33,9 @@ internal static class Cli
                 return 0;
             case CommandKind.Health:
                 return await HealthProbe.RunAsync(line, error);
+            case CommandKind.KeyNew:
+                await output.WriteAsync(KeyNew.Text(line.KeyClient!, DateTimeOffset.UtcNow));
+                return 0;
             default:
                 return await ServeAsync(args, error);
         }
@@ -49,7 +52,7 @@ internal static class Cli
         {
             foreach (var text in refused.Lines)
             {
-                await error.WriteLineAsync(text);
+                await error.WriteLineAsync(KeyMask.Of(text));
             }
             return 1;
         }
@@ -71,8 +74,10 @@ internal static class Cli
             {
                 // Mostly an address that is taken. Whatever the text holds went through the log filter before.
                 await error.WriteLineAsync(
-                    secrets.Clean(
-                        $"mapvolt: the server cannot run: {failure.Message} Change --listen if the address is taken."
+                    KeyMask.Of(
+                        secrets.Clean(
+                            $"mapvolt: the server cannot run: {failure.Message} Change --listen if the address is taken."
+                        )
                     )
                 );
                 return 1;

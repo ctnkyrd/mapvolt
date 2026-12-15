@@ -131,7 +131,7 @@ internal sealed partial class KeyFile : IDisposable
     public TimeProvider Clock => _clock;
 
     /// <summary>The state that applies now. It is a new object each time a state is published.</summary>
-    public object? State => Volatile.Read(ref _state);
+    public KeyJudgement? State => Volatile.Read(ref _state);
 
     /// <summary>Why the state is degraded, or null.</summary>
     public string? Problem =>

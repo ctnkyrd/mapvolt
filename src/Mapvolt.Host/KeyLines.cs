@@ -334,7 +334,7 @@ internal sealed class KeyLines
     }
 
     /// <summary>The rule for the names of layers, <c>[A-Za-z_][A-Za-z0-9_-]*</c>: names share one name space.</summary>
-    private static bool IsClientName(string name) =>
+    public static bool IsClientName(string name) =>
         name.Length is > 0 and <= ClientLength
         && (char.IsAsciiLetter(name[0]) || name[0] == '_')
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');

@@ -6,7 +6,8 @@ namespace Mapvolt.Host;
 /// <param name="Command">The command that runs.</param>
 /// <param name="ConfigFile">The document, or null to start without layers.</param>
 /// <param name="Listen">The address as <c>host:port</c>.</param>
-internal sealed record CommandLine(CommandKind Command, string? ConfigFile, string Listen)
+/// <param name="KeyClient">The client of <c>key new</c>.</param>
+internal sealed record CommandLine(CommandKind Command, string? ConfigFile, string Listen, string? KeyClient = null)
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
     public const string DefaultListen = "127.0.0.1:8080";
@@ -17,17 +18,22 @@ internal sealed record CommandLine(CommandKind Command, string? ConfigFile, stri
     public const string Usage = """
         Usage: mapvolt [serve] [--config <file>] [--listen <host:port>]
                mapvolt health [--listen <host:port>]
+               mapvolt key new <client>
                mapvolt --help | --version
 
         Commands:
           serve     Starts the server. This is the default command.
           health    Asks a running server on this machine whether it answers; exit code 0 or 1.
+          key new   Prints a new access key for a client, once, and the line for the file of keys. It writes nothing.
+                    Run it with docker exec, not docker run, so that the key is not in the log of the container.
 
         Options:
           --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server has no layers.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
           --help              Shows this text.
           --version           Shows the version.
+
+        Exit codes: 0 done, 1 the server cannot run, 64 wrong use.
         """;
 
     /// <summary>The arguments win over the environment, the environment over the defaults.</summary>
@@ -53,6 +59,8 @@ internal sealed record CommandLine(CommandKind Command, string? ConfigFile, stri
                 case "--listen":
                     listen = Value(args, ref i, name, inline, "--listen 0.0.0.0:8080");
                     break;
+                case "key" when !commandSeen && inline is null:
+                    return new CommandLine(CommandKind.KeyNew, null, DefaultListen, KeyClientOf(args[(i + 1)..]));
                 case "serve" or "health" when !commandSeen && inline is null:
                     kind = name == "serve" ? CommandKind.Serve : CommandKind.Health;
                     commandSeen = true;
@@ -70,6 +78,35 @@ internal sealed record CommandLine(CommandKind Command, string? ConfigFile, stri
         listen ??= NonEmpty(environment(ListenVariable)) ?? DefaultListen;
         CheckListen(listen);
         return new CommandLine(kind, config, listen);
+    }
+
+    /// <summary>
+    /// The one name after <c>key new</c>. A refusal quotes the rule and never the name: a key may have been pasted in its
+    /// place, and the log of a terminal is kept.
+    /// </summary>
+    private static string KeyClientOf(string[] rest)
+    {
+        const string Use = "Use: mapvolt key new <client>.";
+        if (rest is not ["new", var client])
+        {
+            throw new ArgumentException($"The command 'key' takes new and one client name. {Use}");
+        }
+        if (client.StartsWith(AccessKey.Prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"A client name must not start like an access key, in any letter case. {Use}");
+        }
+        if (client.Equals("public", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                $"The name public, in any letter case, stands for everybody and is not a client. {Use}"
+            );
+        }
+        return KeyLines.IsClientName(client)
+            ? client
+            : throw new ArgumentException(
+                $"A client name is [A-Za-z_][A-Za-z0-9_-]* and at most {KeyLines.ClientLength} characters: "
+                    + $"it starts with a letter or an underscore. {Use}"
+            );
     }
 
     /// <summary>The URL for Kestrel. The address was checked by <see cref="Parse"/>.</summary>
@@ -128,4 +165,5 @@ internal enum CommandKind
     Health,
     Help,
     Version,
+    KeyNew,
 }

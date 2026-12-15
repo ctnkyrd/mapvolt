@@ -112,26 +112,37 @@ internal static class StartPage
     private static void Layers(StringBuilder html, Snapshot snapshot)
     {
         // The order of the document, as in Capabilities.
-        var all = snapshot.InOrder.Select(layer => (layer.Definition.Name, Off: false)).ToList();
+        var all = snapshot.InOrder.Select(layer => (layer.Definition, Off: false)).ToList();
         foreach (var layer in snapshot.Unavailable)
         {
-            all.Insert(layer.Index, (layer.Definition.Name, Off: true));
+            all.Insert(layer.Index, (layer.Definition, Off: true));
+        }
+        // The page is the view of everybody: a layer that only a client may see is not named and not counted.
+        var shown =
+            snapshot.Clients.Count == 0
+                ? all
+                : all.Where(l => l.Definition.Access.GetValueOrDefault(LayerDefinition.Public) != LayerRights.None)
+                    .ToList();
+        if (shown.Count == 0)
+        {
+            html.Append("<h2>Layers</h2><p>Every layer of this server needs a key.</p>");
+            return;
         }
 
         html.Append("<h2>Layers</h2><p>")
-            .Append(all.Count)
-            .Append(all.Count == 1 ? " layer" : " layers")
+            .Append(shown.Count)
+            .Append(shown.Count == 1 ? " layer" : " layers")
             .Append(", revision ")
             .Append(snapshot.Revision)
             .Append(".</p><ul>");
-        foreach (var (name, off) in all.Take(MostLayersShown))
+        foreach (var (definition, off) in shown.Take(MostLayersShown))
         {
-            html.Append("<li><code>").Append(Encode(name)).Append("</code>");
+            html.Append("<li><code>").Append(Encode(definition.Name)).Append("</code>");
             html.Append(off ? " (cannot be drawn now)</li>" : "</li>");
         }
-        if (all.Count > MostLayersShown)
+        if (shown.Count > MostLayersShown)
         {
-            html.Append("<li>and ").Append(all.Count - MostLayersShown).Append(" more</li>");
+            html.Append("<li>and ").Append(shown.Count - MostLayersShown).Append(" more</li>");
         }
         html.Append("</ul>");
     }
