@@ -99,6 +99,8 @@ internal static class StartPage
                 "<h2>Capabilities</h2><p>WMS 1.3.0 and 1.1.1, for clients such as QGIS, OpenLayers and Leaflet:</p><ul><li><code>"
             );
             html.Append(Encode($"{address}/wms?SERVICE=WMS&REQUEST=GetCapabilities")).Append("</code></li></ul>");
+            html.Append("<p>WFS 2.0.0, for clients such as QGIS, GDAL and OpenLayers:</p><ul><li><code>");
+            html.Append(Encode($"{address}/wfs?SERVICE=WFS&REQUEST=GetCapabilities")).Append("</code></li></ul>");
         }
         html.Append("<h2>Health</h2><ul><li><code>/health/live</code></li><li><code>/health/ready</code></li></ul>");
         html.Append("</body></html>");

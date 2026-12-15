@@ -10,8 +10,9 @@
 [![Homebrew: with alpha.2](https://img.shields.io/badge/homebrew-with_alpha.2-fbb040?labelColor=17211e&logo=homebrew&logoColor=white)](#state)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512bd4?labelColor=17211e)](global.json)
 
-Mapvolt is an open source map server written in .NET 10. It reads PostGIS and serves maps over WMS; features
-over WFS come next. It implements the operations GetCapabilities and GetMap of OGC WMS 1.3.0 and 1.1.1.
+Mapvolt is an open source map server written in .NET 10. It reads PostGIS and serves maps over WMS and
+features over WFS. It implements the operations GetCapabilities and GetMap of OGC WMS 1.3.0 and 1.1.1, and
+GetCapabilities, DescribeFeatureType and GetFeature of OGC WFS 2.0.0.
 
 The goals are one command to install, speed without tuning, predictable behaviour under load, and
 configuration that is planned, versioned and reversible.
@@ -28,12 +29,14 @@ Early development. The [releases](https://github.com/ctnkyrd/mapvolt/releases) a
 nothing here is ready for production. The first version is small on purpose. What works today:
 
 - WMS 1.3.0 and 1.1.1: GetCapabilities and GetMap as PNG, in EPSG:3857
+- WFS 2.0.0: GetCapabilities, DescribeFeatureType and GetFeature, by GET, as GML 3.2 and GeoJSON, in pages,
+  with `BBOX` and `FILTER`
 - tables and views of PostGIS in EPSG:3857 or EPSG:4326, read only
 - styles with rules by attribute and scale, outlines with casing, dashes, five symbols
 - a database that is down costs only its own layers, also at the start; they come back without a restart
 - limits for time, rows and memory on every request; what is refused says why and what to change
 
-Not yet: WFS, other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login. A container image
+Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login. A container image
 and a Homebrew package are planned for `v0.1.0-alpha.2`. Connection poolers such as PgBouncer are not supported yet.
 
 ## Try it
@@ -87,6 +90,13 @@ shows it. Use a database role that can only read what may be public.
 Open `http://127.0.0.1:8080/` for the address of the service, and add that address to a WMS client. The
 server listens on `127.0.0.1:8080`. Change it with `--listen` or `MAPVOLT_LISTEN`, for example
 `--listen 0.0.0.0:8080`. **There is no login**, so open other addresses only on a network you trust.
+The features of a layer come over WFS at `http://localhost:8080/wfs`. In QGIS: Layer, Add WFS Layer, a new
+connection with that URL, then Connect. With GDAL, one layer into a GeoPackage:
+
+```
+ogr2ogr -f GPKG out.gpkg WFS:"http://localhost:8080/wfs" mapvolt:roads
+```
+
 `/health/live` answers when the process runs, `/health/ready` when every layer was checked once. A database that
 is down does not stop the start: the state is `degraded`, its layers answer 503, and they come back with it.
 
