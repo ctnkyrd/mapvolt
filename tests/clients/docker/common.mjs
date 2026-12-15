@@ -36,7 +36,7 @@ export function pull(image) {
  */
 export function run(name, image, args, { platform, volumes = [], env = {}, entrypoint, network, timeout = 900_000 } = {}) {
   const command = [
-    "run", "--rm", "--name", `mapvolt-${name}`,
+    "run", "--rm", "--pull", "never", "--name", `mapvolt-${name}`,
     ...(platform ? ["--platform", platform] : []),
     ...(network ? ["--network", network] : []),
     ...(entrypoint !== undefined ? ["--entrypoint", entrypoint] : []),
