@@ -1,6 +1,6 @@
 SELECT ST_AsTWKB("geom", $1),
        0
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($2, $3, $4, $5)
 
 -- $1 Integer: 1

@@ -1,7 +1,7 @@
 SELECT ST_AsTWKB("geom", $1),
        CASE WHEN "class" = $2 THEN 0 WHEN "class" = ANY ($3) THEN 1 ELSE 3 END,
        "id"
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($4, $5, $6, $7)
   AND "tunnel" = $8
 

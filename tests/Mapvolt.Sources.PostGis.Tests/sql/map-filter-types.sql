@@ -1,7 +1,7 @@
 SELECT ST_AsTWKB("geom", $1),
        0,
        "id"
-FROM "osm"."roads"
+FROM "osm"."roads" AS t
 WHERE "geom" && ST_MakeEnvelope($2, $3, $4, $5)
   AND (("lanes" >= $6 AND "lanes" < $7 AND "width" <> $8) AND "built" <= $9 AND "state"::text = $10 AND "a ""b""" > $11 AND "lanes" = ANY ($12))
 
