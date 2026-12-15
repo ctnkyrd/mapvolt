@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Mapvolt.Core;
 
 namespace Mapvolt.Config;
@@ -7,6 +8,8 @@ namespace Mapvolt.Config;
 internal sealed partial class Binder
 {
     private const int MaxListedValues = 1000; // [estimate]
+    private const int MostDecimals = 28;
+    private const string LargestNumber = "7.9e28";
 
     private static readonly (string Name, CompareOperator Value)[] Operators =
     [
@@ -92,7 +95,11 @@ internal sealed partial class Binder
                         uses.Add(new ColumnUse(column, path, entry.Key.At, UseKind.IsNull, default, null));
                         break;
                     default:
-                        var typed = Typed(scalar);
+                        if (Typed(scalar, path) is not { } typed)
+                        {
+                            break;
+                        }
+
                         items.Add(new Compare(column, CompareOperator.Equal, typed));
                         uses.Add(
                             new ColumnUse(
@@ -143,7 +150,12 @@ internal sealed partial class Binder
         {
             if (item is ScalarNode scalar && Scalars.Classify(scalar, out _, out _, out _) != ScalarKind.Null)
             {
-                var typed = Typed(scalar);
+                if (Typed(scalar, path) is not { } typed)
+                {
+                    ok = false;
+                    continue;
+                }
+
                 values.Add(typed);
                 uses.Add(new ColumnUse(column, path, keyAt, UseKind.Compare, CompareOperator.Equal, typed, scalar.At));
             }
@@ -213,7 +225,11 @@ internal sealed partial class Binder
                 continue;
             }
 
-            var typed = Typed(scalar);
+            if (Typed(scalar, operandPath) is not { } typed)
+            {
+                continue;
+            }
+
             if (typed is bool && op is not (CompareOperator.Equal or CompareOperator.NotEqual))
             {
                 Bad(
@@ -230,13 +246,65 @@ internal sealed partial class Binder
         }
     }
 
-    /// <summary>The value with its YAML type: <c>"1"</c> is text, <c>1</c> is a number, <c>true</c> is a boolean.</summary>
-    private static object Typed(ScalarNode scalar) =>
-        Scalars.Classify(scalar, out var boolean, out var integer, out var number) switch
+    /// <summary>
+    /// The value with its YAML type: <c>"1"</c> is text, <c>1</c> is a number, <c>true</c> is a boolean. Null after an
+    /// error for a number that a source could not send exactly.
+    /// </summary>
+    private object? Typed(ScalarNode scalar, string path)
+    {
+        switch (Scalars.Classify(scalar, out var boolean, out var integer, out var number))
         {
-            ScalarKind.Bool => boolean,
-            ScalarKind.Int => integer,
-            ScalarKind.Float => number,
-            _ => scalar.Value,
-        };
+            case ScalarKind.Bool:
+                return boolean;
+            case ScalarKind.Int:
+                return integer;
+            case ScalarKind.Float when !IsExact(scalar.Value):
+                Bad(
+                    scalar,
+                    path,
+                    "cannot be compared exactly",
+                    $"Write a number from -{LargestNumber} to {LargestNumber} with at most {MostDecimals} digits after the point. PostgreSQL would compare a numeric column with it as a double, and one row beyond a double would end every map of the layer."
+                );
+                return null;
+            case ScalarKind.Float:
+                return number;
+            default:
+                return scalar.Value;
+        }
+    }
+
+    /// <summary>
+    /// Within the range of a decimal, rounded down to 7.9e28, and at most 28 digits after the point. Zeros at the end
+    /// count for nothing: 0.50 has one digit after the point. The text is a YAML float, which Scalars checked.
+    /// </summary>
+    private static bool IsExact(string text)
+    {
+        var at = text.IndexOfAny(['e', 'E']);
+        var power =
+            at < 0 ? 0
+            : int.TryParse(text.AsSpan(at + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var p)
+                ? p
+            : int.MaxValue / 2;
+        var mantissa = (at < 0 ? text : text[..at]).TrimStart('+', '-');
+        var point = mantissa.IndexOf('.');
+        var fraction = point < 0 ? "" : mantissa[(point + 1)..];
+        var digits = ((point < 0 ? mantissa : mantissa[..point]) + fraction).TrimStart('0');
+        var significant = digits.TrimEnd('0');
+        if (significant.Length == 0)
+        {
+            return true;
+        }
+
+        // The value is significant * 10^last, and its first digit stands at 10^(first).
+        var last = (long)power - fraction.Length + (digits.Length - significant.Length);
+        var first = last + significant.Length - 1;
+        return last >= -MostDecimals && (first < 28 || (first == 28 && AtMost79(significant)));
+    }
+
+    /// <summary>The leading digits, without zeros at the end, of a number from 1e28 to 7.9e28.</summary>
+    private static bool AtMost79(string significant)
+    {
+        var head = string.CompareOrdinal(significant.PadRight(2, '0')[..2], "79");
+        return head < 0 || (head == 0 && significant.Length <= 2);
+    }
 }
