@@ -5,7 +5,21 @@ namespace Mapvolt.Protocols.Wfs.Tests;
 
 internal sealed class FakeSnapshots : ISnapshotProvider
 {
-    public Snapshot? Current { get; set; } = Samples.Full();
+    private Snapshot? _current = Samples.Full();
+
+    /// <summary>Runs after each read, so that a test can change the snapshot under a request.</summary>
+    public Action? AfterRead { get; set; }
+
+    public Snapshot? Current
+    {
+        get
+        {
+            var current = _current;
+            AfterRead?.Invoke();
+            return current;
+        }
+        set => _current = value;
+    }
 }
 
 /// <summary>Keeps what the server logs, with the text of the exceptions.</summary>
