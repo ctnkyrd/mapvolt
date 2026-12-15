@@ -131,6 +131,7 @@ public sealed class FilterOperatorTests
     [InlineData(Qgis, @"abc\")]
     [InlineData(" wildCard=\"*\" singleChar=\"*\" escapeChar=\"!\"", "a*")]
     [InlineData(" wildCard=\"*\" singleChar=\".\" escapeChar=\"*\"", "a*")]
+    [InlineData(" wildCard=\"*\" singleChar=\"!\" escapeChar=\"!\"", "a")]
     [InlineData(" wildCard=\"\" singleChar=\".\" escapeChar=\"!\"", "a")]
     [InlineData(" wildCard=\"**\" singleChar=\".\" escapeChar=\"!\"", "a")]
     [InlineData(" singleChar=\".\" escapeChar=\"!\"", "a")]
