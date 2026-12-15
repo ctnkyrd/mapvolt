@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using Mapvolt.Core;
 
 namespace Mapvolt.Protocols.Wfs;
 
@@ -13,6 +15,16 @@ internal static class CrsNames
         && int.TryParse(id.AsSpan(5), CultureInfo.InvariantCulture, out var code)
             ? $"urn:ogc:def:crs:EPSG::{code}"
         : throw new InvalidOperationException($"{id} is no system of EPSG, so it has no URN here.");
+
+    /// <summary>The systems of a type in the order of the Capabilities: the table's, EPSG:4326, EPSG:3857, CRS:84, each once.</summary>
+    public static ImmutableArray<string> Offered(FeatureType type) => throw new NotImplementedException();
+
+    /// <summary>A name of SRSNAME, BBOX or Envelope, compared exactly. Null: not offered for this type.</summary>
+    public static AnswerCrs? Find(FeatureType type, string name, IProjection projection) =>
+        throw new NotImplementedException();
+
+    /// <summary>The system of the table, as URN.</summary>
+    public static AnswerCrs Default(FeatureType type) => throw new NotImplementedException();
 
     /// <summary>The two systems have the same numbers while longitude stands first.</summary>
     public static bool IsWgs84(string id) => id is "EPSG:4326" or Crs84;
