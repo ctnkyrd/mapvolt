@@ -117,6 +117,37 @@ Checked by scripts with QGIS 3.44.16, GDAL 3.14.0dev, Leaflet 1.9.4, OpenLayers 
 and OWSLib 0.36.0, see `tests/clients`. The map format is PNG only, so a client that asks for JPEG by default,
 such as the WMS driver of GDAL, needs `FORMAT=image/png`. This says nothing about other versions of these programs.
 
+### Notes for WFS clients
+
+What the client tests saw, on small test tables. A page holds 10,000 features by default (`limits.page_features`).
+
+- **Pages.** GML without `COUNT` gives the first page and a `next` address. GeoJSON without `COUNT` and without
+  `STARTINDEX` is refused with 400 when the layer has more than one page, so that a map is never shorter than its table.
+  In OpenLayers send `COUNT` and read on with `STARTINDEX` or the `next` link, or load by box. A plain `url` source on
+  such a layer fails and shows no features **[measured]**.
+- **One layer per request.** `TYPENAMES` with two layers is refused, joins are not supported **[measured]**.
+- **OWSLib 0.36.0.** `getfeature(filter=...)` sends the filter as `QUERY`. The server refuses it with a text that says to
+  send `FILTER`, so put `FILTER` into the URL yourself. `bbox=`, `maxfeatures` and `startindex` work **[measured]**.
+- **GDAL 3.14 development build.** It follows the pages by itself. `-spat` goes to the server as a `FILTER` with a box,
+  and the rows are those of `ST_Intersects` in PostGIS **[measured]**, with the box in the CRS of the layer or with
+  `-spat_srs EPSG:4326`. With `-spat` and `-t_srs` together GDAL sends the box in the target CRS without a `srsName`.
+  WFS 2.0 reads such a box in the CRS of the layer, so the server refuses it rather than answer with the wrong rows.
+  Put `SRSNAME` with the same CRS as `-t_srs` into the address, for example
+  `WFS:"http://localhost:8080/wfs?SRSNAME=EPSG:4326"` with `-t_srs EPSG:4326`: 35 of 35 rows in the test **[measured]**.
+  Another CRS there gives 0 rows without an error. Or do it in two steps: `ogr2ogr` with `-spat` into a GeoPackage,
+  then `ogr2ogr -t_srs` from that file (19 of 19 rows in the test) **[measured]**.
+- **Text columns.** A text column compares as text, also when it holds digits: `code < '103'` returned `'1000'` and not
+  `'99'` or `'2'`, as PostgreSQL does in the test database **[measured]**.
+- **QGIS 3.44.16, categories.** QGIS writes one comparison for each category that is on. The query may have 32 KB. With
+  values of 13 characters, 149 categories on worked, and 159 got a text that asks for fewer values. With 299 the request
+  line was over 40 KB, the server answered "URI Too Long", and QGIS showed no features and none of our text
+  **[measured]**. QGIS 3.44 does not send the filter of a style by itself, so the test used the filter of the style as the
+  filter of the layer.
+- **QGIS 3.44.16, columns and geometry.** A column called `1 bad name` appears as `_x0031__x0020_bad_x0020_name`. An
+  `interval` arrives as text in ISO 8601, a `bytea` as Base64 text **[measured]**. A column that holds points and lines
+  is announced as `gml:GeometryPropertyType`; QGIS took such a layer as MultiPoint and read all 4 features, two of them
+  lines **[measured]**.
+
 ## Build and test
 
 ```
