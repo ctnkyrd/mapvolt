@@ -67,7 +67,13 @@ internal static class Filters
         $"The Envelope in FILTER has no srsName, and SRSNAME names another CRS than that of layer {layer}, so its numbers have no clear meaning. Write srsName in the Envelope. For ogr2ogr with -spat and -t_srs, put SRSNAME into the WFS: address.";
 
     public static RowFilter Read(string xml, string layer = "parcels", AnswerCrs? requested = null) =>
-        FilterReader.Read(xml, FeatureTypes.Find(Document, layer)!, requested, new Projection());
+        FilterReader.Read(
+            xml,
+            FeatureTypes.Find(Document, layer)!,
+            requested,
+            new Projection(),
+            FeatureTypes.DefaultNamespace
+        );
 
     /// <summary>The tree of a whole filter as text.</summary>
     public static string Tree(string xml, string layer = "parcels", AnswerCrs? requested = null) =>
