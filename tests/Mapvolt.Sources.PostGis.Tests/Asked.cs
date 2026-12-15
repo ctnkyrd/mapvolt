@@ -32,6 +32,9 @@ internal sealed class Asked(PostGisSources sources, LayerDefinition layer, Layer
         return string.Join(' ', page.Column(0));
     }
 
+    public LayerQuery Page(RowFilter? filter = null, Box? box = null) =>
+        Features.Page(layer, facts, [], filter: filter, box: box);
+
     public LayerQuery Map(Box box, RowFilter[]? conditions = null) =>
         Layers.Query(
             layer,

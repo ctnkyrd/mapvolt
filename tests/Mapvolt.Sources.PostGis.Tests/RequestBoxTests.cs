@@ -138,6 +138,31 @@ public sealed class RequestBoxTests
         await FindsAsync(asked, _box, Ids(true), Ids(false));
     }
 
+    /// <summary>
+    /// GEOS fails on a line to infinity, also on a row that the filter of the layer hides. So a shape beyond about 1e38
+    /// is in no box. Not returns it, and the page names it as damaged.
+    /// </summary>
+    [Fact]
+    public async Task A_line_to_infinity_is_in_no_box_and_gives_no_error()
+    {
+        await using var asked = await StartAsync(
+            "geometry(LineString, 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint('Infinity', 5), ST_MakePoint(0, 0)), 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint('-Infinity', 5), ST_MakePoint(10, 5)), 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint(5, 'Infinity'), ST_MakePoint(5, 0)), 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint(5, '-Infinity'), ST_MakePoint(5, 10)), 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint(0, 0), ST_MakePoint('NaN', 5)), 3857)",
+            "ST_SetSRID(ST_MakeLine(ST_MakePoint(1e39, 5), ST_MakePoint(0, 5)), 3857)",
+            "'SRID=3857;LINESTRING(5 5, 6 6)'"
+        );
+
+        await FindsAsync(asked, _box, inside: "7", outside: "1 2 3 4 5 6");
+        Assert.Equal("7", await asked.IdsAsync(new Or([new InBox(_box), new InBox(new Box(-1, 4, 1, 6))]))); // 2 and 6 cross it
+
+        var page = await Features.ReadAsync(asked.Source, asked.Page(new Not(new InBox(_box))));
+        Assert.Equal((6, 0), (page.Skipped, page.FirstSkipped));
+    }
+
     /// <summary>A type that does not name its SRID takes rows with any, or with none, also after the inspection.</summary>
     [Theory]
     [InlineData("geometry")]
