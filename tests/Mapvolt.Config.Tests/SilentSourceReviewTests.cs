@@ -265,14 +265,13 @@ public sealed class SilentSourceReviewTests
             "  x: { source: city, table: t, overview: { finest: 9 } }\n",
             true
         ),
+        (
+            "Access",
+            "  x: { source: city, table: t, access: { public: all } }\nclients: { planning: {} }\n",
+            "  x: { source: city, table: t, access: { planning: map } }\nclients: { planning: {} }\n",
+            true
+        ),
     ];
-
-    /// <summary>
-    /// Access: not in the document yet. The reader writes the same value into every layer, so no text can change it.
-    /// <see cref="LayerAccessTests"/> changes it in the model and asks the same two questions. The part that brings the
-    /// key <c>access</c> moves it into the list above, as harmless.
-    /// </summary>
-    private static readonly string[] NotInTheDocumentYet = ["Access"];
 
     private static readonly (string Property, string Before, string After)[] SourceProperties =
     [
@@ -292,7 +291,7 @@ public sealed class SilentSourceReviewTests
     {
         Assert.Equal(
             typeof(LayerDefinition).GetProperties().Select(p => p.Name).Order(),
-            LayerProperties.Select(p => p.Property).Concat(NotInTheDocumentYet).Order()
+            LayerProperties.Select(p => p.Property).Order()
         );
         foreach (var (property, before, after, harmless) in LayerProperties)
         {
