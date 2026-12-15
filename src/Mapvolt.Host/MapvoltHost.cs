@@ -202,10 +202,18 @@ public static class MapvoltHost
             listening.LogInformation("Now listening on: {Addresses}", string.Join(", ", app.Urls))
         );
         app.Use(next => Cors.Wrap(next, () => state.Current?.Server ?? document.Server));
+        var access = new AccessStep(state, app.Services.GetRequiredService<ILogger<AccessStep>>());
+        app.Use(access.Wrap);
         Health.Map(app, state);
         StartPage.Map(app, state, Version);
-        app.MapWms(new WmsOptions { PictureSide = snapshot => budget.PictureSideFor(snapshot.Server.Limits) });
-        app.MapWfs(new WfsOptions { PublicAddress = PublicAddress.Of });
+        app.MapWms(
+            new WmsOptions
+            {
+                PictureSide = snapshot => budget.PictureSideFor(snapshot.Server.Limits),
+                Client = access.ClientOf,
+            }
+        );
+        app.MapWfs(new WfsOptions { PublicAddress = PublicAddress.Of, Client = access.ClientOf });
         return app;
     }
 

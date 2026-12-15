@@ -32,21 +32,23 @@ internal static class StartPage
 
     public static void Map(IEndpointRouteBuilder routes, ServerState state, string version)
     {
-        routes.MapMethods("/", [HttpMethods.Get, HttpMethods.Head], async context =>
-        {
-            var response = context.Response;
-            response.ContentType = "text/html; charset=utf-8";
-            response.Headers.CacheControl = "no-store";
-            response.Headers.ContentSecurityPolicy = Policy;
-            response.Headers.XContentTypeOptions = "nosniff";
-            response.Headers["Referrer-Policy"] = "no-referrer";
-            var page = Encoding.UTF8.GetBytes(Write(context, state, version));
-            response.ContentLength = page.Length;
-            if (!HttpMethods.IsHead(context.Request.Method))
+        routes
+            .MapMethods("/", [HttpMethods.Get, HttpMethods.Head], async context =>
             {
-                await response.Body.WriteAsync(page, context.RequestAborted);
-            }
-        });
+                var response = context.Response;
+                response.ContentType = "text/html; charset=utf-8";
+                response.Headers.CacheControl = "no-store";
+                response.Headers.ContentSecurityPolicy = Policy;
+                response.Headers.XContentTypeOptions = "nosniff";
+                response.Headers["Referrer-Policy"] = "no-referrer";
+                var page = Encoding.UTF8.GetBytes(Write(context, state, version));
+                response.ContentLength = page.Length;
+                if (!HttpMethods.IsHead(context.Request.Method))
+                {
+                    await response.Body.WriteAsync(page, context.RequestAborted);
+                }
+            })
+            .WithMetadata(new ReadsNoKey());
     }
 
     private static string Write(HttpContext context, ServerState state, string version)

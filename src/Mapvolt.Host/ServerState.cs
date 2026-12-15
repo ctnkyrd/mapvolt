@@ -33,7 +33,30 @@ internal sealed class ServerState : ISnapshotProvider
         : IsDegraded ? "degraded"
         : "ready";
 
-    public void Activate(Snapshot snapshot) => Volatile.Write(ref _snapshot, snapshot);
+    /// <exception cref="InvalidOperationException">A layer names, in its <c>access</c>, a client that the snapshot lacks.</exception>
+    public void Activate(Snapshot snapshot)
+    {
+        foreach (
+            var layer in snapshot
+                .InOrder.Select(l => l.Definition)
+                .Concat(snapshot.Unavailable.Select(l => l.Definition))
+        )
+        {
+            // A name that is not a client would give nobody the right, or, worse, whoever later gets that name.
+            var stranger = layer.Access.Keys.FirstOrDefault(name =>
+                name != LayerDefinition.Public && !snapshot.Clients.Contains(name)
+            );
+            if (stranger is not null)
+            {
+                throw new InvalidOperationException(
+                    $"Layer {layer.Name} gives rights to '{stranger}' in its access, but the clients of this configuration are "
+                        + $"{(snapshot.Clients.Count == 0 ? "none" : string.Join(", ", snapshot.Clients.Order(StringComparer.Ordinal)))}. "
+                        + $"Add the client '{stranger}' or remove it from access; the public name is 'public' in lower case."
+                );
+            }
+        }
+        Volatile.Write(ref _snapshot, snapshot);
+    }
 
     public void SourceFailed(string name) => _down[name] = 0;
 
