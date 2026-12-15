@@ -23,7 +23,8 @@ internal sealed partial class SnapshotLoader(
     ILogger<SnapshotLoader> logger,
     TextWriter errorStream,
     TimeSpan retry,
-    TimeProvider? time = null
+    TimeProvider? time = null,
+    KeyFile? keys = null
 ) : IHostedService
 {
     /// <summary>Document of the first start. The revision store of package 8 brings the others.</summary>
@@ -98,6 +99,8 @@ internal sealed partial class SnapshotLoader(
     private async Task<TimeSpan?> RoundAsync(CancellationToken ct)
     {
         var before = state.Current;
+        // Beside the compile, so that the wait is not longer than the longer of the two.
+        var keysRead = before is null ? WaitForKeysAsync(ct) : Task.CompletedTask;
         var result = await SnapshotCompiler.CompileActiveAsync(
             document,
             FirstRevision,
@@ -114,15 +117,35 @@ internal sealed partial class SnapshotLoader(
         {
             Continue(before, result);
         }
-        else if (!Start(result))
+        else
         {
-            return null;
+            await keysRead;
+            if (!Start(result))
+            {
+                return null;
+            }
         }
 
         _unchecked = result.Unchecked;
         return result.Unchecked.Length > result.Misfits.Length ? retry
             : result.Misfits.Length > 0 ? retry * SlowerForMisfits
             : null;
+    }
+
+    /// <summary>
+    /// The first snapshot waits for the first result of the file of keys, at most <see cref="KeyFile.FirstResultLimit"/>:
+    /// a request that comes at once must not find a server that knows its clients but not its keys.
+    /// </summary>
+    private async Task WaitForKeysAsync(CancellationToken ct)
+    {
+        try
+        {
+            await (keys?.FirstResult ?? Task.CompletedTask).WaitAsync(KeyFile.FirstResultLimit, _time, ct);
+        }
+        catch (TimeoutException)
+        {
+            KeysNotRead((int)KeyFile.FirstResultLimit.TotalSeconds);
+        }
     }
 
     /// <summary>The first round. False: the document does not fit, and the process ends.</summary>
@@ -273,6 +296,12 @@ internal sealed partial class SnapshotLoader(
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Warning}")]
     private partial void Warned(string warning);
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "The file of keys gave no result in {Seconds} s. The server starts, and no key is valid until the file can be read."
+    )]
+    private partial void KeysNotRead(int seconds);
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Layers} not fit the database any more: {Names}.")]
     private partial void DoNotFit(string layers, string names);
