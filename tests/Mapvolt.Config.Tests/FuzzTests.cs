@@ -112,7 +112,7 @@ public sealed class FuzzTests
         "[" + string.Join(",", Enumerable.Repeat("1", 300)) + "]",
     ];
 
-    private static string Mutate(Random random, string text)
+    internal static string Mutate(Random random, string text)
     {
         var lines = text.Split('\n').ToList();
         var steps = 1 + random.Next(4);
@@ -262,7 +262,7 @@ public sealed class FuzzTests
         Assert.True(positions.Count > 100, $"only {positions.Count} different error positions were reached");
     }
 
-    private static void CheckErrors(IReadOnlyList<ConfigurationError> errors, string text, string context)
+    internal static void CheckErrors(IReadOnlyList<ConfigurationError> errors, string text, string context)
     {
         var lineCount = text.Split('\n').Length;
         ConfigurationError? previous = null;
