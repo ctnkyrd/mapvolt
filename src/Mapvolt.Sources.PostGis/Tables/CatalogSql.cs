@@ -21,11 +21,11 @@ internal static class CatalogSql
     /// <summary>$1 table. Domains are followed to the type they are made of.</summary>
     public const string Columns = """
         WITH RECURSIVE base AS (
-          SELECT a.attnum, a.attname, a.attnotnull, a.atttypid AS typid, a.atttypmod AS typmod
+          SELECT a.attnum, a.attname, a.attnotnull, a.atttypid AS typid, a.atttypmod AS typmod, a.attcollation AS collation
           FROM pg_catalog.pg_attribute a
           WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
           UNION ALL
-          SELECT b.attnum, b.attname, b.attnotnull, t.typbasetype, t.typtypmod
+          SELECT b.attnum, b.attname, b.attnotnull, t.typbasetype, t.typtypmod, b.collation
           FROM base b
           JOIN pg_catalog.pg_type t ON t.oid = b.typid
           WHERE t.typtype = 'd'
@@ -34,9 +34,11 @@ internal static class CatalogSql
                CASE WHEN t.typname = 'geometry' THEN postgis_typmod_type(b.typmod) END,
                CASE WHEN t.typname = 'geometry' THEN postgis_typmod_srid(b.typmod) END,
                CASE WHEN t.typname = 'geometry' THEN postgis_typmod_dims(b.typmod) END,
-               b.typmod
+               b.typmod,
+               COALESCE(NOT co.collisdeterministic, false)
         FROM base b
         JOIN pg_catalog.pg_type t ON t.oid = b.typid
+        LEFT JOIN pg_catalog.pg_collation co ON co.oid = b.collation
         WHERE t.typtype <> 'd'
         ORDER BY b.attnum
         """;

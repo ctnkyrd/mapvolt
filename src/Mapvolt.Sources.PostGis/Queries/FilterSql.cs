@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Mapvolt.Core;
 using Mapvolt.Sources.PostGis.Tables;
 using NpgsqlTypes;
@@ -10,11 +12,16 @@ namespace Mapvolt.Sources.PostGis.Queries;
 /// a double. A value that does not fit the column is an error, because a condition that is never true would only
 /// show as a map with something missing.
 /// </summary>
-internal static class FilterSql
+/// <remarks>
+/// Asked: the condition comes from a request. PostgreSQL may test it before the filter of the layer, so it must never
+/// raise an error that depends on a row: a value that cannot be sent exactly is refused instead. A column that the
+/// table does not have any more means that the table has changed.
+/// </remarks>
+internal static partial class FilterSql
 {
     private const int DeepestFilter = 32;
 
-    public static void Append(SqlText sql, RowFilter filter, TableInfo table, int depth = 0)
+    public static void Append(SqlText sql, RowFilter filter, TableInfo table, bool asked = false, int depth = 0)
     {
         if (depth > DeepestFilter)
         {
@@ -24,46 +31,119 @@ internal static class FilterSql
         switch (filter)
         {
             case AllOf { Items: { IsDefaultOrEmpty: false } items }:
-                for (var i = 0; i < items.Length; i++)
-                {
-                    sql.Add(i == 0 ? "(" : " AND ");
-                    Append(sql, items[i], table, depth + 1);
-                }
-
-                sql.Add(")");
+                AppendAll(sql, items, " AND ", table, asked, depth);
                 break;
             case AllOf:
                 sql.Add("true");
                 break;
+            case Or { Items: { IsDefaultOrEmpty: false } items }:
+                AppendAll(sql, items, " OR ", table, asked, depth);
+                break;
+            case Or:
+                sql.Add("false");
+                break;
+            case Not not:
+                sql.Add("NOT (");
+                Append(sql, not.Item, table, asked, depth + 1);
+                sql.Add(")");
+                break;
             case Compare compare:
-                AppendCompare(sql, compare, Column(table, compare.Column));
+                AppendCompare(sql, compare, Column(table, compare.Column, asked), asked);
                 break;
             case AnyOf { Values.IsDefaultOrEmpty: true } any:
-                Column(table, any.Column);
+                Column(table, any.Column, asked);
                 sql.Add("false");
                 break;
             case AnyOf any:
-                AppendAnyOf(sql, any, Column(table, any.Column));
+                AppendAnyOf(sql, any, Column(table, any.Column, asked), asked);
                 break;
             case IsNull isNull:
-                sql.Add(SqlName.Quote(AnyColumn(table, isNull.Column).Name)).Add(" IS NULL");
+                sql.Add(SqlName.Quote(AnyColumn(table, isNull.Column, asked).Name)).Add(" IS NULL");
+                break;
+            case Like like:
+                AppendLike(sql, like, AnyColumn(table, like.Column, asked));
+                break;
+            case InBox inBox:
+                MapQuery.AppendShapeInBox(sql, table, inBox.Box);
                 break;
             default:
                 throw Wrong("this kind of condition is not supported by PostGIS sources");
         }
     }
 
-    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column)
+    /// <summary>A source that finds the table changed says so, whatever the condition, and names no schema.</summary>
+    public static MapvoltException TableChanged(Exception? cause = null) =>
+        new(
+            ErrorKind.SourceUnavailable,
+            "the table has changed since the configuration was loaded. Ask the operator to check it.",
+            cause
+        );
+
+    private static void AppendAll(
+        SqlText sql,
+        ImmutableArray<RowFilter> items,
+        string join,
+        TableInfo table,
+        bool asked,
+        int depth
+    )
+    {
+        for (var i = 0; i < items.Length; i++)
+        {
+            sql.Add(i == 0 ? "(" : join);
+            Append(sql, items[i], table, asked, depth + 1);
+        }
+
+        sql.Add(")");
+    }
+
+    /// <summary>
+    /// As text, also for char(n), citext, enums and uuid: without the cast char(5) never matches 'abc'. Never lower(),
+    /// which knows nothing of the Turkish I.
+    /// </summary>
+    private static void AppendLike(SqlText sql, Like like, ColumnInfo column)
+    {
+        if (column.Class is not (ColumnClass.Text or ColumnClass.TextByCast or ColumnClass.Uuid))
+        {
+            throw Wrong(
+                $"column {column.Name} has the type {column.TypeName}, and only text can be compared with Like"
+            );
+        }
+
+        if (column.IsNondeterministic)
+        {
+            // PostgreSQL refuses it only when a row reaches the test, and that could be a hidden one.
+            throw Wrong(
+                $"column {column.Name} uses a nondeterministic collation, which PostgreSQL does not allow with LIKE. "
+                    + "Compare it with equal instead"
+            );
+        }
+
+        // An escape at the end raises an error in PostgreSQL, and only on a value that matches that far.
+        var escapes = like.Pattern.Length - like.Pattern.TrimEnd('\\').Length;
+        if (escapes % 2 == 1)
+        {
+            throw Wrong(
+                $"the pattern for column {column.Name} ends with a single \\, which escapes nothing. Write \\\\ for the character"
+            );
+        }
+
+        sql.Add(SqlName.Quote(column.Name))
+            .Add(like.MatchCase ? "::text LIKE " : "::text ILIKE ")
+            .Value(ToText(column, like.Pattern), NpgsqlDbType.Text);
+    }
+
+    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column, bool asked)
     {
         var range = compare.Operator is not (CompareOperator.Equal or CompareOperator.NotEqual);
         if (range && column.Class is (ColumnClass.Boolean or ColumnClass.TextByCast or ColumnClass.Uuid))
         {
             throw Wrong(
-                $"column {column.Name} ({column.TypeName}) has no order, so only eq, ne and a list are possible"
+                $"column {column.Name} ({column.TypeName}) has no order, so it can only be equal or not equal, or one of a list"
             );
         }
 
-        var (type, values) = Convert(column, [compare.Value]);
+        var (type, values) = Convert(column, [compare.Value], asked);
         sql.Add(Left(column))
             .Add(
                 compare.Operator switch
@@ -80,31 +160,36 @@ internal static class FilterSql
             .Value(values.GetValue(0)!, type);
     }
 
-    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column)
+    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column, bool asked)
     {
-        var (type, values) = Convert(column, [.. any.Values]);
+        var (type, values) = Convert(column, [.. any.Values], asked);
         sql.Add(Left(column)).Add(" = ANY (").Value(values, NpgsqlDbType.Array | type).Add(")");
     }
 
     private static string Left(ColumnInfo column) =>
         SqlName.Quote(column.Name) + (column.Class == ColumnClass.TextByCast ? "::text" : "");
 
-    private static ColumnInfo Column(TableInfo table, string name)
+    private static ColumnInfo Column(TableInfo table, string name, bool asked)
     {
-        var column = AnyColumn(table, name);
+        var column = AnyColumn(table, name, asked);
         return column.Class is ColumnClass.Other or ColumnClass.Geometry or ColumnClass.Geography
             ? throw Wrong($"column {name} has the type {column.TypeName}, which cannot be compared. Use a view")
             : column;
     }
 
-    private static ColumnInfo AnyColumn(TableInfo table, string name) =>
+    /// <summary>A request names only columns that the inspection found, so one that is missing has gone since.</summary>
+    private static ColumnInfo AnyColumn(TableInfo table, string name, bool asked) =>
         table.Find(name)
-        ?? throw Wrong(
-            $"table {table.Schema}.{table.Name} has no column {name}. Check the spelling; capital letters count"
+        ?? throw (
+            asked
+                ? TableChanged()
+                : Wrong(
+                    $"table {table.Schema}.{table.Name} has no column {name}. Check the spelling; capital letters count"
+                )
         );
 
     /// <summary>One array for all values, so that a list has a single type.</summary>
-    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values)
+    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values, bool asked)
     {
         switch (column.Class)
         {
@@ -113,15 +198,20 @@ internal static class FilterSql
             case ColumnClass.Integer:
                 return (NpgsqlDbType.Bigint, All(column, values, ToInteger));
             case ColumnClass.Real:
-                return (NpgsqlDbType.Real, All<float>(column, values, v => ToDouble(v) is { } d ? (float)d : null));
+                return (NpgsqlDbType.Real, All(column, values, ToFloat));
             case ColumnClass.Double:
                 return (NpgsqlDbType.Double, All(column, values, ToDouble));
-            case ColumnClass.Decimal when values.Any(v => v is double && ToDecimal(v) is null):
-                return (NpgsqlDbType.Double, All(column, values, ToDouble)); // larger than a decimal can be
+            // The operator may compare with a number beyond a decimal, as a double. A request may not: PostgreSQL would
+            // turn every row into a double, and a row with 1e400 would raise an error.
+            case ColumnClass.Decimal when !asked && values.Any(v => v is double && ToDecimal(v) is null):
+                return (NpgsqlDbType.Double, All(column, values, ToDouble));
             case ColumnClass.Decimal:
                 return (NpgsqlDbType.Numeric, All(column, values, ToDecimal));
             case ColumnClass.Boolean:
                 return (NpgsqlDbType.Boolean, All<bool>(column, values, v => v as bool?));
+            // As char(n) itself, whose spaces at the end count for nothing: as text, "AB " would differ from 'AB'.
+            case ColumnClass.Text when column.TypeName == "bpchar":
+                return (NpgsqlDbType.Char, Array.ConvertAll(values, v => ToText(column, v)));
             case ColumnClass.Text or ColumnClass.TextByCast:
                 return (NpgsqlDbType.Text, Array.ConvertAll(values, v => ToText(column, v)));
             // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
@@ -172,19 +262,63 @@ internal static class FilterSql
             _ => null,
         };
 
-    /// <summary>A double becomes the shortest decimal that names it: 0.1 is 0.1 and not 0.1000000000000000055.</summary>
+    /// <summary>A float that the value does not leave as infinity or 0 by itself.</summary>
+    private static float? ToFloat(object value) =>
+        ToDouble(value) is { } number
+        && (float)number is var single
+        && (double.IsFinite(number) == float.IsFinite(single))
+        && (number == 0 || single != 0)
+            ? single
+            : null;
+
+    /// <summary>
+    /// The same number as a decimal, or null. A double becomes the shortest decimal that names it: 0.1 is 0.1 and not
+    /// 0.1000000000000000055. A decimal has 28 digits, and would round more without a word: 1e-30 would be 0.
+    /// </summary>
     private static decimal? ToDecimal(object value) =>
         value switch
         {
             long whole => whole,
             int whole => whole,
-            double number => Parse(number.ToString("R", CultureInfo.InvariantCulture)),
-            string text => Parse(text),
+            double number => Exact(number.ToString("R", CultureInfo.InvariantCulture)),
+            string text => Exact(text),
             _ => null,
         };
 
-    private static decimal? Parse(string text) =>
-        decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
+    private static decimal? Exact(string text) =>
+        decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+        && Digits(text) is { } wanted
+        && Digits(number.ToString(CultureInfo.InvariantCulture)) == wanted
+            ? number
+            : null;
+
+    /// <summary>The digits without zeros around them and the power of ten of the last one: 1.50e2 is (15, 1).</summary>
+    private static (bool Negative, string Digits, int Power)? Digits(string text)
+    {
+        if (NumberForm().Match(text) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        var fraction = match.Groups["f"].Value;
+        var digits = (match.Groups["i"].Value + fraction).TrimStart('0');
+        if (
+            !int.TryParse(
+                match.Groups["e"].Success ? match.Groups["e"].Value : "0",
+                NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture,
+                out var power
+            )
+        )
+        {
+            return null;
+        }
+
+        var trimmed = digits.TrimEnd('0');
+        return trimmed.Length == 0
+            ? (false, "", 0)
+            : (match.Groups["s"].Value == "-", trimmed, power - fraction.Length + digits.Length - trimmed.Length);
+    }
 
     private static int? ToDate(object value)
     {
@@ -234,13 +368,6 @@ internal static class FilterSql
 
     private static MapvoltException DoesNotFit(ColumnInfo column, object value)
     {
-        var text = System.Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-        var cut = text.Length > 40 && char.IsHighSurrogate(text[39]) ? 39 : 40;
-        // The message goes into XML, which cannot carry control characters or a broken pair.
-        var shown =
-            !IsText(text) || text.Any(char.IsControl) ? "given"
-            : text.Length <= 40 ? text
-            : string.Concat(text.AsSpan(0, cut), "...");
         var hint = column.Class switch
         {
             ColumnClass.Text or ColumnClass.TextByCast => ". Write the value in quotes",
@@ -251,10 +378,26 @@ internal static class FilterSql
             _ => "",
         };
         return Wrong(
-            $"the value {shown} does not fit column {column.Name}, which has the type {column.TypeName}{hint}"
+            $"the value {Shown(value)} does not fit column {column.Name}, which has the type {column.TypeName}{hint}"
         );
+    }
+
+    /// <summary>The message goes into XML, which cannot carry control characters or a broken pair.</summary>
+    private static string Shown(object value)
+    {
+        var text = System.Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        var cut = text.Length > 40 && char.IsHighSurrogate(text[39]) ? 39 : 40;
+        return !IsText(text) || text.Any(char.IsControl) ? "given"
+            : text.Length <= 40 ? text
+            : string.Concat(text.AsSpan(0, cut), "...");
     }
 
     private static MapvoltException Wrong(string text) =>
         new(ErrorKind.InvalidParameter, $"A condition is not valid: {text}.");
+
+    [GeneratedRegex(
+        @"^(?<s>[+-]?)(?<i>[0-9]*)(?:\.(?<f>[0-9]*))?(?:[eE](?<e>[+-]?[0-9]+))?$",
+        RegexOptions.CultureInvariant
+    )]
+    private static partial Regex NumberForm();
 }

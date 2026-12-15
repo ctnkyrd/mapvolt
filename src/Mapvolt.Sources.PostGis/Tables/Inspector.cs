@@ -171,14 +171,20 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
     }
 
+    /// <summary>A box needs the geometry, which is always read. A new kind of condition must be added here.</summary>
     private static IEnumerable<string> ColumnsOf(RowFilter? filter) =>
         filter switch
         {
-            AllOf { Items.IsDefaultOrEmpty: false } all => all.Items.SelectMany(ColumnsOf),
+            null => [],
+            AllOf all => all.Items.IsDefault ? [] : all.Items.SelectMany(ColumnsOf),
+            Or any => any.Items.IsDefault ? [] : any.Items.SelectMany(ColumnsOf),
+            Not not => ColumnsOf(not.Item),
             Compare compare => [compare.Column],
             AnyOf any => [any.Column],
             IsNull isNull => [isNull.Column],
-            _ => [],
+            Like like => [like.Column],
+            InBox => [],
+            _ => throw new NotSupportedException($"The columns of a {filter.GetType().Name} are not known."),
         };
 
     private static async Task<int> FindSridAsync(Catalog catalog, LayerDefinition layer, TableInfo table)
