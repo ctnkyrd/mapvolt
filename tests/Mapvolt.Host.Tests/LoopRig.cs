@@ -73,7 +73,17 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     public StringWriter Errors { get; }
     public SnapshotLoader Loader { get; }
     public bool Stopped => _life.ApplicationStopping.IsCancellationRequested;
-    public string[] Lines => _log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// The lines of the log, without the line of the public layers that every load writes. The tests of the loop count
+    /// the lines of rounds; <see cref="LoadLinesTests"/> test the lines of a load.
+    /// </summary>
+    public string[] Lines =>
+        [
+            .. _log.ToString()
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Where(l => !l.Contains(": Public layers: ", StringComparison.Ordinal)),
+        ];
     public int Asked => _asked.Count;
     public string[] Drawn => [.. State.Current!.InOrder.Select(l => l.Definition.Name)];
     public string[] Off => [.. State.Current!.Unavailable.Select(l => l.Definition.Name)];
