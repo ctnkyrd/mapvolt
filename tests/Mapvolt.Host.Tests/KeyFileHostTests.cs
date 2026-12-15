@@ -3,90 +3,59 @@ using System.Diagnostics;
 namespace Mapvolt.Host.Tests;
 
 /// <summary>
-/// Design of authentication, section 4: the first snapshot waits for the first result of the file of keys, at most
-/// 10 s. A named pipe without a writer is a read that hangs, as on a network file system that does not answer.
+/// A path of keys that is no regular file, such as a named pipe, is refused at once and
+/// never holds the start. The wait of the first snapshot for the first result is tested with the loader
+/// (<see cref="KeyFileHardeningTests"/>), because no regular file can make a read hang.
 /// </summary>
 public sealed class KeyFileHostTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("mapvolt-keys-host-").FullName;
 
-    private string Pipe()
+    /// <summary>A named pipe without a writer: opening it to read waits until a writer comes.</summary>
+    internal static string Pipe(string folder)
     {
-        var pipe = Path.Combine(_folder, "keys");
+        var pipe = Path.Combine(folder, "keys");
         using var make = Process.Start("mkfifo", [pipe]);
         make.WaitForExit();
         Assert.Equal(0, make.ExitCode);
         return pipe;
     }
 
-    private static async Task<long> ReadyAfterAsync(HostProcess host, TimeSpan limit, CancellationToken ct)
+    /// <summary>Lets a reader that waits on the pipe go, so that no thread of the tests stays behind.</summary>
+    internal static void Release(string pipe) =>
+        Task.Run(() => new FileStream(pipe, FileMode.Open, FileAccess.Write).Dispose()).Wait(TimeSpan.FromSeconds(2));
+
+    private static async Task<string> StatusAsync(HostProcess host, CancellationToken ct)
     {
+        using var answer = await host.Client.GetAsync("/health/ready", ct);
+        Assert.Equal(200, (int)answer.StatusCode);
+        return await answer.Content.ReadAsStringAsync(ct);
+    }
+
+    [Fact]
+    public async Task A_named_pipe_is_refused_at_once_and_a_file_that_replaces_it_brings_the_server_back_to_ready()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Named pipes as on Unix.");
+        var ct = TestContext.Current.CancellationToken;
+        var pipe = Pipe(_folder);
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < limit)
+        await using var host = await HostProcess.StartAsync(
+            "version: 1\n",
+            new Dictionary<string, string> { [KeyFile.Variable] = pipe }
+        );
+        // The host process ends with the test, and with it a read that might still wait on the pipe.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(9), $"The start waited {clock.Elapsed} for the pipe.");
+        Assert.Equal("{\"status\":\"degraded\"}", await StatusAsync(host, ct));
+
+        var file = Path.Combine(_folder, "keys.new");
+        await File.WriteAllTextAsync(file, KeyRig.Content(), ct);
+        File.Move(file, pipe, overwrite: true);
+        clock.Restart();
+        while (await StatusAsync(host, ct) != "{\"status\":\"ready\"}")
         {
-            using var answer = await host.Client.GetAsync("/health/ready", ct);
-            if (answer.IsSuccessStatusCode)
-            {
-                return clock.ElapsedMilliseconds;
-            }
-            Assert.Equal(503, (int)answer.StatusCode);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), "Not ready 3 s after a file replaced the pipe.");
             await Task.Delay(20, ct);
         }
-        return -1;
-    }
-
-    [Fact]
-    public async Task The_server_answers_503_until_the_first_result_and_is_ready_right_after_it()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Named pipes as on Unix.");
-        var ct = TestContext.Current.CancellationToken;
-        var pipe = Pipe();
-        var content = Path.Combine(_folder, "content");
-        await File.WriteAllTextAsync(content, KeyRig.Content(), ct);
-        await using var host = await HostProcess.StartAsync(
-            "version: 1\n",
-            new Dictionary<string, string> { [KeyFile.Variable] = pipe },
-            untilReady: false
-        );
-
-        Assert.Equal(-1, await ReadyAfterAsync(host, TimeSpan.FromSeconds(1), ct));
-
-        // A writer gives the content to each read from now on.
-        using var writer = Process.Start(
-            "/bin/sh",
-            ["-c", "while :; do cat \"$1\" > \"$2\"; done", "sh", content, pipe]
-        );
-        try
-        {
-            var after = await ReadyAfterAsync(host, TimeSpan.FromSeconds(3), ct);
-            Assert.True(after >= 0, $"Not ready 3 s after the file could be read. Output:\n{host.Output}");
-        }
-        finally
-        {
-            writer.Kill(entireProcessTree: true);
-            await writer.WaitForExitAsync(ct);
-        }
-    }
-
-    [Fact]
-    public async Task A_read_that_hangs_holds_the_start_for_10_s_at_most()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Named pipes as on Unix.");
-        var ct = TestContext.Current.CancellationToken;
-        var clock = Stopwatch.StartNew();
-        await using var host = await HostProcess.StartAsync(
-            "version: 1\n",
-            new Dictionary<string, string> { [KeyFile.Variable] = Pipe() },
-            untilReady: false
-        );
-
-        var after = await ReadyAfterAsync(host, TimeSpan.FromSeconds(14) - clock.Elapsed, ct);
-
-        Assert.True(after >= 0, $"Not ready 14 s after the start. Output:\n{host.Output}");
-        Assert.True(
-            clock.Elapsed > TimeSpan.FromSeconds(9),
-            $"Ready after {clock.Elapsed}, before the result or 10 s."
-        );
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
