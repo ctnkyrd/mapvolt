@@ -56,13 +56,19 @@ public sealed class FeatureReader
         IFeatureWriter writer,
         LimitSettings limits,
         CancellationToken ct
-    ) =>
-        WithinAsync(
+    )
+    {
+        // One row more is asked for, so the largest number has no page.
+        ArgumentOutOfRangeException.ThrowIfNegative(request.Count);
+        ArgumentOutOfRangeException.ThrowIfEqual(request.Count, int.MaxValue);
+        ArgumentOutOfRangeException.ThrowIfNegative(request.StartIndex);
+        return WithinAsync(
             limits.Deadline,
             Texts.PageDeadline,
             (clock, both) => ReadPageAsync(request, writer, clock, both),
             ct
         );
+    }
 
     /// <summary>The number of features. Exact or an error, never an estimate.</summary>
     public ValueTask<long> CountAsync(
@@ -89,8 +95,9 @@ public sealed class FeatureReader
         );
 
     /// <summary>
-    /// The client comes first: if it has left, nobody wants to know what failed meanwhile. A cancellation by the
-    /// deadline gets its own text. All other errors stay as they are.
+    /// The client comes first: if it has left, nobody wants to know what failed meanwhile. After the deadline every
+    /// error but those written for the client gets the text of the deadline, as for maps. A cancellation that nobody
+    /// asked for is an error of the part that made it. All other errors stay as they are.
     /// </summary>
     private static async ValueTask<T> WithinAsync<T>(
         TimeSpan limit,
@@ -109,11 +116,20 @@ public sealed class FeatureReader
         {
             throw new OperationCanceledException(ct);
         }
-        catch (OperationCanceledException e) when (deadline.IsCancellationRequested)
+        catch (Exception e)
+            when (deadline.IsCancellationRequested && e is not (MapvoltException or UnwritableFeatureException))
         {
             var error = late(limit);
-            error.Data["cause"] = e.Data["cause"];
-            throw error;
+            if (e is OperationCanceledException)
+            {
+                error.Data["cause"] = e.Data["cause"];
+                throw error;
+            }
+            throw new MapvoltException(error.Kind, error.Message, e); // for the log
+        }
+        catch (OperationCanceledException e)
+        {
+            throw new InvalidOperationException("A part of the request was cancelled, but nobody asked for it.", e);
         }
     }
 
@@ -158,7 +174,7 @@ public sealed class FeatureReader
         // The number of rows that came: one more than the page may have, if there are more.
         async Task<int> WriteRowsAsync()
         {
-            var most = checked(request.Count + 1);
+            var most = request.Count + 1;
             var source = _sources.Get(request.Layer.Definition.Source);
             var query = new LayerQuery(
                 request.Layer,
@@ -172,24 +188,26 @@ public sealed class FeatureReader
                 [.. request.Layer.Facts.Key, .. request.Columns]
             );
             var (rows, sequence, isComplete) = (0, 0, false);
-            await foreach (var chunk in source.ReadAsync([query], memory, ct).ConfigureAwait(false))
-            {
-                using (chunk)
-                {
-                    if (isComplete || chunk.Layer != 0 || chunk.Sequence != sequence++ || chunk.Count > most - rows)
+            await ForEachAsync(
+                    source.ReadAsync([query], memory, ct),
+                    async chunk =>
                     {
-                        throw new InvalidOperationException("The source returned a chunk that nobody asked for.");
-                    }
-                    isComplete = chunk.IsLast;
-                    var count = Math.Min(chunk.Count, request.Count - rows);
-                    rows += chunk.Count;
-                    if (count > 0)
-                    {
-                        using var slot = await RentSlotAsync().ConfigureAwait(false);
-                        Write(source, chunk, count, slot);
-                    }
-                }
-            }
+                        if (isComplete || chunk.Layer != 0 || chunk.Sequence != sequence++ || chunk.Count > most - rows)
+                        {
+                            throw new InvalidOperationException("The source returned a chunk that nobody asked for.");
+                        }
+                        isComplete = chunk.IsLast;
+                        var count = Math.Min(chunk.Count, request.Count - rows);
+                        rows += chunk.Count;
+                        if (count > 0)
+                        {
+                            using var slot = await RentSlotAsync().ConfigureAwait(false);
+                            Write(source, chunk, count, slot);
+                        }
+                    },
+                    ct
+                )
+                .ConfigureAwait(false);
             return isComplete
                 ? rows
                 : throw new InvalidOperationException("The source ended before the last chunk of the page.");
@@ -209,13 +227,13 @@ public sealed class FeatureReader
         {
             var decoded = source.Decode(chunk, memory);
             using var shapes = decoded.Batch;
-            if (decoded is { SkippedRows: > 0, FirstSkipped: < 0 })
-            {
-                throw new InvalidOperationException("The source skipped a row and did not say which.");
-            }
             if (decoded.FirstSkipped >= 0 && decoded.FirstSkipped < count)
             {
                 throw Unwritable(request.Layer, chunk, decoded.FirstSkipped, hasNoPlace: false);
+            }
+            if (!HasEveryRow(shapes.SourceRow, count))
+            {
+                throw new InvalidOperationException("The decoder lost a row and did not say which.");
             }
             if (request.Layer.Facts.Crs.Id == request.Crs.Id)
             {
@@ -233,6 +251,25 @@ public sealed class FeatureReader
             }
             writer.WriteBatch(chunk, count, shapes, xy, bytes);
         }
+    }
+
+    /// <summary>
+    /// What the writer relies on: every row before <paramref name="count"/> has a shape, perhaps <c>Empty</c> for
+    /// NULL, and shapes come in the order of their rows. Later rows may be missing: they are not written.
+    /// </summary>
+    private static bool HasEveryRow(ReadOnlySpan<int> rows, int count)
+    {
+        var (last, next) = (0, 0); // next: the first row that has no shape yet
+        foreach (var row in rows)
+        {
+            if (row < last || (row > next && row < count))
+            {
+                return false;
+            }
+            next += row == next ? 1 : 0;
+            last = row;
+        }
+        return next >= count;
     }
 
     private static int RowOf(GeometryBatch shapes, int vertex)
@@ -261,23 +298,60 @@ public sealed class FeatureReader
         var source = _sources.Get(layer.Definition.Source);
         var query = new LayerQuery(layer, QueryPurpose.Count, box, filter, Style: null, 0, 0, Page: null);
         long? number = null;
-        await foreach (var chunk in source.ReadAsync([query], memory, ct).ConfigureAwait(false))
-        {
-            using (chunk)
-            {
-                if (
-                    number is not null
-                    || chunk is not { Layer: 0, Sequence: 0, Count: 1, IsLast: true }
-                    || !chunk.TryValue(0, 0, out var text)
-                    || !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
-                )
+        await ForEachAsync(
+                source.ReadAsync([query], memory, ct),
+                chunk =>
                 {
-                    throw new InvalidOperationException("The source returned something else than one number.");
-                }
-                number = value;
+                    if (
+                        number is not null
+                        || chunk is not { Layer: 0, Sequence: 0, Count: 1, IsLast: true }
+                        || !chunk.TryValue(0, 0, out var text)
+                        || !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+                    )
+                    {
+                        throw new InvalidOperationException("The source returned something else than one number.");
+                    }
+                    number = value;
+                    return Task.CompletedTask;
+                },
+                ct
+            )
+            .ConfigureAwait(false);
+        return number ?? throw new InvalidOperationException("The source returned no number.");
+    }
+
+    /// <summary>
+    /// Each chunk is disposed after its work. If the work or the source fails, an error while the query closes does not
+    /// replace that error.
+    /// </summary>
+    private static async Task ForEachAsync(
+        IAsyncEnumerable<RawChunk> source,
+        Func<RawChunk, Task> work,
+        CancellationToken ct
+    )
+    {
+        var chunks = source.GetAsyncEnumerator(ct);
+        try
+        {
+            while (await chunks.MoveNextAsync().ConfigureAwait(false))
+            {
+                using var chunk = chunks.Current;
+                await work(chunk).ConfigureAwait(false);
             }
         }
-        return number ?? throw new InvalidOperationException("The source returned no number.");
+        catch
+        {
+            try
+            {
+                await chunks.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The first error is the reason. The query is closed or broken either way.
+            }
+            throw;
+        }
+        await chunks.DisposeAsync().ConfigureAwait(false);
     }
 
     private async Task<Box?> TransformAsync(
