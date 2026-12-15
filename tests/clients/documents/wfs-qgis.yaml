@@ -1,0 +1,11 @@
+# The layers of the QGIS WFS test (docker/qgis-wfs.mjs). The tables are made by the test in the schema mapvolt_qgis
+# and dropped again. The page size is the default, 10,000 features, so that 50,000 points come in 5 pages.
+version: 1
+server:
+  title: WFS QGIS tests
+sources:
+  seed: { type: postgis, connection: "env:MAPVOLT_TEST_DB" }
+
+layers:
+  points: { title: Points, source: seed, table: mapvolt_qgis.points }  # 50,000 points, key id, a text column "category"
+  odd: { title: Odd columns, source: seed, table: mapvolt_qgis.odd }   # interval, bytea, numeric, name, "1 bad name"

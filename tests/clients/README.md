@@ -84,6 +84,18 @@ container `mapvolt-testdb` (`MAPVOLT_TEST_DB_CONTAINER` names another). The serv
   `FILTER` by hand. OWSLib calls a polygon layer "3D Polygon" and does not know the geometry of a line layer
   (`gml:CurvePropertyType`).
 
+**QGIS** (`docker/qgis-wfs.mjs`, `docker/qgis_wfs.py`, by hand only, x86-64 image, never pulled by the script). The test
+makes the schema `mapvolt_qgis` in the test database and drops it again.
+
+- 50,000 points are read in 5 pages of 10,000 (QGIS asks once more after the last full page and gets an empty one), every
+  key once. Then a categorized style with one category off: QGIS 3.44 does not send the filter of a style by itself
+  (QGIS 4 does), so the test sets `renderer.filter()` as the filter of the layer, as QGIS writes it, and compares the rows
+  with what PostgreSQL counts for the same categories.
+- A table with `interval`, `bytea`, `numeric`, `name` and a column called `1 bad name` keeps its six fields. QGIS shows the
+  last one as `_x0031__x0020_bad_x0020_name`, the name that the schema has.
+- With the database away (a server whose source is a closed port) the layer is invalid and `layer.error()` is empty. Our
+  text is only in the Log Messages panel, under the tag WFS.
+
 ### What the seam tests expect
 
 `seams.spec.mjs` asserts the target of the specification: a picture and the tiles of the same area differ by at
@@ -126,6 +138,7 @@ for x86-64 only, so they run emulated on an ARM machine (slow to start, but a ru
 ```
 node docker/gdal.mjs [--record]                   # GDAL WMS driver: Capabilities, a picture, pixels, errors
 node docker/gdal-wfs.mjs                          # GDAL WFS driver: ogr2ogr of three layers to GeoPackage, -spat, -t_srs
+node docker/qgis-wfs.mjs                          # QGIS as a WFS client: 50,000 points, a filter, odd columns, a database that is away
 node docker/qgis.mjs [--record]                   # QGIS through PyQGIS without a screen: the same, and its message log
 node docker/ogc.mjs --suite wms13 --out <folder>  # CITE test suite, WMS 1.3.0
 node docker/ogc.mjs --suite wms11 --out <folder>  # CITE test suite, WMS 1.1.1
@@ -178,5 +191,5 @@ change of what the client sends.
   a person and the data set of the suite.
 - **ArcGIS Earth and ArcGIS Pro.** By hand, before a release. The ArcGIS Maps SDK for JavaScript is not open
   source and is not used here.
-- **QGIS as a WFS client.** Not in this folder yet.
+- **QGIS as a WFS client on the desktop.** `docker/qgis-wfs.mjs` runs PyQGIS without a screen. The panels, the identify tool and the attribute table are not run.
 - **Other browsers.** Only Chromium. Firefox and Safari are not run.
