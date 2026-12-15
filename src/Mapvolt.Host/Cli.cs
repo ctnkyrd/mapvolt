@@ -4,9 +4,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Mapvolt.Host;
 
-/// <summary>The program: the commands and their exit codes. 0 done, 1 the server cannot run, 2 wrong use.</summary>
+/// <summary>The program: the commands and their exit codes. 0 done, 1 the server cannot run, 64 wrong use.</summary>
 internal static class Cli
 {
+    /// <summary>EX_USAGE: a typo is not the "valid with warnings" of <c>plan</c>, which will be 2.</summary>
+    public const int WrongUse = 64;
+
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error)
     {
         CommandLine line;
@@ -17,7 +20,7 @@ internal static class Cli
         catch (ArgumentException wrong)
         {
             await error.WriteLineAsync($"mapvolt: {wrong.Message}");
-            return 2;
+            return WrongUse;
         }
 
         switch (line.Command)
