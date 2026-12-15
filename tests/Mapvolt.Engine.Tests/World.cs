@@ -4,13 +4,32 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 using Mapvolt.Core;
 using Mapvolt.Render;
 
 namespace Mapvolt.Engine.Tests;
 
 /// <summary>One row of a fake table, in table units. One polygon ring, one line or one point.</summary>
-internal sealed record Row(UInt128 Key, int Rule, GeometryKind Kind, params double[] Xy);
+internal sealed record Row(UInt128 Key, int Rule, GeometryKind Kind, params double[] Xy)
+{
+    /// <summary>Only for pages and counts: the values in the order of the query, so the key comes first.</summary>
+    public string?[] Values
+    {
+        init => Texts = [.. value.Select(text => text is null ? null : Encoding.UTF8.GetBytes(text))];
+    }
+
+    public byte[]?[] Texts { get; private init; } = [];
+
+    /// <summary>Only for pages: several shapes, whose vertices follow each other in <see cref="Xy"/>.</summary>
+    public Shape[]? Shapes { get; init; }
+
+    /// <summary>Only for pages: the decoder skips this row.</summary>
+    public bool IsSurface { get; init; }
+}
+
+/// <param name="Parts">For each part the number of vertices of its rings.</param>
+internal sealed record Shape(GeometryKind Kind, int[][] Parts);
 
 /// <summary>
 /// A source without a database. It takes its blocks from the lease as the real one does, and counts what is open.
@@ -36,6 +55,15 @@ internal sealed class FakeSource : IVectorSource
 
     /// <summary>Ends without the last chunk of each layer.</summary>
     public bool LosesLastChunk { get; set; }
+
+    /// <summary>Pages only: gives all rows, whatever the query asks for.</summary>
+    public bool IgnoresPage { get; set; }
+
+    /// <summary>The last chunk has no rows.</summary>
+    public bool EndsEmpty { get; set; }
+
+    /// <summary>Changes the layer and the number of a chunk.</summary>
+    public Func<(int Layer, int Sequence), (int Layer, int Sequence)> Forge { get; set; } = chunk => chunk;
 
     public int OpenQueries => _open;
 
@@ -63,8 +91,13 @@ internal sealed class FakeSource : IVectorSource
             {
                 Queries.Enqueue(queries[layer]);
                 var rows = _tables[queries[layer].Layer.Definition.Table];
+                if (queries[layer].Page is { } page && !IgnoresPage)
+                {
+                    rows = [.. rows.Skip((int)page.StartIndex).Take(page.Count)];
+                }
                 var sequence = 0;
-                for (var first = 0; first == 0 || first < rows.Count; first += ChunkRows)
+                var end = rows.Count + (EndsEmpty ? 1 : 0);
+                for (var first = 0; first == 0 || first < end; first += ChunkRows)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (BeforeChunk is { } wait)
@@ -72,7 +105,7 @@ internal sealed class FakeSource : IVectorSource
                         await wait(chunks, ct);
                     }
                     var part = rows.Skip(first).Take(ChunkRows).ToArray();
-                    var isLast = first + ChunkRows >= rows.Count;
+                    var isLast = first + ChunkRows >= end;
                     if (isLast && LosesLastChunk)
                     {
                         break;
@@ -83,11 +116,13 @@ internal sealed class FakeSource : IVectorSource
                         await memory.GrowAsync(bytes, ct);
                     }
                     chunks++;
+                    var place = Forge((layer, sequence++));
                     yield return new Chunk(part, memory.Rent(bytes))
                     {
                         Table = queries[layer].Layer.Definition.Table,
-                        Layer = layer,
-                        Sequence = sequence++,
+                        IsPage = queries[layer].Purpose == QueryPurpose.Features,
+                        Layer = place.Layer,
+                        Sequence = place.Sequence,
                         Count = part.Length,
                         IsLast = isLast,
                         Encoding = GeometryEncoding.Wkb,
@@ -105,6 +140,12 @@ internal sealed class FakeSource : IVectorSource
     {
         BeforeDecode?.Invoke();
         var own = (Chunk)chunk;
+        if (own.IsPage)
+        {
+            var surface = Array.FindIndex(own.Rows, row => row.IsSurface);
+            var skipped = own.Rows.Count(row => row.IsSurface);
+            return new DecodeResult(new PageShapes(own, memory), skipped) { FirstSkipped = surface };
+        }
         return new DecodeResult(new Geometry(own, memory), Skips.GetValueOrDefault(own.Table));
     }
 
@@ -124,6 +165,7 @@ internal sealed class FakeSource : IVectorSource
         public Chunk(Row[] rows, INativeBlock data)
         {
             _data = data;
+            Rows = rows;
             _rules = [.. rows.Select(row => row.Rule)];
             _keys = [.. rows.Select(row => row.Key)];
             Kinds = [.. rows.Select(row => row.Kind)];
@@ -137,15 +179,22 @@ internal sealed class FakeSource : IVectorSource
 
         public static int SizeOf(Row row) => row.Xy.Length * 8;
 
+        public Row[] Rows { get; }
         public required string Table { get; init; }
+        public required bool IsPage { get; init; }
         public GeometryKind[] Kinds { get; }
         public override ReadOnlySpan<int> Offsets => _offsets;
         public override ReadOnlySpan<byte> Data => _data.Span;
         public override ReadOnlySpan<int> Rules => _rules;
         public override ReadOnlySpan<UInt128> Keys => _keys;
 
-        public override bool TryValue(int row, int column, out ReadOnlySpan<byte> text) =>
-            throw new ArgumentOutOfRangeException(nameof(column));
+        public override bool TryValue(int row, int column, out ReadOnlySpan<byte> text)
+        {
+            _ = _data.Span; // the texts live as long as the chunk
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, Rows[row].Texts.Length);
+            text = Rows[row].Texts[column];
+            return Rows[row].Texts[column] is not null;
+        }
 
         public override void Dispose() => _data.Dispose();
     }
@@ -186,6 +235,64 @@ internal sealed class FakeSource : IVectorSource
 
         public override void Dispose() => _xy.Dispose();
     }
+
+    /// <summary>Rows with several shapes, and without those that were skipped.</summary>
+    private sealed class PageShapes : GeometryBatch
+    {
+        private readonly List<int> _rows = [];
+        private readonly List<GeometryKind> _kinds = [];
+        private readonly List<int> _parts = [0];
+        private readonly List<int> _rings = [0];
+        private readonly List<int> _vertices = [0];
+        private readonly INativeBlock _xy;
+
+        public PageShapes(Chunk chunk, IMemoryLease memory)
+        {
+            _xy = memory.Rent(chunk.Data.Length);
+            for (var row = 0; row < chunk.Count; row++)
+            {
+                if (chunk.Rows[row].IsSurface)
+                {
+                    continue;
+                }
+                chunk.Rows[row].Xy.CopyTo(MemoryMarshal.Cast<byte, double>(_xy.Span)[(2 * _vertices[^1])..]);
+                Shape[] one =
+                [
+                    new(
+                        chunk.Kinds[row],
+                        [
+                            [chunk.Rows[row].Xy.Length / 2],
+                        ]
+                    ),
+                ];
+                foreach (var shape in chunk.Rows[row].Shapes ?? one)
+                {
+                    _rows.Add(row);
+                    _kinds.Add(shape.Kind);
+                    foreach (var part in shape.Parts)
+                    {
+                        foreach (var ring in part)
+                        {
+                            _vertices.Add(_vertices[^1] + ring);
+                        }
+                        _rings.Add(_vertices.Count - 1);
+                    }
+                    _parts.Add(_rings.Count - 1);
+                }
+            }
+        }
+
+        public override int FeatureCount => _kinds.Count;
+        public override ReadOnlySpan<int> SourceRow => CollectionsMarshal.AsSpan(_rows);
+        public override ReadOnlySpan<GeometryKind> Kinds => CollectionsMarshal.AsSpan(_kinds);
+        public override ReadOnlySpan<int> Rules => new int[_kinds.Count];
+        public override ReadOnlySpan<int> FirstPart => CollectionsMarshal.AsSpan(_parts);
+        public override ReadOnlySpan<int> FirstRing => CollectionsMarshal.AsSpan(_rings);
+        public override ReadOnlySpan<int> FirstVertex => CollectionsMarshal.AsSpan(_vertices);
+        public override ReadOnlySpan<double> Xy => MemoryMarshal.Cast<byte, double>(_xy.Span);
+
+        public override void Dispose() => _xy.Dispose();
+    }
 }
 
 /// <summary>Metres to pixels, rounded to 1/256 pixel. "FAKE:deg" is a CRS with 100,000 m per unit.</summary>
@@ -196,16 +303,32 @@ internal sealed class FakeProjection : IProjection
     public static readonly Crs Metres = new("EPSG:3857", false, false, 1, new Box(-World, -World, World, World));
     public static readonly Crs Degrees = new("FAKE:deg", false, true, 111_319, new Box(-200, -200, 200, 200));
 
+    /// <summary>Runs before each call for a page.</summary>
+    public Action<ICpuSlot>? OnTransform { get; set; }
+
+    /// <summary>The vertices that fail, in the numbers they come in.</summary>
+    public Func<double, double, bool>? HasNoPlace { get; set; }
+
     public Crs Resolve(string id) => id == Metres.Id ? Metres : Degrees;
 
     public int Transform(ICpuSlot slot, Crs from, Crs to, Span<double> xy)
     {
         Assert.NotNull(slot);
+        OnTransform?.Invoke(slot);
+        var failed = -1;
+        for (var i = 0; HasNoPlace is { } isLost && i < xy.Length; i += 2)
+        {
+            if (isLost(xy[i], xy[i + 1]))
+            {
+                xy[i] = xy[i + 1] = double.PositiveInfinity; // as the real one, which goes on as well
+                failed = failed < 0 ? i / 2 : failed;
+            }
+        }
         foreach (ref var value in xy)
         {
             value = from.Id == Metres.Id ? value / 100_000 : value * 100_000;
         }
-        return -1;
+        return failed;
     }
 
     public Box? TransformBounds(ICpuSlot slot, Crs from, Crs to, Box box)
@@ -307,7 +430,7 @@ internal sealed class World : IVectorSources, IDisposable
         Budget = new MemoryBudget(container);
         Renderer = new MapRenderer(
             this,
-            new FakeProjection(),
+            Projection,
             rasterizer ?? new SkiaRasterizer(),
             encoder ?? new RawEncoder(),
             Budget,
@@ -319,6 +442,7 @@ internal sealed class World : IVectorSources, IDisposable
     public CpuSlots Slots { get; }
     public MemoryBudget Budget { get; }
     public MapRenderer Renderer { get; }
+    public FakeProjection Projection { get; } = new();
 
     public LimitSettings Limits { get; set; } = new(TimeSpan.FromSeconds(20), 2_000_000, 128L << 20, 10_000, null);
 
@@ -413,6 +537,7 @@ internal sealed class World : IVectorSources, IDisposable
     {
         Assert.Equal(0, Budget.BytesInUse);
         Assert.Equal(0, Budget.BytesHeld(MemoryShare.Maps));
+        Assert.Equal(0, Budget.BytesHeld(MemoryShare.Features));
         Assert.All(Enum.GetValues<BookingKind>(), kind => Assert.Equal(0, Budget.Load.Booked(kind)));
         Assert.Equal(0, Budget.LostBlocks);
         Assert.Equal(0, Slots.InUse);
