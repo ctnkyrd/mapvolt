@@ -20,8 +20,8 @@ internal static class Health
         routes
             .MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
             {
-                // While clients exist the state alone is shown: names and counts of sources and layers go to the log.
-                var onlyState = state.Current?.Clients.Count > 0;
+                // While clients exist, or may exist (no snapshot yet and a file of keys), the state alone is shown: names and counts of sources and layers go to the log.
+                var onlyState = state.Current is null ? state.Keys is not null : state.Current.Clients.Count > 0;
                 return Send(
                     context,
                     state.IsReady ? 200 : 503,

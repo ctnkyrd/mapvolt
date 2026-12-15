@@ -74,8 +74,8 @@ internal static class Cli
             {
                 // Mostly an address that is taken. Whatever the text holds went through the log filter before.
                 await error.WriteLineAsync(
-                    KeyMask.Of(
-                        secrets.Clean(
+                    secrets.Clean(
+                        KeyMask.Of(
                             $"mapvolt: the server cannot run: {failure.Message} Change --listen if the address is taken."
                         )
                     )

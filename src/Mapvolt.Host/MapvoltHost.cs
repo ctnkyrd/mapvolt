@@ -204,6 +204,7 @@ public static class MapvoltHost
         app.Use(next => Cors.Wrap(next, () => state.Current?.Server ?? document.Server));
         var access = new AccessStep(state, app.Services.GetRequiredService<ILogger<AccessStep>>());
         app.Use(access.Wrap);
+        app.Lifetime.ApplicationStopping.Register(access.Stop);
         Health.Map(app, state);
         StartPage.Map(app, state, Version);
         app.MapWms(
