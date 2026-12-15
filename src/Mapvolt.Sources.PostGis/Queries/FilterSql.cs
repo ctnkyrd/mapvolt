@@ -124,7 +124,7 @@ internal static class FilterSql
             case ColumnClass.Boolean:
                 return (NpgsqlDbType.Boolean, All<bool>(column, values, v => v as bool?));
             case ColumnClass.Text or ColumnClass.TextByCast:
-                return (NpgsqlDbType.Text, Array.ConvertAll(values, v => v as string ?? throw DoesNotFit(column, v)));
+                return (NpgsqlDbType.Text, Array.ConvertAll(values, v => ToText(column, v)));
             // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
             // the first and the last value of .NET as -infinity and infinity.
             case ColumnClass.Date:
@@ -233,10 +233,36 @@ internal static class FilterSql
         return rest > 5 || (rest == 5 && micros % 2 != 0) ? micros + 1 : micros;
     }
 
+    /// <summary>PostgreSQL holds no U+0000, and half of a UTF-16 pair is no letter at all.</summary>
+    private static string ToText(ColumnInfo column, object value) =>
+        value is not string text ? throw DoesNotFit(column, value)
+        : IsText(text) ? text
+        : throw Wrong(
+            $"a text for column {column.Name} contains U+0000 or half of a UTF-16 pair, which no text can hold"
+        );
+
+    private static bool IsText(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\0' || (char.IsSurrogate(text[i]) && !char.IsSurrogatePair(text, i++)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static MapvoltException DoesNotFit(ColumnInfo column, object value)
     {
         var text = System.Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-        var shown = text.Length <= 40 ? text : string.Concat(text.AsSpan(0, 40), "...");
+        var cut = text.Length > 40 && char.IsHighSurrogate(text[39]) ? 39 : 40;
+        // The message goes into XML, which cannot carry control characters or a broken pair.
+        var shown =
+            !IsText(text) || text.Any(char.IsControl) ? "given"
+            : text.Length <= 40 ? text
+            : string.Concat(text.AsSpan(0, cut), "...");
         var hint =
             column.Class is ColumnClass.Text or ColumnClass.TextByCast ? ". Write the value in quotes"
             : column.Class == ColumnClass.Date ? ". Write it as 2026-12-31"
