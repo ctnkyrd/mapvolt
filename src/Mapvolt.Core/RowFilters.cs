@@ -36,5 +36,5 @@ public sealed record Not(RowFilter Item) : RowFilter;
 /// <summary>% is any text, _ is one character, \ takes the meaning from the character behind it.</summary>
 public sealed record Like(string Column, string Pattern, bool MatchCase) : RowFilter;
 
-/// <summary>The box of the geometry touches this one. Table units, east first.</summary>
+/// <summary>The geometry itself, not only its box, has a point in this box or on its edge. Table units, east first.</summary>
 public sealed record InBox(Box Box) : RowFilter;
