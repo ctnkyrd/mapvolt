@@ -48,20 +48,20 @@ internal static partial class FilterSql
                 sql.Add(")");
                 break;
             case Compare compare:
-                AppendCompare(sql, compare, Column(table, compare.Column, asked));
+                AppendCompare(sql, compare, Column(table, compare.Column, asked), asked);
                 break;
             case AnyOf { Values.IsDefaultOrEmpty: true } any:
                 Column(table, any.Column, asked);
                 sql.Add("false");
                 break;
             case AnyOf any:
-                AppendAnyOf(sql, any, Column(table, any.Column, asked));
+                AppendAnyOf(sql, any, Column(table, any.Column, asked), asked);
                 break;
             case IsNull isNull:
                 sql.Add(SqlName.Quote(AnyColumn(table, isNull.Column, asked).Name)).Add(" IS NULL");
                 break;
             case Like like:
-                AppendLike(sql, like, AnyColumn(table, like.Column, asked));
+                AppendLike(sql, like, AnyColumn(table, like.Column, asked), asked);
                 break;
             case InBox inBox:
                 MapQuery.AppendShapeInBox(sql, table, inBox.Box);
@@ -101,12 +101,12 @@ internal static partial class FilterSql
     /// As text, also for char(n), citext, enums and uuid: without the cast char(5) never matches 'abc'. Never lower(),
     /// which knows nothing of the Turkish I.
     /// </summary>
-    private static void AppendLike(SqlText sql, Like like, ColumnInfo column)
+    private static void AppendLike(SqlText sql, Like like, ColumnInfo column, bool asked)
     {
         if (column.Class is not (ColumnClass.Text or ColumnClass.TextByCast or ColumnClass.Uuid))
         {
             throw Wrong(
-                $"column {column.Name} has the type {column.TypeName}, and only text can be compared with Like"
+                $"column {column.Name}{TypeOf(column, asked)} is not text, and only text can be compared with Like"
             );
         }
 
@@ -130,20 +130,20 @@ internal static partial class FilterSql
 
         sql.Add(SqlName.Quote(column.Name))
             .Add(like.MatchCase ? "::text LIKE " : "::text ILIKE ")
-            .Value(ToText(column, like.Pattern), NpgsqlDbType.Text);
+            .Value(ToText(column, like.Pattern, asked), NpgsqlDbType.Text);
     }
 
-    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column)
+    private static void AppendCompare(SqlText sql, Compare compare, ColumnInfo column, bool asked)
     {
         var range = compare.Operator is not (CompareOperator.Equal or CompareOperator.NotEqual);
         if (range && column.Class is (ColumnClass.Boolean or ColumnClass.TextByCast or ColumnClass.Uuid))
         {
             throw Wrong(
-                $"column {column.Name} ({column.TypeName}) has no order, so it can only be equal or not equal, or one of a list"
+                $"column {column.Name}{TypeOf(column, asked)} has no order, so it can only be equal or not equal, or one of a list"
             );
         }
 
-        var (type, values) = Convert(column, [compare.Value]);
+        var (type, values) = Convert(column, [compare.Value], asked);
         sql.Add(Left(column))
             .Add(
                 compare.Operator switch
@@ -160,9 +160,9 @@ internal static partial class FilterSql
             .Value(values.GetValue(0)!, type);
     }
 
-    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column)
+    private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column, bool asked)
     {
-        var (type, values) = Convert(column, [.. any.Values]);
+        var (type, values) = Convert(column, [.. any.Values], asked);
         sql.Add(Left(column)).Add(" = ANY (").Value(values, NpgsqlDbType.Array | type).Add(")");
     }
 
@@ -173,7 +173,11 @@ internal static partial class FilterSql
     {
         var column = AnyColumn(table, name, asked);
         return column.Class is ColumnClass.Other or ColumnClass.Geometry or ColumnClass.Geography
-            ? throw Wrong($"column {name} has the type {column.TypeName}, which cannot be compared. Use a view")
+            ? throw Wrong(
+                asked
+                    ? $"column {name} cannot be compared"
+                    : $"column {name} has the type {column.TypeName}, which cannot be compared. Use a view"
+            )
             : column;
     }
 
@@ -189,53 +193,57 @@ internal static partial class FilterSql
         );
 
     /// <summary>One array for all values, so that a list has a single type.</summary>
-    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values)
+    private static (NpgsqlDbType Type, Array Values) Convert(ColumnInfo column, object[] values, bool asked)
     {
         switch (column.Class)
         {
             case ColumnClass.Integer when values.Any(v => v is double d && !IsWhole(d)):
-                return (NpgsqlDbType.Double, All(column, values, ToDouble));
+                return (NpgsqlDbType.Double, All(column, values, asked, ToDouble));
             case ColumnClass.Integer:
-                return (NpgsqlDbType.Bigint, All(column, values, ToInteger));
+                return (NpgsqlDbType.Bigint, All(column, values, asked, ToInteger));
             case ColumnClass.Real:
-                return (NpgsqlDbType.Real, All(column, values, ToFloat));
+                return (NpgsqlDbType.Real, All(column, values, asked, ToFloat));
             case ColumnClass.Double:
-                return (NpgsqlDbType.Double, All(column, values, ToDouble));
+                return (NpgsqlDbType.Double, All(column, values, asked, ToDouble));
             // Never as a double: PostgreSQL would turn every row into a double, and a row with 1e400, which the filter
             // of the layer may hide, would raise an error. Apply keeps the numbers of the document within a decimal.
             case ColumnClass.Decimal:
-                return (NpgsqlDbType.Numeric, All(column, values, ToDecimal));
+                return (NpgsqlDbType.Numeric, All(column, values, asked, ToDecimal));
             case ColumnClass.Boolean:
-                return (NpgsqlDbType.Boolean, All<bool>(column, values, v => v as bool?));
+                return (NpgsqlDbType.Boolean, All<bool>(column, values, asked, v => v as bool?));
             // As char(n) itself, whose spaces at the end count for nothing: as text, "AB " would differ from 'AB'.
             case ColumnClass.Text when column.TypeName == "bpchar":
-                return (NpgsqlDbType.Char, Array.ConvertAll(values, v => ToText(column, v)));
+                return (NpgsqlDbType.Char, Array.ConvertAll(values, v => ToText(column, v, asked)));
             case ColumnClass.Text or ColumnClass.TextByCast:
-                return (NpgsqlDbType.Text, Array.ConvertAll(values, v => ToText(column, v)));
+                return (NpgsqlDbType.Text, Array.ConvertAll(values, v => ToText(column, v, asked)));
             // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
             // the first and the last value of .NET as -infinity and infinity.
             // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
             // the first and the last value of .NET as -infinity and infinity.
             case ColumnClass.Date:
-                return (NpgsqlDbType.Date, All(column, values, ToDate));
+                return (NpgsqlDbType.Date, All(column, values, asked, ToDate));
             case ColumnClass.Time:
-                return (NpgsqlDbType.Time, All(column, values, ToDay));
+                return (NpgsqlDbType.Time, All(column, values, asked, ToDay));
             case ColumnClass.Timestamp:
-                return (NpgsqlDbType.Timestamp, All(column, values, v => ToTime(v, zoned: false)));
+                return (NpgsqlDbType.Timestamp, All(column, values, asked, v => ToTime(v, zoned: false)));
             case ColumnClass.TimestampWithZone:
-                return (NpgsqlDbType.TimestampTz, All(column, values, v => ToTime(v, zoned: true)));
+                return (NpgsqlDbType.TimestampTz, All(column, values, asked, v => ToTime(v, zoned: true)));
             case ColumnClass.Uuid:
                 return (
                     NpgsqlDbType.Uuid,
-                    All<Guid>(column, values, v => Guid.TryParse(v as string, out var id) ? id : null)
+                    All<Guid>(column, values, asked, v => Guid.TryParse(v as string, out var id) ? id : null)
                 );
             default:
-                throw Wrong($"column {column.Name} has the type {column.TypeName}, which cannot be compared");
+                throw Wrong(
+                    asked
+                        ? $"column {column.Name} cannot be compared"
+                        : $"column {column.Name} has the type {column.TypeName}, which cannot be compared"
+                );
         }
     }
 
-    private static T[] All<T>(ColumnInfo column, object[] values, Func<object, T?> convert)
-        where T : struct => Array.ConvertAll(values, v => convert(v) ?? throw DoesNotFit(column, v));
+    private static T[] All<T>(ColumnInfo column, object[] values, bool asked, Func<object, T?> convert)
+        where T : struct => Array.ConvertAll(values, v => convert(v) ?? throw DoesNotFit(column, v, asked));
 
     private static bool IsWhole(double value) => value == Math.Floor(value) && Math.Abs(value) < 9e18;
 
@@ -344,8 +352,8 @@ internal static partial class FilterSql
         IsoTime.Read(value as string) is { } time && (zoned || time.Offset is null) ? time.Microseconds() : null;
 
     /// <summary>PostgreSQL holds no U+0000, and half of a UTF-16 pair is no letter at all.</summary>
-    private static string ToText(ColumnInfo column, object value) =>
-        value is not string text ? throw DoesNotFit(column, value)
+    private static string ToText(ColumnInfo column, object value, bool asked) =>
+        value is not string text ? throw DoesNotFit(column, value, asked)
         : IsText(text) ? text
         : throw Wrong(
             $"a text for column {column.Name} contains U+0000 or half of a UTF-16 pair, which no text can hold"
@@ -364,7 +372,7 @@ internal static partial class FilterSql
         return true;
     }
 
-    private static MapvoltException DoesNotFit(ColumnInfo column, object value)
+    private static MapvoltException DoesNotFit(ColumnInfo column, object value, bool asked)
     {
         var hint = column.Class switch
         {
@@ -375,10 +383,15 @@ internal static partial class FilterSql
             ColumnClass.Time => ". Write it as 10:30:00",
             _ => "",
         };
-        return Wrong(
-            $"the value {Shown(value)} does not fit column {column.Name}, which has the type {column.TypeName}{hint}"
-        );
+        var type = asked ? "" : $", which has the type {column.TypeName}";
+        return Wrong($"the value {Shown(value)} does not fit column {column.Name}{type}{hint}");
     }
+
+    /// <summary>
+    /// A client is told the column, never a type of the database: the name of an enum or a domain is the operator's,
+    /// and _int4 is PostgreSQL's own. The operator is told, because it helps him.
+    /// </summary>
+    private static string TypeOf(ColumnInfo column, bool asked) => asked ? "" : $" ({column.TypeName})";
 
     /// <summary>The message goes into XML, which cannot carry control characters or a broken pair.</summary>
     private static string Shown(object value)
