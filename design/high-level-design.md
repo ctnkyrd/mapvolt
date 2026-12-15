@@ -34,7 +34,7 @@
 - Overviews for polygon layers, so "zoom to layer" works with 10 million parcels. Lines are drawn live, up to about 1 million roads per map.
 - Predictable refusal under overload, cancellation down to the database, stage timings on every response.
 
-**What v0.1 does not do:** labels, legend, GetFeatureInfo, tiles, cache, cluster, raster. It is released as a technical preview. Authentication, admin UI and MCP are outside this design; section 2 shows where they would attach.
+**What v0.1 does not do:** labels, legend, GetFeatureInfo, tiles, cache, cluster, raster. It is released as a technical preview. Admin UI and MCP are outside this design; section 2 shows where they would attach. Access keys per layer and client came after the design: the specification (sections 1.2 and 1.4) describes them.
 
 ## 2. System context and modules
 
@@ -92,7 +92,7 @@ An architecture test enforces this table; a forbidden reference breaks the build
 
 **The contracts** with all fields, who returns which buffer and what runs on which thread are in [section 3 of the specification](v0.1-specification.md#3-contracts-of-core). Extension is by source code, not by runtime plugin.
 
-**Where the excluded parts would attach:** authentication as ASP.NET middleware plus a row filter in the Engine's planner; the admin UI and MCP on top of the same plan and apply operations the command line uses.
+**Where the excluded parts would attach:** the admin UI and MCP on top of the same plan and apply operations the command line uses. Access keys attached as planned: a step in the Host finds the client, and the protocols turn a name into a layer only with its right, so the Engine sees allowed layers only.
 
 ## 3. Basic GIS server functions
 

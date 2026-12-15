@@ -99,7 +99,7 @@ public sealed partial class LogFilterTests
 
     /// <summary>
     /// A person pastes a key where a path, a command or an address belongs. The refusal must not repeat it. Wrong use ends
-    /// with 64 (section 4 of the specification); a document that cannot be read with 1.
+    /// with 64 (section 1.4 of the specification); a document that cannot be read with 1.
     /// </summary>
     [Theory]
     [InlineData(1, "serve", "--config", "/nonexistent-mapvolt/{key}.yaml")]
