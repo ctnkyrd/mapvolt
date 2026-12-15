@@ -7,7 +7,7 @@ namespace Mapvolt.Engine;
 /// <summary>
 /// One page. Everything is checked by now. Box and Filter are in table units, east first.
 /// </summary>
-/// <param name="Columns">Those to write, in the order of the table. The Engine puts the key before them.</param>
+/// <param name="Columns">Those to write, in the order of the schema. The Engine puts the key before them.</param>
 /// <param name="Crs">Of the answer.</param>
 public sealed record FeatureRequest(
     CompiledLayer Layer,

@@ -151,7 +151,7 @@ internal static class CapabilitiesWriter
         Operation(xml, "GetFeature", href, () =>
         {
             Domain(xml, "Parameter", "resultType", "results", "hits");
-            Domain(xml, "Parameter", "outputFormat", OutputFormats.Gml, OutputFormats.GeoJson);
+            Domain(xml, "Parameter", "outputFormat", OutputFormats.Gml, OutputFormats.GeoJson, OutputFormats.Json);
             Domain(xml, "Parameter", "resolve", "none");
             Constraint(xml, "ows", Ows, "CountDefault", count);
         });
