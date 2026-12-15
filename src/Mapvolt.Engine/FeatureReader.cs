@@ -97,9 +97,10 @@ public sealed class FeatureReader
     /// <summary>
     /// The client comes first: if it has left, nobody wants to know what failed meanwhile. After the deadline every
     /// error but those written for the client gets the text of the deadline, as for maps. A cancellation that nobody
-    /// asked for is an error of the part that made it. All other errors stay as they are.
+    /// asked for is an error of the part that made it. All other errors stay as they are. A refusal with a cause is
+    /// counted, also one by the deadline at the door.
     /// </summary>
-    private static async ValueTask<T> WithinAsync<T>(
+    private async ValueTask<T> WithinAsync<T>(
         TimeSpan limit,
         Func<TimeSpan, MapvoltException> late,
         Func<StageClock, CancellationToken, Task<T>> work,
@@ -123,6 +124,7 @@ public sealed class FeatureReader
             if (e is OperationCanceledException)
             {
                 error.Data["cause"] = e.Data["cause"];
+                Count(error);
                 throw error;
             }
             throw new MapvoltException(error.Kind, error.Message, e); // for the log
@@ -131,7 +133,15 @@ public sealed class FeatureReader
         {
             throw new InvalidOperationException("A part of the request was cancelled, but nobody asked for it.", e);
         }
+        catch (MapvoltException e)
+        {
+            Count(e);
+            throw;
+        }
     }
+
+    private void Count(MapvoltException error) =>
+        _budget.Load.CountPage(error, _budget.BytesHeld(MemoryShare.Features));
 
     /// <summary>
     /// One loop, and no second task that reads ahead. A slot is held only inside the loop body and for the head, never
