@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Xml;
 using Mapvolt.Core;
 using Mapvolt.Engine;
+using Microsoft.AspNetCore.Http;
 
 namespace Mapvolt.Protocols.Wfs;
 
@@ -62,9 +63,9 @@ internal sealed record FeatureType(LayerDefinition Definition, CompiledLayer? La
 internal readonly record struct Property(string Name, AttributeType? Type);
 
 /// <summary>
-/// The only way from a name to a layer and the only list of layers that WFS offers. Every operation uses these two,
-/// so that a later check of rights has one place to change. A layer that is not offered and one that does not exist
-/// are the same: not found.
+/// The only way from a name to a layer and the only list of layers that WFS offers. Every operation uses these, and
+/// they ask for the right of the client. A layer that is not offered, one that the client may not take and one that
+/// does not exist are the same: not found.
 /// </summary>
 internal static class FeatureTypes
 {
@@ -83,20 +84,41 @@ internal static class FeatureTypes
     public static string QualifiedName(FeatureType type) => $"{Prefix}:{type.Definition.Name}";
 
     /// <summary>Takes <c>mapvolt:parcels</c> and <c>parcels</c>. Null: there is no such layer for WFS.</summary>
-    public static FeatureType? Find(Snapshot snapshot, string name)
+    /// <param name="client">A client of the snapshot. Null: nobody, who gets only what is public.</param>
+    public static FeatureType? Find(Snapshot snapshot, string name, string? client = null)
     {
         var bare = WithoutPrefix(name);
         if (snapshot.Layers.TryGetValue(bare, out var layer))
         {
-            return Offer(layer);
+            return IsSeenBy(layer.Definition, client) ? Offer(layer) : null;
         }
         var unavailable = snapshot.Unavailable.FirstOrDefault(other => other.Definition.Name == bare);
-        return unavailable is null ? null : Offer(unavailable, snapshot.Server);
+        return unavailable is null || !IsSeenBy(unavailable.Definition, client)
+            ? null
+            : Offer(unavailable, snapshot.Server);
     }
+
+    /// <summary>The one rule of rights: WFS offers the layer, and the client may take its features.</summary>
+    /// <param name="client">Null: nobody, who sees what is public.</param>
+    public static bool IsSeenBy(LayerDefinition layer, string? client) =>
+        IsWfs(layer) && layer.RightsOf(client).HasFlag(LayerRights.Features);
+
+    /// <summary>From the definitions, so an outage does not make a public service ask for keys.</summary>
+    public static bool HasPublicType(Snapshot snapshot) =>
+        snapshot.InOrder.Any(layer => IsSeenBy(layer.Definition, null))
+        || snapshot.Unavailable.Any(layer => IsSeenBy(layer.Definition, null));
 
     /// <summary>The value of TYPENAMES: the types in its order, each once.</summary>
     /// <param name="find">Finds one name as <see cref="Find"/> does.</param>
-    public static ImmutableArray<FeatureType> Read(string names, Func<string, FeatureType?> find)
+    /// <param name="asksForKey">
+    /// Nobody asks, and the snapshot has clients: a name that is not found may need a key, so the answer says so,
+    /// whether the layer exists or not.
+    /// </param>
+    public static ImmutableArray<FeatureType> Read(
+        string names,
+        Func<string, FeatureType?> find,
+        bool asksForKey = false
+    )
     {
         var types = ImmutableArray.CreateBuilder<FeatureType>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -107,28 +129,46 @@ internal static class FeatureTypes
             {
                 continue;
             }
-            types.Add(
-                find(name)
-                    ?? throw new WfsException(
-                        WfsException.InvalidParameterValue,
-                        "typenames",
-                        $"TYPENAMES contains {RequestText.Quote(name)}, which is not a layer of this service. "
-                            + "Use the names listed by GetCapabilities; upper and lower case matter."
-                    )
-            );
+            types.Add(find(name) ?? throw (asksForKey ? NotPublic(name) : Unknown(name)));
         }
         return types.DrainToImmutable();
     }
+
+    private static WfsException Unknown(string name) =>
+        new(
+            WfsException.InvalidParameterValue,
+            "typenames",
+            $"TYPENAMES contains {RequestText.Quote(name)}, which is not a layer of this service. "
+                + "Use the names listed by GetCapabilities; upper and lower case matter."
+        );
+
+    /// <summary>OGC 06-121r3 requires a code; NoApplicableCode is the only one that gives no wrong hint.</summary>
+    private static WfsException NotPublic(string name) =>
+        new(
+            WfsException.NoApplicableCode,
+            null,
+            $"TYPENAMES contains {RequestText.Quote(name)}, which is not a public layer of this service. Send an "
+                + "access key as the password of HTTP Basic or as a Bearer token, or use the names listed by "
+                + "GetCapabilities; upper and lower case matter."
+        )
+        {
+            Status = StatusCodes.Status401Unauthorized,
+        };
 
     /// <summary>Cuts <c>mapvolt:</c> once.</summary>
     public static string WithoutPrefix(string name) =>
         name.StartsWith($"{Prefix}:", StringComparison.Ordinal) ? name[(Prefix.Length + 1)..] : name;
 
     /// <summary>
-    /// The layers for WFS in the order of the document, also those that cannot be read now: a client keeps the
-    /// document longer than an outage lasts.
+    /// The layers for WFS that the client may take, in the order of the document, also those that cannot be read now:
+    /// a client keeps the document longer than an outage lasts.
     /// </summary>
-    public static ImmutableArray<FeatureType> Visible(Snapshot snapshot)
+    /// <param name="client">Null: nobody, who sees what is public.</param>
+    public static ImmutableArray<FeatureType> Visible(Snapshot snapshot, string? client = null) =>
+        [.. Offered(snapshot).Where(type => IsSeenBy(type.Definition, client))];
+
+    /// <summary>All layers for WFS, whoever may take them. Only for documents that are shared and cut per client.</summary>
+    public static ImmutableArray<FeatureType> Offered(Snapshot snapshot)
     {
         // The place of an unavailable layer counts all layers of the document, also those that WFS never shows.
         var all = snapshot.InOrder.Select(Offer).ToList();

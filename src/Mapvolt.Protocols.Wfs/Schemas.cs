@@ -8,7 +8,8 @@ namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>
 /// The answers of DescribeFeatureType for one snapshot: one piece of bytes for each available type, plus head and end.
-/// They are made once and never copied. They hold no address, so all clients share them.
+/// They are made once and never copied. They hold no address and no rights, so all clients share them; each request
+/// takes the pieces of the types that its client may take.
 /// </summary>
 internal sealed class Schemas
 {
@@ -17,12 +18,12 @@ internal sealed class Schemas
     private readonly FrozenDictionary<string, ReadOnlyMemory<byte>> _pieces; // by the name of the layer
     private readonly FrozenDictionary<string, FeatureType> _types;
 
-    /// <summary>All types of the snapshot, also those that are away.</summary>
+    /// <summary>All types of the snapshot, also those that are away, whoever may take them.</summary>
     public ImmutableArray<FeatureType> Types { get; }
 
     public Schemas(Snapshot snapshot)
     {
-        Types = FeatureTypes.Visible(snapshot);
+        Types = FeatureTypes.Offered(snapshot);
         _head = Head(FeatureTypes.NamespaceOf(snapshot.Server));
         _types = Types.ToFrozenDictionary(type => type.Definition.Name, StringComparer.Ordinal);
         _pieces = Types
@@ -31,7 +32,16 @@ internal sealed class Schemas
     }
 
     /// <summary>As <see cref="FeatureTypes.Find"/>, without making the type again.</summary>
-    public FeatureType? Find(string name) => _types.GetValueOrDefault(FeatureTypes.WithoutPrefix(name));
+    /// <param name="client">Null: nobody, who gets only what is public.</param>
+    public FeatureType? Find(string name, string? client = null) =>
+        _types.GetValueOrDefault(FeatureTypes.WithoutPrefix(name)) is { } type
+        && FeatureTypes.IsSeenBy(type.Definition, client)
+            ? type
+            : null;
+
+    /// <summary>The types that the client may take, in the order of the document.</summary>
+    public ImmutableArray<FeatureType> TypesFor(string? client) =>
+        [.. Types.Where(type => FeatureTypes.IsSeenBy(type.Definition, client))];
 
     /// <summary>The pieces of one schema with these types, in this order. All of them are available.</summary>
     public IReadOnlyList<ReadOnlyMemory<byte>> Of(ImmutableArray<FeatureType> types) =>

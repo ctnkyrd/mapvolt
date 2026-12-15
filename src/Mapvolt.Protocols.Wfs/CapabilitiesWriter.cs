@@ -85,17 +85,21 @@ internal static class CapabilitiesWriter
     public static byte[] Head(Capabilities capabilities, string address) =>
         Write(capabilities, address, toTheEnd: false).Bytes;
 
-    /// <summary>The rest, from the list of types on. It holds no address, so all requests share it.</summary>
-    public static ReadOnlyMemory<byte> Rest(Capabilities capabilities)
+    /// <summary>
+    /// The rest, from the list of types on, with every type. It holds no address, so all requests share it. The places
+    /// in it: the start of the list, the start of each type, the end of the last type, and the end of the list.
+    /// </summary>
+    public static (ReadOnlyMemory<byte> Bytes, int[] Places) Rest(Capabilities capabilities)
     {
-        var (bytes, cut) = Write(capabilities, "", toTheEnd: true);
-        return bytes.AsMemory(cut);
+        var (bytes, cut, places) = Write(capabilities, "", toTheEnd: true);
+        return (bytes.AsMemory(cut), [.. places.Select(place => place - cut)]);
     }
 
-    private static (byte[] Bytes, int Cut) Write(Capabilities capabilities, string address, bool toTheEnd)
+    private static (byte[] Bytes, int Cut, int[] Places) Write(Capabilities capabilities, string address, bool toTheEnd)
     {
         using var buffer = new MemoryStream();
         var cut = 0;
+        int[] places = [];
         using (var xml = XmlWriter.Create(buffer, new XmlWriterSettings { Encoding = new UTF8Encoding(false) }))
         {
             xml.WriteStartDocument();
@@ -119,14 +123,14 @@ internal static class CapabilitiesWriter
             cut = (int)buffer.Length;
             if (!toTheEnd)
             {
-                return (buffer.ToArray(), cut);
+                return (buffer.ToArray(), cut, places);
             }
 
-            WriteTypes(xml, capabilities);
+            places = WriteTypes(xml, buffer, capabilities);
             WriteFilter(xml);
             xml.WriteEndElement();
         }
-        return (buffer.ToArray(), cut);
+        return (buffer.ToArray(), cut, places);
     }
 
     private static void WriteIdentification(XmlWriter xml, Capabilities capabilities)
@@ -204,13 +208,17 @@ internal static class CapabilitiesWriter
         xml.WriteEndElement();
     }
 
-    private static void WriteTypes(XmlWriter xml, Capabilities capabilities)
+    private static int[] WriteTypes(XmlWriter xml, MemoryStream buffer, Capabilities capabilities)
     {
+        xml.Flush();
+        var start = (int)buffer.Length;
         if (capabilities.Types.IsEmpty)
         {
-            return; // wfs.xsd wants one type or more, so an empty list would not be valid
+            return [start, start, start]; // wfs.xsd wants one type or more, so an empty list would not be valid
         }
         xml.WriteStartElement("wfs", "FeatureTypeList", Wfs);
+        // The list has no attribute, and its start tag ends where the first type begins.
+        List<int> places = [start, start + "<wfs:FeatureTypeList>".Length];
         foreach (var type in capabilities.Types)
         {
             var definition = type.Definition;
@@ -244,8 +252,13 @@ internal static class CapabilitiesWriter
                 xml.WriteEndElement();
             }
             xml.WriteEndElement();
+            xml.Flush();
+            places.Add((int)buffer.Length);
         }
         xml.WriteEndElement();
+        xml.Flush();
+        places.Add((int)buffer.Length);
+        return [.. places];
     }
 
     private static void WriteFilter(XmlWriter xml)

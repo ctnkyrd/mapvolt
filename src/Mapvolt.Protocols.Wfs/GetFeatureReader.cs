@@ -15,10 +15,11 @@ internal sealed class GetFeatureReader(IProjection projection)
     /// <summary>The highest COUNT is the larger of this and limits.page_features.</summary>
     private const int HighestCount = 100_000;
 
-    public GetFeature Read(WfsParameters parameters, Snapshot snapshot)
+    /// <param name="client">A client of the snapshot. Null: nobody, who gets only what is public.</param>
+    public GetFeature Read(WfsParameters parameters, Snapshot snapshot, string? client = null)
     {
-        // 5. The layer.
-        var type = TypeOf(parameters, snapshot);
+        // 5. The layer, by the right of the client and before every other value that names it.
+        var type = TypeOf(parameters, snapshot, client);
 
         // 6. What needs no table.
         var format = parameters.Optional(WfsParameter.OutputFormat);
@@ -90,7 +91,7 @@ internal sealed class GetFeatureReader(IProjection projection)
         );
     }
 
-    private static FeatureType TypeOf(WfsParameters parameters, Snapshot snapshot)
+    private static FeatureType TypeOf(WfsParameters parameters, Snapshot snapshot, string? client)
     {
         var names = parameters.Optional(WfsParameter.TypeNames)
             ?? throw new WfsException(
@@ -112,7 +113,8 @@ internal sealed class GetFeatureReader(IProjection projection)
                 $"TYPENAMES names {distinct} layers. GetFeature reads one layer per request; joins are not supported."
             );
         }
-        return FeatureTypes.Read(names, name => FeatureTypes.Find(snapshot, name))[0];
+        var asksForKey = client is null && snapshot.Clients.Count > 0;
+        return FeatureTypes.Read(names, name => FeatureTypes.Find(snapshot, name, client), asksForKey)[0];
     }
 
     private static bool IsHits(string? value) =>

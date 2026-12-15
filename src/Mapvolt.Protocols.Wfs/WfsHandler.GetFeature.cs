@@ -8,9 +8,14 @@ namespace Mapvolt.Protocols.Wfs;
 /// <summary>Steps 9 and 10 of a GetFeature: the boxes, then a page or a count, then the answer.</summary>
 internal sealed partial class WfsHandler
 {
-    private async Task SendFeaturesAsync(HttpContext context, Snapshot snapshot, WfsParameters parameters)
+    private async Task SendFeaturesAsync(
+        HttpContext context,
+        Snapshot snapshot,
+        string? client,
+        WfsParameters parameters
+    )
     {
-        var request = _reader.Read(parameters, snapshot);
+        var request = _reader.Read(parameters, snapshot, client);
         var layer = request.Type.Layer!; // the reader refuses a layer that is away
         var limits = snapshot.Server.Limits;
         var ct = context.RequestAborted;
