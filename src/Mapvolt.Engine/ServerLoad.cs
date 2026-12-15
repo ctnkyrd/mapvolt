@@ -10,13 +10,15 @@ internal enum BookingKind
     PolygonFills,
 }
 
-/// <summary>Counts maps refused as busy by cause, and booked bytes by kind. One per server.</summary>
+/// <summary>Counts maps and pages refused as busy by cause, and booked bytes by kind. One per server.</summary>
 public sealed class ServerLoad
 {
     private readonly Lock _lock = new();
     private readonly long[] _booked = new long[3];
     private SortedDictionary<string, long> _refused = new(StringComparer.Ordinal);
     private string _bookedThen = ""; // at the last refusal
+    private SortedDictionary<string, long> _refusedPages = new(StringComparer.Ordinal);
+    private long _heldThen; // by pages, at the last refusal of a page
 
     internal long Booked(BookingKind kind) => Interlocked.Read(ref _booked[(int)kind]);
 
@@ -36,16 +38,39 @@ public sealed class ServerLoad
         }
     }
 
-    /// <summary>The refusals since the last call in one line. Null: there was none.</summary>
+    /// <summary>Called once for each page or count of features that failed. Only "busy" has a cause.</summary>
+    internal void CountPage(MapvoltException error, long heldByPages)
+    {
+        if (error.Data["cause"] is string cause)
+        {
+            lock (_lock)
+            {
+                _refusedPages[cause] = _refusedPages.GetValueOrDefault(cause) + 1;
+                _heldThen = heldByPages;
+            }
+        }
+    }
+
+    /// <summary>The refusals since the last call in one line: maps first, then pages. Null: there was none.</summary>
     public string? TakeReport()
     {
         lock (_lock)
         {
-            (var refused, _refused) = (_refused, new(StringComparer.Ordinal));
-            var causes = string.Join(", ", refused.Select(entry => $"{entry.Key} {entry.Value}"));
-            return refused.Count == 0
-                ? null
-                : $"{refused.Values.Sum()} maps refused as busy: {causes}. Booked at the last one: {_bookedThen}.";
+            (var maps, _refused) = (_refused, new(StringComparer.Ordinal));
+            (var pages, _refusedPages) = (_refusedPages, new(StringComparer.Ordinal));
+            var sentences = new List<string>(2);
+            if (maps.Count > 0)
+            {
+                sentences.Add($"{Refused(maps, "maps")} Booked at the last one: {_bookedThen}.");
+            }
+            if (pages.Count > 0)
+            {
+                sentences.Add($"{Refused(pages, "pages")} Held by pages at the last one: {_heldThen / 1_000_000} MB.");
+            }
+            return sentences.Count == 0 ? null : string.Join(' ', sentences);
         }
     }
+
+    private static string Refused(SortedDictionary<string, long> causes, string what) =>
+        $"{causes.Values.Sum()} {what} refused as busy: {string.Join(", ", causes.Select(entry => $"{entry.Key} {entry.Value}"))}.";
 }
