@@ -114,7 +114,7 @@ internal sealed class MemoryLease : IMemoryLease
                 }
                 if (_unfinished == 0)
                 {
-                    throw Error(growth);
+                    throw Error(growth, _rented + bytes + _room);
                 }
                 _changed ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 changed = _changed.Task;
@@ -137,7 +137,7 @@ internal sealed class MemoryLease : IMemoryLease
             ObjectDisposedException.ThrowIf(_closed, this);
             if (_rented + charge > _held && !Take(_rented + charge, long.MaxValue))
             {
-                throw Error(Growth.ShareUsedUp);
+                throw Error(Growth.ShareUsedUp, _rented + charge);
             }
             _rented += charge;
             _promised = Math.Max(0, _promised - charge);
@@ -346,14 +346,16 @@ internal sealed class MemoryLease : IMemoryLease
         _changed = null;
     }
 
-    private MapvoltException Error(Growth growth)
+    /// <param name="wanted">All that the request would hold with the bytes it asked for.</param>
+    private MapvoltException Error(Growth growth, long wanted)
     {
         if (growth == Growth.LimitReached)
         {
             return _limitReached(_limit - _minimum);
         }
-        // Trying again does not help if the request is too large for this server.
-        return IsAlone ? _limitReached(Most) : Texts.Busy("memory while growing");
+        // Trying again does not help if the request is too large for this server. Decided by the bytes, not by who
+        // else holds some: they may leave between the failed attempt and this line.
+        return wanted > Most ? _limitReached(Most) : Texts.Busy("memory while growing");
     }
 
     private sealed class Booking(MemoryLease lease, long bytes) : IDisposable

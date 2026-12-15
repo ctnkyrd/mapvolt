@@ -20,10 +20,19 @@ public sealed record FeatureRequest(
 );
 
 /// <summary>The finished bytes and the memory behind them. Whoever gets it disposes it.</summary>
+/// <remarks>
+/// Dispose may come while the page is sent, from another thread. The blocks are then returned when sending has ended,
+/// never while it reads them: native memory that is freed under a span would be read anyway.
+/// </remarks>
 public sealed class FeaturePage : IDisposable
 {
+    private const int Idle = 0;
+    private const int Sending = 1;
+    private const int Disposed = 2;
+
     private readonly NativeWriter _bytes;
     private readonly MemoryLease _memory;
+    private int _state;
 
     internal FeaturePage(NativeWriter bytes, MemoryLease memory, string contentType, int returned, bool more)
     {
@@ -42,10 +51,38 @@ public sealed class FeaturePage : IDisposable
     /// <summary>At least one more row matches.</summary>
     public bool More { get; }
 
-    /// <summary>Returns early if the client has left.</summary>
-    public ValueTask CopyToAsync(PipeWriter output, CancellationToken ct) => _bytes.CopyToAsync(output, ct);
+    /// <summary>Returns early if the client has left. After Dispose there is nothing to send, and that is an error.</summary>
+    public async ValueTask CopyToAsync(PipeWriter output, CancellationToken ct)
+    {
+        switch (Interlocked.CompareExchange(ref _state, Sending, Idle))
+        {
+            case Disposed:
+                throw new ObjectDisposedException(nameof(FeaturePage));
+            case Sending:
+                throw new InvalidOperationException("The page is being sent already.");
+        }
+        try
+        {
+            await _bytes.CopyToAsync(output, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _state, Idle, Sending) == Disposed)
+            {
+                Free();
+            }
+        }
+    }
 
     public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _state, Disposed) == Idle)
+        {
+            Free();
+        }
+    }
+
+    private void Free()
     {
         _bytes.Dispose();
         _memory.Dispose();
