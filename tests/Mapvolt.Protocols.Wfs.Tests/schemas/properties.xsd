@@ -5,29 +5,29 @@
 <xsd:element name="id" type="xsd:int" minOccurs="0"/>
 <xsd:element name="name" type="xsd:string" minOccurs="0"/>
 <xsd:element name="area" type="xsd:double" minOccurs="0"/>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="everything" type="mapvolt:everythingType" substitutionGroup="gml:AbstractFeature"/>
 <xsd:complexType name="without-keyType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
 <xsd:element name="area" type="xsd:double" minOccurs="0"/>
 <xsd:element name="name" type="xsd:string" minOccurs="0"/>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="without-key" type="mapvolt:without-keyType" substitutionGroup="gml:AbstractFeature"/>
 <xsd:complexType name="twiceType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
 <xsd:element name="name" type="xsd:string" minOccurs="0"/>
 <xsd:element name="id" type="xsd:int" minOccurs="0"/>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="twice" type="mapvolt:twiceType" substitutionGroup="gml:AbstractFeature"/>
 <xsd:complexType name="geometry_namedType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
 <xsd:element name="id" type="xsd:int" minOccurs="0"/>
 <xsd:element name="name" type="xsd:string" minOccurs="0"/>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="geometry_named" type="mapvolt:geometry_namedType" substitutionGroup="gml:AbstractFeature"/>
 <xsd:complexType name="nothingType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="nothing" type="mapvolt:nothingType" substitutionGroup="gml:AbstractFeature"/>
 </xsd:schema>
