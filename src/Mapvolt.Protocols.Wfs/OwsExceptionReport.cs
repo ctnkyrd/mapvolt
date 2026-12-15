@@ -18,6 +18,7 @@ internal sealed class WfsException(string code, string? locator, string message)
     public const string VersionNegotiationFailed = "VersionNegotiationFailed";
     public const string NoApplicableCode = "NoApplicableCode";
     public const string OperationProcessingFailed = "OperationProcessingFailed";
+    public const string OperationParsingFailed = "OperationParsingFailed";
 
     public string Code { get; } = code;
     public string? Locator { get; } = locator;
