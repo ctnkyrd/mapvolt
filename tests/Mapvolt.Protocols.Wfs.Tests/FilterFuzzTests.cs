@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using static Mapvolt.Protocols.Wfs.Tests.Filters;
 
 namespace Mapvolt.Protocols.Wfs.Tests;
@@ -8,6 +9,52 @@ public sealed class FilterFuzzTests
 {
     private const int Seed = 20261215;
     private const int Rounds = 20_000;
+
+    /// <summary>Values for the text of an element or an attribute: no markup, so the XML stays well formed.</summary>
+    private static readonly string[] _values =
+    [
+        "",
+        " ",
+        "\t\n",
+        "0",
+        "-1",
+        "2.5",
+        "-0",
+        "1e400",
+        "NaN",
+        "Infinity",
+        "99999999999999999999",
+        "1 2",
+        "1 2 3",
+        "28.9 40.9",
+        "29.1 40.9",
+        "true",
+        "false",
+        "2020-01-01",
+        "İ",
+        "ı",
+        "%",
+        "_",
+        "\\",
+        "*",
+        "!",
+        "!*",
+        "a!",
+        "&amp;",
+        "&#199;",
+        "geom",
+        "kind",
+        "floors",
+        "duration",
+        "mapvolt:kind",
+        "mapvolt:geom",
+        "x:kind",
+        "@gml:id",
+        "EPSG:4326",
+        "urn:ogc:def:crs:EPSG::4326",
+        "CRS:84",
+        "EPSG:5254",
+    ];
 
     private static readonly string[] _pieces =
     [
@@ -72,34 +119,42 @@ public sealed class FilterFuzzTests
         " escapeChar=\"*\"",
     ];
 
+    /// <summary>
+    /// Most changes replace a value and keep the XML well formed, so that the terms are fuzzed and not only the reader
+    /// of XML. Each recording is read on its own layer most of the time. The counts at the end show that the rounds
+    /// reached trees and each kind of error: they fail if a change to the mutations stops at the XML again.
+    /// </summary>
     [Fact]
     public async Task Random_and_mutated_filters_give_a_tree_or_an_error_of_ours()
     {
         var recorded = Directory
             .GetFiles(Path.Combine(AppContext.BaseDirectory, "filters"), "*.xml")
             .Where(file => new FileInfo(file).Length < 10_000)
-            .Select(file => Page.Text(File.ReadAllBytes(file)))
+            .Select(file =>
+                (Xml: Page.Text(File.ReadAllBytes(file)), Layer: file.Contains("places") ? "places" : "parcels")
+            )
             .ToArray();
         var random = new Random(Seed);
-        var (trees, errors) = (0, 0);
+        var (trees, codes) = (0, new Dictionary<string, int>());
 
         await Task.Run(
                 () =>
                 {
                     for (var i = 0; i < Rounds; i++)
                     {
-                        var xml = i % 10 == 0 ? Noise(random) : Mutate(random, recorded[random.Next(recorded.Length)]);
-                        var layer = random.Next(3) switch
+                        var (xml, layer) = recorded[random.Next(recorded.Length)];
+                        xml = i % 10 == 0 ? Noise(random) : Mutate(random, xml);
+                        layer = random.Next(5) switch
                         {
-                            0 => "parcels",
-                            1 => "places",
-                            _ => "samples",
+                            0 => "samples",
+                            1 => layer == "places" ? "parcels" : "places",
+                            _ => layer,
                         };
-                        var requested = random.Next(3) switch
+                        var requested = random.Next(4) switch
                         {
-                            0 => null,
-                            1 => Urn4326,
-                            _ => Urn3857,
+                            0 => Urn4326,
+                            1 => Urn3857,
+                            _ => null,
                         };
                         try
                         {
@@ -113,7 +168,7 @@ public sealed class FilterFuzzTests
                                 $"{error.Code} at {error.Locator} for: {xml}"
                             );
                             Assert.DoesNotContain(error.Message, c => char.IsControl(c));
-                            errors++;
+                            codes[error.Code] = codes.GetValueOrDefault(error.Code) + 1;
                         }
                         catch (Exception other)
                         {
@@ -125,7 +180,10 @@ public sealed class FilterFuzzTests
             )
             .WaitAsync(TimeSpan.FromMinutes(2), TestContext.Current.CancellationToken);
 
-        Assert.True(trees > Rounds / 50 && errors > Rounds / 2, $"{trees} trees and {errors} errors");
+        var counts = $"{trees} trees, {string.Join(", ", codes.Select(code => $"{code.Value} {code.Key}"))}";
+        Assert.True(trees > Rounds / 10, counts);
+        string[] all = [Parsing, Invalid, NotSupported];
+        Assert.All(all, code => Assert.True(codes.GetValueOrDefault(code) > Rounds / 100, counts));
     }
 
     private static string Noise(Random random)
@@ -140,29 +198,56 @@ public sealed class FilterFuzzTests
 
     private static string Mutate(Random random, string xml)
     {
-        var text = new StringBuilder(xml);
         for (var i = random.Next(1, 3); i > 0; i--)
         {
-            var at = random.Next(text.Length + 1);
-            var length = Math.Min(random.Next(1, 8), text.Length - at);
-            switch (random.Next(10))
+            xml = random.Next(10) switch
             {
-                case < 3:
-                    text.Remove(at, length);
-                    break;
-                case < 6:
-                    text.Insert(at, _pieces[random.Next(_pieces.Length)]);
-                    break;
-                case < 8:
-                    text.Insert(at, text.ToString(at, length));
-                    break;
-                case 8 when at < text.Length:
-                    text[at] = (char)random.Next(0x10000);
-                    break;
-                default:
-                    text.Length = at;
-                    break;
-            }
+                < 4 => Replace(random, xml, ">([^<]*[^<\\s][^<]*)<"),
+                < 8 => Replace(random, xml, "\\s(?!xmlns)[\\w:]+=\"([^\"]*)\""),
+                _ => Break(random, xml),
+            };
+        }
+        return xml;
+    }
+
+    /// <summary>A random value in place of one value of the filter: the text of a name, literal or corner, or an attribute.</summary>
+    private static string Replace(Random random, string xml, string pattern)
+    {
+        var all = Regex.Matches(xml, pattern);
+        if (all.Count == 0)
+        {
+            return xml;
+        }
+        var value = all[random.Next(all.Count)].Groups[1];
+        return string.Concat(
+            xml.AsSpan(0, value.Index),
+            _values[random.Next(_values.Length)],
+            xml.AsSpan(value.Index + value.Length)
+        );
+    }
+
+    private static string Break(Random random, string xml)
+    {
+        var text = new StringBuilder(xml);
+        var at = random.Next(text.Length + 1);
+        var length = Math.Min(random.Next(1, 8), text.Length - at);
+        switch (random.Next(10))
+        {
+            case < 3:
+                text.Remove(at, length);
+                break;
+            case < 6:
+                text.Insert(at, _pieces[random.Next(_pieces.Length)]);
+                break;
+            case < 8:
+                text.Insert(at, text.ToString(at, length));
+                break;
+            case 8 when at < text.Length:
+                text[at] = (char)random.Next(0x10000);
+                break;
+            default:
+                text.Length = at;
+                break;
         }
         return text.ToString();
     }
