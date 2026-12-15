@@ -23,7 +23,10 @@ internal sealed class ServerState : ISnapshotProvider
     /// <summary>How many layers of the document cannot be drawn now.</summary>
     public int UnavailableLayers => Current?.Unavailable.Length ?? 0;
 
-    public bool IsDegraded => !_down.IsEmpty || UnavailableLayers > 0;
+    /// <summary>The file of keys, when <c>MAPVOLT_KEYS</c> names one. A fault of it makes the server degraded.</summary>
+    public KeyFile? Keys { get; set; }
+
+    public bool IsDegraded => !_down.IsEmpty || UnavailableLayers > 0 || Keys?.Problem is not null;
 
     public string Status =>
         !IsReady ? "starting"

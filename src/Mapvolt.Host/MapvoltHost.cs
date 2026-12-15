@@ -135,6 +135,21 @@ public static class MapvoltHost
             TimeProvider.System
         ));
 
+        var keysPath = Environment.GetEnvironmentVariable(KeyFile.Variable);
+        if (!string.IsNullOrEmpty(keysPath))
+        {
+            // By factory, so that the container disposes it after the last request.
+            builder.Services.AddSingleton(services =>
+                state.Keys = new KeyFile(
+                    keysPath,
+                    KeyFileSystem.Instance,
+                    TimeProvider.System,
+                    services.GetRequiredService<ILoggerFactory>().CreateLogger<KeyFile>()
+                )
+            );
+            builder.Services.AddHostedService(services => new KeyFileService(services.GetRequiredService<KeyFile>()));
+        }
+
         if (line.ConfigFile is { } path)
         {
             builder.Services.AddSingleton<IHostedService>(services => new SnapshotLoader(
@@ -148,7 +163,9 @@ public static class MapvoltHost
                 services.GetRequiredService<IHostApplicationLifetime>(),
                 services.GetRequiredService<ILogger<SnapshotLoader>>(),
                 Console.Error,
-                SnapshotLoader.RetryEvery
+                SnapshotLoader.RetryEvery,
+                TimeProvider.System,
+                services.GetService<KeyFile>()
             ));
         }
         else
