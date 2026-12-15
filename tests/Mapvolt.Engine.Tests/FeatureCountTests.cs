@@ -63,6 +63,8 @@ public sealed class FeatureCountTests
     [InlineData("two rows")]
     [InlineData("NULL")]
     [InlineData("1.5e6")]
+    [InlineData("-5")]
+    [InlineData(" 5")]
     [InlineData("")]
     public async Task Anything_but_one_number_is_a_broken_source(string answer)
     {
@@ -162,6 +164,15 @@ public sealed class FeatureCountTests
             "The features were not counted within 0.1 seconds. Try again, or ask for a smaller BBOX.",
             late.Message
         );
+        Assert.Equal(
+            stage switch
+            {
+                "permit" => "heavy permit",
+                "memory" => "memory at the start",
+                _ => null,
+            },
+            late.Data["cause"]
+        );
         Assert.Equal(client.Token, gone.CancellationToken);
         others?.Dispose();
         pages.World.AssertIdle();
@@ -224,6 +235,8 @@ public sealed class FeatureCountTests
     [InlineData(2.1e7, 0, 3e7, 1)]
     [InlineData(0, -3e7, 1, -2.1e7)]
     [InlineData(2.1e7, 0, 2.1e7, 0)]
+    [InlineData(double.NaN, 0, 1, 1)]
+    [InlineData(0, 0, 1, double.NaN)]
     public async Task Nothing_is_left_of_a_box_outside(double minX, double minY, double maxX, double maxY)
     {
         using var pages = new Pages();
