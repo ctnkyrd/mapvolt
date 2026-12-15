@@ -130,7 +130,7 @@ public sealed class FilterBoxTests
         }
         else
         {
-            AssertIs(Invalid, NoSrsName(layer), RefusedOf(Bbox(null, lower, upper), layer, answer));
+            AssertIs(Invalid, NoSrsName(layer, requested!), RefusedOf(Bbox(null, lower, upper), layer, answer));
         }
     }
 

@@ -63,8 +63,19 @@ internal static class Filters
     public static string OnlyGeometry(string layer) =>
         $"BBOX in FILTER can only test the geometry of layer {layer}: name 'geom' or no property.";
 
-    public static string NoSrsName(string layer) =>
-        $"The Envelope in FILTER has no srsName, and SRSNAME names another CRS than that of layer {layer}, so its numbers have no clear meaning. Write srsName in the Envelope. For ogr2ogr with -spat and -t_srs, put SRSNAME into the WFS: address.";
+    /// <summary>WFS 2.0 (09-025r2, 7.9.2.5.3.4) reads a geometry without a CRS in the default CRS of the type.</summary>
+    /// <param name="srsName">As the client sent SRSNAME.</param>
+    public static string NoSrsName(string layer, string srsName) =>
+        $"The Envelope in FILTER has no srsName. WFS 2.0 reads it in the CRS of layer {layer}, {DefaultCrs(layer)}, but SRSNAME names '{srsName}', so it is not clear which CRS the numbers are in. Write srsName in the Envelope. For ogr2ogr with -spat and -t_srs, put SRSNAME with the same CRS as -t_srs into the WFS: address, or reproject in a second step.";
+
+    /// <summary>As DefaultCRS in the Capabilities: parcels is stored in EPSG:3857, places in EPSG:4326.</summary>
+    private static string DefaultCrs(string layer) =>
+        layer switch
+        {
+            "parcels" => "urn:ogc:def:crs:EPSG::3857",
+            "places" => "urn:ogc:def:crs:EPSG::4326",
+            _ => throw new ArgumentException($"No CRS known for layer {layer}.", nameof(layer)),
+        };
 
     public static RowFilter Read(string xml, string layer = "parcels", AnswerCrs? requested = null) =>
         FilterReader.Read(

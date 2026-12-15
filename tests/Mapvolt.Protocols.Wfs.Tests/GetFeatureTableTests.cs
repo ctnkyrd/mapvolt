@@ -247,7 +247,7 @@ public sealed class GetFeatureTableTests
 
         Assert.Equal("PlacedBox(EPSG:3857, 1 2 3 4)", Text(Read(Parcels + "&FILTER=" + box).Filter!));
         var error = Refused(Parcels + "&SRSNAME=EPSG:4326&FILTER=" + box);
-        Assert.Equal(("filter", NoSrsName("parcels")), (error.Locator, error.Message));
+        Assert.Equal(("filter", NoSrsName("parcels", "EPSG:4326")), (error.Locator, error.Message));
     }
 
     /// <summary>The namespace of the document, not the one of the sample.</summary>
