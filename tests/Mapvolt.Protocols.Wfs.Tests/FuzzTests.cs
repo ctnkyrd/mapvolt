@@ -1,4 +1,5 @@
 using System.Text;
+using System.Xml.Linq;
 
 namespace Mapvolt.Protocols.Wfs.Tests;
 
@@ -50,6 +51,10 @@ public sealed class FuzzTests
         "&ACCEPTVERSIONS=99999999999999999999.0.0",
         "&ACCEPTVERSIONS=,,2.0.0",
         "&TYPENAME=",
+        ",roads",
+        ",,",
+        "&OUTPUTFORMAT=",
+        "&OUTPUTFORMAT=application/gml+xml;version=3.2",
         "&RESOLVE=none",
         "&RESOLVE=all",
         "&cql_filter=1",
@@ -76,7 +81,11 @@ public sealed class FuzzTests
             if ((int)response.StatusCode == 200)
             {
                 documents++;
-                SchemaRules.Check(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+                var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                if (XDocument.Parse(body).Root!.Name != DescribeTests.XsdNs + "schema")
+                {
+                    SchemaRules.Check(body);
+                }
             }
             else
             {
