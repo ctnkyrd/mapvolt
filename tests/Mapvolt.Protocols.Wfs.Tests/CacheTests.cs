@@ -1,9 +1,10 @@
+using System.Diagnostics;
 using Mapvolt.Core;
 using static Mapvolt.Protocols.Wfs.Tests.Samples;
 
 namespace Mapvolt.Protocols.Wfs.Tests;
 
-/// <summary>What clients may keep, and what the server keeps itself. Alone, because one test looks at the memory.</summary>
+/// <summary>What clients may keep, and what the server keeps itself. Alone, because one test starts a process that looks at the memory.</summary>
 [Collection(nameof(Alone))]
 public sealed class CacheTests
 {
@@ -124,13 +125,18 @@ public sealed class CacheTests
 
     /// <summary>
     /// A client can invent hosts. The server keeps one document, and nothing per host: the limit is 500 bytes each.
-    /// The client reads in small pieces, because large buffers of its own would hide the server. Buffers that earlier
-    /// tests left in the shared pool are let go at any moment, and a fall would hide a growth. So there are two rounds,
-    /// and the larger growth counts.
+    /// The heap counts everything in the process, so the test runs in a process of its own: what other tests left
+    /// in shared pools grows and falls at any moment. The client reads in small pieces, because large buffers of its
+    /// own would hide the server. A fall would hide a growth, so there are two rounds, and the larger growth counts.
     /// </summary>
     [Fact]
     public async Task Invented_hosts_leave_nothing_behind()
     {
+        if (Environment.GetEnvironmentVariable(OwnProcess) is null)
+        {
+            await RunInOwnProcessAsync(nameof(Invented_hosts_leave_nothing_behind));
+            return;
+        }
         const int Hosts = 2_000;
         await using var server = TestServer.Start();
         server.PublicAddress = (context, _) => $"http://{context.Request.Host.Value}";
@@ -177,6 +183,50 @@ public sealed class CacheTests
                     while (await body.ReadAsync(piece, ct) > 0) { }
                 }
             );
+    }
+
+    /// <summary>Set in the process that runs one test alone.</summary>
+    private const string OwnProcess = "MAPVOLT_TEST_OWN_PROCESS";
+
+    /// <summary>Starts this test program again for one test, and fails with its output if that test fails.</summary>
+    private static async Task RunInOwnProcessAsync(string method)
+    {
+        var program = Environment.ProcessPath!;
+        var start = new ProcessStartInfo(program)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            Environment = { [OwnProcess] = "1" },
+        };
+        if (Path.GetFileNameWithoutExtension(program) == "dotnet")
+        {
+            start.ArgumentList.Add(typeof(CacheTests).Assembly.Location);
+        }
+        foreach (var argument in new[] { "-method", $"{typeof(CacheTests).FullName}.{method}", "-noColor" })
+        {
+            start.ArgumentList.Add(argument);
+        }
+        using var process = Process.Start(start)!;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromMinutes(2));
+        try
+        {
+            var output = process.StandardOutput.ReadToEndAsync(limit.Token);
+            var errors = process.StandardError.ReadToEndAsync(limit.Token);
+            await process.WaitForExitAsync(limit.Token);
+            var text = await output + await errors;
+            Assert.True(
+                process.ExitCode == 0 && text.Contains("Total: 1, Errors: 0, Failed: 0,", StringComparison.Ordinal),
+                $"The test in its own process ended with {process.ExitCode}:\n{text}"
+            );
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
     }
 
     /// <summary>Kestrel lets no line break through, but the log must not depend on it.</summary>
