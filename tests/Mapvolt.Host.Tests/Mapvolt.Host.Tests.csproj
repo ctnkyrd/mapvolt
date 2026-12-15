@@ -16,5 +16,6 @@
     <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wms\Mapvolt.Protocols.Wms.csproj" />
     <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wfs\Mapvolt.Protocols.Wfs.csproj" />
     <Compile Include="..\Mapvolt.Config.Tests\ManualClock.cs" Link="ManualClock.cs" />
+    <Compile Include="..\Mapvolt.Projection.Tests\TestDatabase.cs" Link="Shared\TestDatabase.cs" />
   </ItemGroup>
 </Project>
