@@ -5,6 +5,7 @@ using Mapvolt.Config;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Mapvolt.Projection;
+using Mapvolt.Protocols.Wfs;
 using Mapvolt.Protocols.Wms;
 using Mapvolt.Render;
 using Mapvolt.Sources.PostGis;
@@ -129,6 +130,14 @@ public static class MapvoltHost
             TimeProvider.System
         ));
 
+        // The pages of WFS share sources, projection, budget and slots with the maps: no second pool, no second budget.
+        builder.Services.AddSingleton(services => new FeatureReader(
+            services.GetRequiredService<IVectorSources>(),
+            projection,
+            budget,
+            slots
+        ));
+
         builder.Services.AddHostedService(services => new BusyLog(
             budget.Load.TakeReport,
             services.GetRequiredService<ILogger<BusyLog>>(),
@@ -196,6 +205,7 @@ public static class MapvoltHost
         Health.Map(app, state);
         StartPage.Map(app, state, Version);
         app.MapWms(new WmsOptions { PictureSide = snapshot => budget.PictureSideFor(snapshot.Server.Limits) });
+        app.MapWfs(new WfsOptions { PublicAddress = PublicAddress.Of });
         return app;
     }
 
