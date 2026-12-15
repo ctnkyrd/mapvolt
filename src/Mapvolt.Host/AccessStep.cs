@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Globalization;
 using Mapvolt.Core;
 using Microsoft.AspNetCore.Http;
@@ -43,6 +44,8 @@ internal sealed partial class AccessStep
 
     private const int LongestHeader = 1024;
 
+    private static readonly TimeSpan LineEvery = TimeSpan.FromMinutes(1);
+
     // Base64 of 1,024 characters, with the scheme in front, is at most 768 bytes.
     private const int LongestDecoded = 768;
 
@@ -59,6 +62,15 @@ internal sealed partial class AccessStep
     private readonly ServerState _state;
     private readonly ILogger _logger;
     private readonly Func<object, Task> _start;
+
+    // The routes that the guard has named, one line each.
+    private readonly ConcurrentDictionary<Endpoint, byte> _named = new();
+
+    // Key id to the time of its last line and the requests counted since. Only ids of the applied key state, and it is
+    // emptied when a new state is published, so it never holds more ids than one file has lines.
+    private readonly Lock _lines = new();
+    private readonly Dictionary<string, (long Time, int Count)> _last = new(StringComparer.Ordinal);
+    private object? _lastFor;
 
     public AccessStep(ServerState state, ILogger logger)
     {
@@ -108,10 +120,25 @@ internal sealed partial class AccessStep
             );
         }
 
+        // No route: a branch or a middleware after this step would answer without having asked for rights.
+        if (clients && endpoint is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return Task.CompletedTask;
+        }
+
         // Only a route of the application can be unmarked: the 405 of the framework is not a RouteEndpoint.
         if (clients && !open && endpoint is RouteEndpoint route && route.Metadata.GetMetadata<AsksRights>() is null)
         {
-            Unmarked(request.Method, route.RoutePattern.RawText ?? route.DisplayName ?? "");
+            if (_named.TryAdd(route, 0))
+            {
+                // What the route offers, never what the client sent.
+                var methods = route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
+                Unmarked(
+                    methods is { Count: > 0 } ? string.Join(", ", methods) : "ANY",
+                    route.RoutePattern.RawText ?? route.DisplayName ?? ""
+                );
+            }
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentLength = 0;
             return Task.CompletedTask;
@@ -120,14 +147,12 @@ internal sealed partial class AccessStep
     }
 
     /// <summary>
-    /// The name <c>key</c> in any letter case is reserved: a key in the address would be kept by proxies and logs. If the
-    /// value is a key of the file, valid or not, one warning names its id.
+    /// The name <c>key</c> in any letter case is reserved: a key in the address would be kept by proxies and logs. Only
+    /// the first such parameter is looked up; if its value is a key of the file, valid or not, a line names its id.
     /// </summary>
     private bool NoteKeyInAddress(QueryString query, bool open)
     {
         var rest = query.Value.AsSpan();
-        var found = false;
-        var warned = open;
         while (!rest.IsEmpty)
         {
             var end = rest.IndexOf('&');
@@ -142,19 +167,51 @@ internal sealed partial class AccessStep
             {
                 continue;
             }
-            found = true;
             if (
-                !warned
+                !open
                 && equals >= 0
                 && _state.Keys is { } keys
                 && keys.TryKnow(pair[(equals + 1)..], out var id, out var who)
             )
             {
-                warned = true;
-                KeyInAddress(id, who);
+                Exposed(keys, id, who);
             }
+            return true;
         }
-        return found;
+        return false;
+    }
+
+    /// <summary>
+    /// At most one line a minute for each key id. The first request of an id writes at once; later ones are counted into
+    /// the next line, which counts the request that writes it.
+    /// </summary>
+    private void Exposed(KeyFile keys, string id, string client)
+    {
+        var now = keys.Clock.GetTimestamp();
+        int count;
+        lock (_lines)
+        {
+            if (!ReferenceEquals(_lastFor, keys.State))
+            {
+                _last.Clear();
+                _lastFor = keys.State;
+            }
+            if (_last.TryGetValue(id, out var last))
+            {
+                if (keys.Clock.GetElapsedTime(last.Time, now) < LineEvery)
+                {
+                    _last[id] = (last.Time, last.Count + 1);
+                    return;
+                }
+                count = last.Count + 1;
+            }
+            else
+            {
+                count = 1;
+            }
+            _last[id] = (now, 0);
+        }
+        KeyInAddress(id, client, count);
     }
 
     /// <summary>The name after decoding percent escapes, which the module also does.</summary>
@@ -307,20 +364,38 @@ internal sealed partial class AccessStep
         return Task.CompletedTask;
     }
 
-    private static bool Has(StringValues values, string token) =>
-        values.Count > 0 && values.ToString().Contains(token, StringComparison.OrdinalIgnoreCase);
+    /// <summary>A token of a list, not a part of one: <c>Proxy-Authorization</c> is not <c>Authorization</c>.</summary>
+    private static bool Has(StringValues values, string token)
+    {
+        foreach (var value in values)
+        {
+            var rest = value.AsSpan();
+            while (!rest.IsEmpty)
+            {
+                var comma = rest.IndexOf(',');
+                var part = (comma < 0 ? rest : rest[..comma]).Trim();
+                rest = comma < 0 ? default : rest[(comma + 1)..];
+                if (part.Equals(token, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
 
     [LoggerMessage(
         LogLevel.Warning,
-        "access: the key {Id} of client {Client} was sent in the address of a request. Proxies and access logs on the way "
-            + "may now hold it: revoke it, and send keys only in the Authorization header."
+        "access: the key {Id} of client {Client} was sent in the address of {Count} request(s) since the last line about "
+            + "it. Proxies and access logs on the way may now hold it: revoke it, and send keys only in the "
+            + "Authorization header."
     )]
-    private partial void KeyInAddress(string id, string client);
+    private partial void KeyInAddress(string id, string client, int count);
 
     [LoggerMessage(
         LogLevel.Error,
-        "access: the route {Method} {Pattern} is neither open nor marked AsksRights, so it is answered with 500 while "
+        "access: the route {Methods} {Pattern} is neither open nor marked AsksRights, so it is answered with 500 while "
             + "clients exist."
     )]
-    private partial void Unmarked(string method, string pattern);
+    private partial void Unmarked(string methods, string pattern);
 }
