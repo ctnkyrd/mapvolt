@@ -28,14 +28,34 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     private readonly ConcurrentQueue<(string Layer, double At)> _asked = new();
     private readonly StringWriter _log = new();
 
-    public LoopRig(Func<LayerDefinition, Task<LayerFacts>> answer, string text = Document, StringWriter? errors = null)
+    public LoopRig(
+        Func<LayerDefinition, Task<LayerFacts>> answer,
+        string text = Document,
+        StringWriter? errors = null,
+        ScriptedFiles? keys = null
+    )
     {
+        Keys = keys is null ? null : new KeyFile("/etc/mapvolt/keys", keys, Clock, NullLogger.Instance);
         Errors = errors ?? new();
         Answer = answer;
         var document = ConfigurationDocument.Parse(text).Document!;
         var (pace, none) = (SnapshotLoader.RetryEvery, Secrets.None);
         var log = new LoggerFactory([new LineLoggerProvider(none, _log)]).CreateLogger<SnapshotLoader>();
-        Loader = new(document, "m.yaml", this, _projection, State, Outcome, none, _life, log, Errors, pace, Clock);
+        Loader = new(
+            document,
+            "m.yaml",
+            this,
+            _projection,
+            State,
+            Outcome,
+            none,
+            _life,
+            log,
+            Errors,
+            pace,
+            Clock,
+            Keys
+        );
     }
 
     /// <summary>A document with the layers l1, l2 and so on, all of city.</summary>
@@ -45,6 +65,9 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
 
     public Func<LayerDefinition, Task<LayerFacts>> Answer { get; set; }
     public ManualClock Clock { get; } = new();
+
+    /// <summary>The file of keys with scripted reads, which the test checks itself; null without one.</summary>
+    public KeyFile? Keys { get; }
     public ServerState State { get; } = new();
     public Outcome Outcome { get; } = new();
     public StringWriter Errors { get; }

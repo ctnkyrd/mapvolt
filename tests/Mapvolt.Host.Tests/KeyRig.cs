@@ -127,10 +127,11 @@ internal sealed class KeyRig : IDisposable
     public const string Path = "/etc/mapvolt/keys";
     public const string Format = "{\"format\":1}\n";
 
-    public KeyRig()
+    /// <param name="make">Builds the file of keys from this rig, for a test that needs another constructor.</param>
+    public KeyRig(Func<KeyRig, KeyFile>? make = null)
     {
         Clock.Advance(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero) - DateTimeOffset.UnixEpoch);
-        File = new KeyFile(Path, Files, Clock, Logs);
+        File = make?.Invoke(this) ?? new KeyFile(Path, Files, Clock, Logs);
     }
 
     public ManualClock Clock { get; } = new();
