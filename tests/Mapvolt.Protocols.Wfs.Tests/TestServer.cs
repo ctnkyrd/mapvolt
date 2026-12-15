@@ -27,6 +27,13 @@ internal sealed class TestServer : IAsyncDisposable
     private int _finished;
 
     public FakeSnapshots Snapshots { get; } = new();
+    public FakeFeatures Source { get; } = new();
+    public TestProjection Projection { get; } = new();
+    public MemoryBudget Budget { get; } = new(1L << 30);
+    public CpuSlots Slots { get; } = new(4);
+
+    /// <summary>The id of each request, in the order they came.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> RequestIds { get; } = new();
     public LogLines Log { get; } = new();
     public HttpClient Client { get; }
     public Uri Address { get; }
@@ -62,10 +69,13 @@ internal sealed class TestServer : IAsyncDisposable
         }
         builder.Logging.ClearProviders().AddProvider(Log).SetMinimumLevel(LogLevel.Trace);
         builder.Services.AddSingleton<ISnapshotProvider>(Snapshots);
+        builder.Services.AddSingleton(new FeatureReader(Source, Projection, Budget, Slots));
+        builder.Services.AddSingleton<IProjection>(Projection);
         _app = builder.Build();
         _app.Use(
             async (context, next) =>
             {
+                RequestIds.Enqueue(context.TraceIdentifier);
                 try
                 {
                     await next(context);
@@ -168,10 +178,22 @@ internal sealed class TestServer : IAsyncDisposable
         }
     }
 
+    /// <summary>No block, slot, permit or query is left.</summary>
+    public void AssertIdle()
+    {
+        Assert.Equal(0, Budget.BytesInUse);
+        Assert.Equal(0, Budget.BytesHeld(MemoryShare.Features));
+        Assert.Equal(0, Budget.LostBlocks);
+        Assert.Equal(0, Slots.InUse);
+        Assert.Equal(0, Slots.HeavyInUse);
+        Assert.Equal(0, Source.OpenQueries);
+    }
+
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
         await _app.StopAsync(CancellationToken.None);
         await _app.DisposeAsync();
+        Slots.Dispose();
     }
 }
