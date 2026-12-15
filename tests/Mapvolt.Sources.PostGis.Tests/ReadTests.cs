@@ -420,7 +420,9 @@ public sealed class ReadTests(ITestOutputHelper output)
         var definition = new SourceDefinition("city", "env:X", GeometryEncoding.Twkb, 1.25);
         await using var database = new Database(
             definition,
-            _ => TestDatabase.ConnectionString() + ";Options=-c work_mem=5MB",
+            _ =>
+                TestDatabase.ConnectionString()
+                + ";Options=-c work_mem=5MB -c DateStyle=SQL,DMY -c TimeZone=Asia/Kolkata",
             new PostGisLimits { Deadline = TimeSpan.FromSeconds(7) }
         );
         for (var round = 0; round < 2; round++) // again after the reset of the pool
@@ -437,6 +439,10 @@ public sealed class ReadTests(ITestOutputHelper output)
             Assert.Equal("mapvolt", await Show("application_name"));
             Assert.Equal("off", await Show("jit"));
             Assert.Equal("5MB", await Show("work_mem"));
+            Assert.StartsWith("ISO,", await Show("DateStyle"), StringComparison.Ordinal);
+            Assert.Equal("iso_8601", await Show("IntervalStyle"));
+            Assert.Equal("1", await Show("extra_float_digits"));
+            Assert.Equal("Asia/Kolkata", await Show("TimeZone")); // not ours: a view like "valid today" depends on it
             await using var write = new NpgsqlCommand("CREATE TABLE reader_tests.written (id int)", lease.Connection);
             var error = await Assert.ThrowsAsync<PostgresException>(() => write.ExecuteNonQueryAsync(Ct));
             Assert.Equal(PostgresErrorCodes.ReadOnlySqlTransaction, error.SqlState);
