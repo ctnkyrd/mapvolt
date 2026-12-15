@@ -263,7 +263,7 @@ public sealed class AccessStepTests
     [InlineData("/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities&key={0}", "valid")]
     [InlineData("/wms?KEY={0}&SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities", "revoked")]
     [InlineData("/wfs?SERVICE=WFS&REQUEST=GetCapabilities&Key={0}", "expired")]
-    public async Task A_key_parameter_with_a_key_of_the_file_gets_401_and_one_warning_per_request(
+    public async Task A_key_parameter_with_a_key_of_the_file_gets_401_and_one_warning_a_minute(
         string target,
         string which
     )
@@ -285,10 +285,7 @@ public sealed class AccessStepTests
         Assert.Contains(NoValidKey, answer.Body, StringComparison.Ordinal);
         Assert.True(withHeader.Status == 401, $"A valid header does not make a key in the address right: {withHeader}");
         Assert.DoesNotContain(host.Logs.Lines, l => l.Text.Contains(key.Key, StringComparison.Ordinal));
-        Assert.Equal(
-            [(LogLevel.Warning, Exposed(key, Planning)), (LogLevel.Warning, Exposed(key, Planning))],
-            ExposedLines(host)
-        );
+        Assert.Equal([(LogLevel.Warning, Exposed(key, Planning))], ExposedLines(host));
     }
 
     [Theory]
