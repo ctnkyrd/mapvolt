@@ -41,12 +41,14 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         line.Append(' ').Append(Name(level)).Append(' ').Append(Short(category)).Append(": ");
         // Only the open addresses are written as they are: the server may listen on the very address of a database
         // that is not local, and the first thing a user needs is to read where the server is.
+        // Keys first: a connection value inside a key would cut the mask short and leave the rest readable.
+        message = KeyMask.Of(message);
         line.Append(IsOurs(category) ? message : secrets.Clean(message));
         if (error is not null)
         {
-            line.Append(" | ").Append(secrets.Clean(Mask(Describe(error, 0))));
+            line.Append(" | ").Append(secrets.Clean(Mask(KeyMask.Of(Describe(error, 0)))));
         }
-        return OneLine(KeyMask.Of(line.ToString()));
+        return OneLine(line.ToString());
     }
 
     private static string Describe(Exception error, int depth)

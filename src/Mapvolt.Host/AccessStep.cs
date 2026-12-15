@@ -67,6 +67,7 @@ internal sealed partial class AccessStep
     // Requests refused for want of a valid key since the last line, and whether a timer waits to write it.
     private int _failed;
     private int _armed;
+    private int _stopped;
     private ITimer? _timer;
 
     // The routes that the guard has named, one line each.
@@ -113,11 +114,19 @@ internal sealed partial class AccessStep
     private void CountFailure()
     {
         Interlocked.Increment(ref _failed);
-        if (Interlocked.CompareExchange(ref _armed, 1, 0) == 0)
+        if (Volatile.Read(ref _stopped) == 0 && Interlocked.CompareExchange(ref _armed, 1, 0) == 0)
         {
             var clock = _state.Keys?.Clock ?? TimeProvider.System;
             _timer = clock.CreateTimer(_writeFailures, null, LineEvery, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    /// <summary>At a stop: the pending count is written once, and no timer writes after it.</summary>
+    public void Stop()
+    {
+        Volatile.Write(ref _stopped, 1);
+        _timer?.Dispose();
+        WriteFailures(null);
     }
 
     private void WriteFailures(object? unused)
@@ -126,7 +135,7 @@ internal sealed partial class AccessStep
         Volatile.Write(ref _armed, 0);
         if (Interlocked.Exchange(ref _failed, 0) is var count and > 0)
         {
-            var problem = _state.Keys?.Problem;
+            var problem = _state.Keys is { IsStale: true } stale ? stale.Problem : null;
             FailedKeys(count, problem is null ? "" : " " + problem);
         }
     }

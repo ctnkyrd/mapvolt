@@ -11,7 +11,7 @@ internal static class KeyMask
     /// <summary>The text itself, without a copy, when it holds no prefix.</summary>
     public static string Of(string text)
     {
-        var at = text.IndexOf(AccessKey.Prefix, StringComparison.Ordinal);
+        var at = text.IndexOf(AccessKey.Prefix, StringComparison.OrdinalIgnoreCase);
         if (at < 0)
         {
             return text;
@@ -27,7 +27,7 @@ internal static class KeyMask
             }
             masked.Append(text, from, at - from).Append(Hidden);
             from = end;
-            at = text.IndexOf(AccessKey.Prefix, end, StringComparison.Ordinal);
+            at = text.IndexOf(AccessKey.Prefix, end, StringComparison.OrdinalIgnoreCase);
         }
         return masked.Append(text, from, text.Length - from).ToString();
     }

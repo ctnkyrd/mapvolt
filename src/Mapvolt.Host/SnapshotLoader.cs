@@ -168,11 +168,12 @@ internal sealed partial class SnapshotLoader(
         }
 
         var snapshot = result.Snapshot;
+        // Before the server is ready: whoever waits for the line that says so has read all of the lines of the load.
+        LoadLines(snapshot);
         state.Activate(snapshot);
         var layers = Counted(snapshot.Layers.Count + snapshot.Unavailable.Length, "layer", "layers");
         var off = snapshot.Unavailable.Length == 0 ? "" : $", {snapshot.Unavailable.Length:N0} of them unavailable";
         Loaded(layers + off, snapshot.Revision);
-        LoadLines(snapshot);
         return true;
     }
 
@@ -337,7 +338,7 @@ internal sealed partial class SnapshotLoader(
         {
             try
             {
-                errorStream.WriteLine(secrets.Clean(line));
+                errorStream.WriteLine(secrets.Clean(KeyMask.Of(line)));
             }
             catch (Exception error)
                 when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)

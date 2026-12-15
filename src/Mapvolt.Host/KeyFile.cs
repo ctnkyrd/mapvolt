@@ -140,7 +140,7 @@ internal sealed partial class KeyFile : IDisposable
             : Volatile.Read(ref _problem);
 
     /// <summary>Time is read from the clock at each lookup: the thread of checks may be what hangs.</summary>
-    private bool IsStale => _clock.GetElapsedTime(Volatile.Read(ref _lastEnded)) >= StaleAfter;
+    public bool IsStale => _clock.GetElapsedTime(Volatile.Read(ref _lastEnded)) >= StaleAfter;
 
     /// <summary>Starts the thread that calls <see cref="Check"/> and then waits, on the clock, for the time it returns.</summary>
     public void Start()
