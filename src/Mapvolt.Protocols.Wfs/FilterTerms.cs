@@ -152,17 +152,11 @@ internal static class FilterTerms
                 "false" or "0" => false,
                 _ => throw NoValue(property, text, "true, false, 1 or 0"),
             },
-            AttributeType.Int32 or AttributeType.Int64 => long.TryParse(
-                trimmed,
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out var whole
-            )
-                ? (object)whole
-                : Finite(trimmed) ?? throw NoValue(property, text, "a finite number"),
-            AttributeType.Decimal or AttributeType.Double => IsNumber(trimmed)
+            AttributeType.Int32 or AttributeType.Int64 => Integer(trimmed)
+                ?? throw NoValue(property, text, "a whole number within 64 bits or a fraction that a double keeps"),
+            AttributeType.Decimal or AttributeType.Double => InDoubleRange(trimmed)
                 ? trimmed
-                : throw NoValue(property, text, "a number"),
+                : throw NoValue(property, text, "a number within the range of a double"),
             _ => trimmed,
         };
     }
@@ -340,6 +334,79 @@ internal static class FilterTerms
             return i > start && i == text.Length;
         }
         return i == text.Length;
+    }
+
+    /// <summary>
+    /// A literal for an integer column, exactly: a long for every whole number within 64 bits, also with a point or
+    /// an exponent; a double for a real fraction, if the double still has a fraction. Null for anything else: a
+    /// double that lost the fraction would find the whole number beside it, and one beyond 64 bits would equal the
+    /// largest bigint once PostgreSQL turns the column into a double.
+    /// </summary>
+    private static object? Integer(string text)
+    {
+        if (!Scientific(text, out var negative, out var digits, out var exponent))
+        {
+            return null;
+        }
+        if (digits.Length == 0)
+        {
+            return 0L;
+        }
+        if (exponent >= 0)
+        {
+            var whole =
+                (negative ? "-" : "") + digits + new string('0', digits.Length + exponent <= 19 ? (int)exponent : 0);
+            return
+                digits.Length + exponent <= 19
+                && long.TryParse(whole, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+                ? value
+                : null;
+        }
+        var fraction = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        return double.IsFinite(fraction) && fraction != Math.Floor(fraction) ? fraction : null;
+    }
+
+    /// <summary>A number that a double holds without turning it into infinity, or into zero when it is not zero.</summary>
+    private static bool InDoubleRange(string text) =>
+        Scientific(text, out _, out var digits, out _)
+        && double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture) is var value
+        && double.IsFinite(value)
+        && (value != 0 || digits.Length == 0);
+
+    /// <summary>
+    /// The written number as digits times a power of ten: the digits without zeros in front or at the end, empty for
+    /// zero. The exponent stops at a million either way, which is beyond every double and every long.
+    /// </summary>
+    private static bool Scientific(string text, out bool negative, out string digits, out long exponent)
+    {
+        (negative, digits, exponent) = (false, "", 0);
+        if (!IsNumber(text))
+        {
+            return false;
+        }
+        var mark = text.IndexOfAny(['e', 'E']);
+        var number = mark < 0 ? text : text[..mark];
+        if (mark >= 0)
+        {
+            var power = text.AsSpan(mark + 1).TrimStart('+');
+            var sign = power is ['-', ..] ? -1 : 1;
+            foreach (var c in power.TrimStart('-'))
+            {
+                exponent = Math.Min(exponent * 10 + (c - '0'), 1_000_000);
+            }
+            exponent *= sign;
+        }
+        negative = number is ['-', ..];
+        var point = number.IndexOf('.', StringComparison.Ordinal);
+        if (point >= 0)
+        {
+            exponent -= number.Length - point - 1;
+            number = number.Remove(point, 1);
+        }
+        var all = number.TrimStart('+', '-').TrimStart('0');
+        digits = all.TrimEnd('0');
+        exponent += all.Length - digits.Length;
+        return true;
     }
 
     private static WfsException NoValue(Property property, string text, string expected) =>

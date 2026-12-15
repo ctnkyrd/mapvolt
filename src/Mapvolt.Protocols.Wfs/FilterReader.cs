@@ -8,14 +8,14 @@ internal static class FilterReader
 {
     /// <summary>Throws only <see cref="WfsException"/> with the locator <c>filter</c>. The layer must be available.</summary>
     /// <param name="requested">The CRS of SRSNAME. Null if the request has none.</param>
-    /// <param name="features">The namespace of the features; null means <see cref="FeatureTypes.DefaultNamespace"/>.</param>
+    /// <param name="features">The namespace of the features, from <see cref="FeatureTypes.NamespaceOf"/>.</param>
     public static RowFilter Read(
         string xml,
         FeatureType type,
         AnswerCrs? requested,
         IProjection projection,
-        string? features = null
-    ) => new FilterParser(type, requested, projection, features ?? FeatureTypes.DefaultNamespace).Read(xml);
+        string features
+    ) => new FilterParser(type, requested, projection, features).Read(xml);
 }
 
 /// <summary>A box in the units of its own CRS, east first. Part 10 replaces each one by <see cref="InBox"/>.</summary>
