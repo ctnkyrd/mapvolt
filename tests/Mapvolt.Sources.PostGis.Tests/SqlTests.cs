@@ -163,6 +163,7 @@ public sealed class SqlTests
         yield return ("catalog-rows", CatalogSql.EstimateRows(Table()));
         yield return ("catalog-srids", CatalogSql.SampleSrids(Table()));
         yield return ("catalog-unreadable-columns", CatalogSql.UnreadableColumns);
+        yield return ("connection-settings", Database.SettingsCheck);
         yield return ("catalog-extent-estimated", CatalogSql.EstimatedExtent);
         yield return ("catalog-extent-exact", CatalogSql.ExactExtent(Table()));
     }
