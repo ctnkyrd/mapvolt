@@ -65,7 +65,14 @@ internal sealed class Schemas
         }
         if (type.Geometry is { } geometry)
         {
-            AppendElement(text, geometry, $"gml:{TypeOf(type.Layer!.Facts)}PropertyType");
+            var facts = type.Layer!.Facts;
+            AppendElement(text, geometry, $"gml:{TypeOf(facts)}PropertyType");
+            if (RestrictedTo(facts) is { } plain)
+            {
+                // Replaces the line end: the comment stands directly after the element, in the byte form of GDAL.
+                text.Length--;
+                text.Append($" <!-- restricted to {plain} -->\n");
+            }
         }
         text.Append(
             $"</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>\n<xsd:element name=\"{name}\" type=\"{FeatureTypes.Prefix}:{name}Type\" substitutionGroup=\"gml:AbstractFeature\"/>\n"
@@ -103,5 +110,21 @@ internal sealed class Schemas
         return single is null ? "Geometry"
             : facts.Multi ? $"Multi{single}"
             : single;
+    }
+
+    /// <summary>
+    /// GML 3.2 has no property type for a LineString or a Polygon, and GDAL opens a Curve as a compound curve unless
+    /// this comment narrows it. Curves of PostGIS are made straight before they are written, so a line or area column
+    /// only ever sends LineStrings or Polygons. Points and geometries of no certain kind need none.
+    /// </summary>
+    private static string? RestrictedTo(LayerFacts facts)
+    {
+        var single = facts.OnlyKind switch
+        {
+            GeometryKind.Line => "LineString",
+            GeometryKind.Polygon => "Polygon",
+            _ => null,
+        };
+        return single is not null && facts.Multi ? $"Multi{single}" : single;
     }
 }
