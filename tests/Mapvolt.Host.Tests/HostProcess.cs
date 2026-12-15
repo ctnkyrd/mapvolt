@@ -48,7 +48,11 @@ internal sealed partial class HostProcess : IAsyncDisposable
         }
     }
 
-    public static async Task<HostProcess> StartAsync(string document, IReadOnlyDictionary<string, string> environment)
+    public static async Task<HostProcess> StartAsync(
+        string document,
+        IReadOnlyDictionary<string, string> environment,
+        bool untilReady = true
+    )
     {
         var folder = Directory.CreateTempSubdirectory("mapvolt-host-process-").FullName;
         var file = Path.Combine(folder, "mapvolt.yaml");
@@ -67,7 +71,7 @@ internal sealed partial class HostProcess : IAsyncDisposable
         var host = new HostProcess(new Process { StartInfo = start }, folder);
         try
         {
-            await host.RunAsync();
+            await host.RunAsync(untilReady);
         }
         catch
         {
@@ -77,7 +81,7 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return host;
     }
 
-    private async Task RunAsync()
+    private async Task RunAsync(bool untilReady)
     {
         _process.Start();
         _process.BeginOutputReadLine();
@@ -89,7 +93,10 @@ internal sealed partial class HostProcess : IAsyncDisposable
         }
         Port = await _port.Task;
         Client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Port}"), Timeout = Limit };
-        await UntilReadyAsync();
+        if (untilReady)
+        {
+            await UntilReadyAsync();
+        }
     }
 
     /// <summary>
