@@ -13,6 +13,7 @@ namespace Mapvolt.Sources.PostGis.Queries;
 internal static class FilterSql
 {
     private const int DeepestFilter = 32;
+    private static readonly DateOnly _firstDay = new(2000, 1, 1);
 
     public static void Append(SqlText sql, RowFilter filter, TableInfo table, int depth = 0)
     {
@@ -124,10 +125,12 @@ internal static class FilterSql
                 return (NpgsqlDbType.Boolean, All<bool>(column, values, v => v as bool?));
             case ColumnClass.Text or ColumnClass.TextByCast:
                 return (NpgsqlDbType.Text, Array.ConvertAll(values, v => v as string ?? throw DoesNotFit(column, v)));
+            // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
+            // the first and the last value of .NET as -infinity and infinity.
             case ColumnClass.Date:
                 return (
                     NpgsqlDbType.Date,
-                    All<DateOnly>(column, values, v =>
+                    All<int>(column, values, v =>
                         DateOnly.TryParseExact(
                             v as string,
                             "yyyy-MM-dd",
@@ -135,7 +138,7 @@ internal static class FilterSql
                             DateTimeStyles.None,
                             out var date
                         )
-                            ? date
+                            ? date.DayNumber - _firstDay.DayNumber
                             : null
                     )
                 );
@@ -202,8 +205,11 @@ internal static class FilterSql
     private static decimal? Parse(string text) =>
         decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
 
-    /// <summary>Without a zone a value counts as UTC against a column with a zone, and as written against one without.</summary>
-    private static DateTime? ToTime(object value, bool zoned)
+    /// <summary>
+    /// Microseconds since 2000-01-01. Without a zone a value counts as UTC against a column with a zone, and as written
+    /// against one without. A seventh digit is rounded half to even, as PostgreSQL does with the same text.
+    /// </summary>
+    private static long? ToTime(object value, bool zoned)
     {
         if (
             !DateTimeOffset.TryParse(
@@ -217,7 +223,14 @@ internal static class FilterSql
             return null;
         }
 
-        return zoned ? time.UtcDateTime : DateTime.SpecifyKind(time.DateTime, DateTimeKind.Unspecified);
+        var ticks = (zoned ? time.UtcTicks : time.Ticks) - _firstDay.ToDateTime(TimeOnly.MinValue).Ticks;
+        var micros = Math.DivRem(ticks, TimeSpan.TicksPerMicrosecond, out var rest);
+        if (rest < 0)
+        {
+            (micros, rest) = (micros - 1, rest + TimeSpan.TicksPerMicrosecond);
+        }
+
+        return rest > 5 || (rest == 5 && micros % 2 != 0) ? micros + 1 : micros;
     }
 
     private static MapvoltException DoesNotFit(ColumnInfo column, object value)
