@@ -51,6 +51,10 @@ internal sealed record GeometryType(string Name, int Srid, bool MayHaveZOrM)
     public bool IsSimple =>
         Name is "POINT" or "LINESTRING" or "POLYGON" or "MULTIPOINT" or "MULTILINESTRING" or "MULTIPOLYGON";
 
+    /// <summary>The column takes no multiple shape. A curve that is made straight stays a single one.</summary>
+    public bool IsSingle =>
+        Name is "POINT" or "LINESTRING" or "POLYGON" or "CIRCULARSTRING" or "COMPOUNDCURVE" or "CURVEPOLYGON";
+
     public GeometryKind? OnlyKind =>
         Name switch
         {
@@ -96,6 +100,16 @@ internal sealed record TableInfo(
         }
 
         return alias;
+    }
+
+    /// <summary>
+    /// The order of a page. With the alias: a bare name would mean the text that the page selects under that name, and
+    /// as a text 10 comes before 2.
+    /// </summary>
+    public string OrderBy(ImmutableArray<string> key)
+    {
+        var alias = Alias(key);
+        return "ORDER BY " + string.Join(", ", key.Select(name => $"{alias}.{SqlName.Quote(name)}"));
     }
 
     public ColumnInfo? Find(string column) => Columns.FirstOrDefault(c => c.Name == column);

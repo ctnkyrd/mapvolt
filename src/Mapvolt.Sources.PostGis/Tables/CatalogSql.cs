@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Mapvolt.Sources.PostGis.Tables;
 
 /// <summary>Fixed questions to the catalogs. Compared with the files under tests/.../sql like all other SQL.</summary>
@@ -91,6 +93,10 @@ internal static class CatalogSql
         """;
 
     public static string EstimateRows(TableInfo table) => $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {table.QuotedName}";
+
+    /// <summary>Plans the order of a page, which fails if the type of a column has none. It reads no row.</summary>
+    public static string KeyOrder(TableInfo table, ImmutableArray<string> key) =>
+        $"EXPLAIN SELECT 1 {table.From(key)} {table.OrderBy(key)}";
 
     public static string SampleSrids(TableInfo table)
     {

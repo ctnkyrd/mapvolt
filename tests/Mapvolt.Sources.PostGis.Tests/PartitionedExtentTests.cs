@@ -25,9 +25,6 @@ public sealed class PartitionedExtentTests
     private const string Brin = "CREATE INDEX ON reader_tests.wards USING brin (geom);";
     private const int Rows = 10;
 
-    /// <summary>Half the width of the world in EPSG:3857: half the circumference of a sphere with this radius.</summary>
-    private const double HalfWorld = Math.PI * 6378137;
-
     private static readonly LayerDefinition _wards = Layers.Layer("reader_tests.wards", geometry: "geom");
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -49,15 +46,12 @@ public sealed class PartitionedExtentTests
         );
     }
 
-    private static void AssertIsAreaOfUse(LayerFacts facts)
+    /// <summary>Maps then use the area of use. It is not an extent: WFS would announce the whole world.</summary>
+    private static void AssertIsNotKnown(LayerFacts facts)
     {
-        var extent = facts.Extent!.Value;
-        Assert.Equal(-HalfWorld, extent.MinX, 1e-6);
-        Assert.Equal(-HalfWorld, extent.MinY, 1e-6);
-        Assert.Equal(HalfWorld, extent.MaxX, 1e-6);
-        Assert.Equal(HalfWorld, extent.MaxY, 1e-6);
+        Assert.Null(facts.Extent);
         Assert.Contains(
-            "The extent of reader_tests.wards is not known, so the area of use of EPSG:3857 is announced. Set extent for this layer.",
+            "The extent of reader_tests.wards is not known, so WMS announces the area of use of EPSG:3857 and WFS no box. Set extent for this layer.",
             facts.Warnings
         );
     }
@@ -92,7 +86,7 @@ public sealed class PartitionedExtentTests
     [InlineData(OnlyOnParent)]
     [InlineData(PartOfRows)]
     [InlineData(SecondPlace)]
-    public async Task With_too_many_rows_the_area_of_use_is_announced_and_the_next_layer_is_inspected(string index)
+    public async Task With_too_many_rows_the_extent_is_not_known_and_the_next_layer_is_inspected(string index)
     {
         await CreateAsync(index);
         await using var sources = ReaderDatabase.Sources(
@@ -109,13 +103,15 @@ public sealed class PartitionedExtentTests
         {
             var facts = await source.InspectAsync(_wards, Ct);
             Assert.Equal(Rows, facts.EstimatedRows);
-            AssertIsAreaOfUse(facts);
+            AssertIsNotKnown(facts);
+            var map = await Layers.ReadAsync(source, [Layers.Query(_wards, facts, Layers.Everything)], ct: Ct);
+            Assert.Equal(Rows, map.Rows);
             Assert.Equal(5000, (await source.InspectAsync(Layers.Layer("reader_tests.roads"), Ct)).EstimatedRows);
         }
     }
 
     [Fact]
-    public async Task Without_rows_the_area_of_use_is_announced_with_a_warning()
+    public async Task Without_rows_the_extent_is_not_known_with_a_warning()
     {
         await CreateAsync(OnParent, rows: 0);
         await using var sources = ReaderDatabase.Sources();
@@ -123,7 +119,7 @@ public sealed class PartitionedExtentTests
         var facts = await sources.Get("city").InspectAsync(_wards, Ct);
 
         Assert.Equal(0, facts.EstimatedRows);
-        AssertIsAreaOfUse(facts);
+        AssertIsNotKnown(facts);
     }
 
     /// <summary>Here PostGIS has an estimate, and it has to be used: these rows are too many for the exact extent.</summary>

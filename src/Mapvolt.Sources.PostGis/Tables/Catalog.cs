@@ -107,6 +107,23 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             : -1;
     }
 
+    /// <summary>
+    /// False: the type of a column has no order, as json, xml and point have none. PostgreSQL answers for the order that a
+    /// page will ask for. The table was planned a moment before, so the missing function is not one inside a view.
+    /// </summary>
+    public async Task<bool> HasOrderAsync(TableInfo table, ImmutableArray<string> key)
+    {
+        try
+        {
+            await ScalarAsync<string>(CatalogSql.KeyOrder(table, key)).ConfigureAwait(false);
+            return true;
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedFunction)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The different SRIDs among the first 1,000 geometries: for columns whose type does not say it.</summary>
     public async Task<int[]> SampleSridsAsync(TableInfo table) =>
         await ScalarAsync<int[]>(CatalogSql.SampleSrids(table)).ConfigureAwait(false) ?? [];
