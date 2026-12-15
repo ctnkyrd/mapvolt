@@ -44,13 +44,27 @@ public static class DocumentComparison
 
         var (a, b) = (before.Model, after.Model);
         var changes = new Changes { Subject = "server" };
-        var (serverA, serverB) = (a with { Sources = [], Layers = [] }, b with { Sources = [], Layers = [] });
+        var (serverA, serverB) = (
+            a with
+            {
+                Sources = [],
+                Layers = [],
+                Clients = [],
+            },
+            b with
+            {
+                Sources = [],
+                Layers = [],
+                Clients = [],
+            }
+        );
         if (Canonical.Document(serverA) != Canonical.Document(serverB))
         {
             changes.Part("", Flat.Server(a.Server), Flat.Server(b.Server));
             changes.Guard(0, "server");
         }
 
+        CompareClients(changes, a, b);
         CompareSources(changes, a, b);
         CompareLayers(changes, a, b);
         changes.Subject = "server";
@@ -79,6 +93,24 @@ public static class DocumentComparison
 
     private static bool Same(LayerModel a, LayerModel b) =>
         Canonical.Layer(a.Definition, a.Styles) == Canonical.Layer(b.Definition, b.Styles);
+
+    /// <summary>
+    /// A plain line for a client that came or went. Who may read more, and the keys of a client, are said by other checks.
+    /// </summary>
+    private static void CompareClients(Changes changes, DocumentModel a, DocumentModel b)
+    {
+        foreach (var name in b.Clients.Except(a.Clients, StringComparer.Ordinal))
+        {
+            changes.Subject = $"client {name}";
+            changes.Add(ChangeKind.Added, $"clients.{name}", null, "a client");
+        }
+
+        foreach (var name in a.Clients.Except(b.Clients, StringComparer.Ordinal))
+        {
+            changes.Subject = $"client {name}";
+            changes.Add(ChangeKind.Removed, $"clients.{name}", "a client");
+        }
+    }
 
     private static void CompareSources(Changes changes, DocumentModel a, DocumentModel b)
     {

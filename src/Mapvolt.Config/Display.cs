@@ -15,6 +15,8 @@ internal static class Display
 
     private static string Quote(string value, bool isKey)
     {
+        // A key is hidden before anything is cut, or a cut could leave half of it.
+        value = KeyForm.Mask(value);
         if (LooksSecret(value, isKey))
         {
             return "\"(hidden: it looks like a connection or a password)\"";

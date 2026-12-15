@@ -22,7 +22,8 @@ internal sealed class ErrorList
             return;
         }
 
-        _items.Add(new ConfigurationError(at.Line, at.Column, path, message));
+        // The last guard: whatever built the text, no error holds a key.
+        _items.Add(new ConfigurationError(at.Line, at.Column, KeyForm.Mask(path), KeyForm.Mask(message)));
     }
 
     public System.Collections.Immutable.ImmutableArray<ConfigurationError> ToSorted()

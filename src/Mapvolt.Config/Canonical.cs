@@ -212,6 +212,16 @@ internal sealed class Canonical
             .Int(l.WaitingBytes)
             .Int(l.PageFeatures)
             .Int(l.PictureSide);
+        // Only when there are clients, so that the text and the digest of a document without them stay as they were.
+        if (!model.Clients.IsEmpty)
+        {
+            c.Tag("clients").Int(model.Clients.Length);
+            foreach (var client in model.Clients.Order(StringComparer.Ordinal))
+            {
+                c.Str(client);
+            }
+        }
+
         foreach (var source in model.Sources.OrderBy(x => x.Name, StringComparer.Ordinal))
         {
             c.Raw(Source(source));

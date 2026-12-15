@@ -44,7 +44,7 @@ internal static class ComparisonText
 
     /// <summary>The sign belongs to the subject: the layer or source is new, is gone, or something in it changed.</summary>
     private static char Sign(DocumentChange c) =>
-        c.Kind == ChangeKind.Changed || !(IsWhole(c, "layers") || IsWhole(c, "sources")) ? '~'
+        c.Kind == ChangeKind.Changed || !(IsWhole(c, "layers") || IsWhole(c, "sources") || IsWhole(c, "clients")) ? '~'
         : c.Kind == ChangeKind.Added ? '+'
         : '-';
 
@@ -61,7 +61,7 @@ internal static class ComparisonText
     private static string Detail(DocumentChange c)
     {
         var parts = c.Path.Split('.', 3);
-        var whole = parts.Length == 2 && parts[0] is "layers" or "sources";
+        var whole = parts.Length == 2 && parts[0] is "layers" or "sources" or "clients";
         return c.Path == "layers" ? "order changed. Capabilities list the layers in the new order."
             : whole && c.Kind == ChangeKind.Added ? $"added: {c.After}"
             : whole && c.Kind == ChangeKind.Removed
