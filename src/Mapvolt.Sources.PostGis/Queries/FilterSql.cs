@@ -13,7 +13,6 @@ namespace Mapvolt.Sources.PostGis.Queries;
 internal static class FilterSql
 {
     private const int DeepestFilter = 32;
-    private static readonly DateOnly _firstDay = new(2000, 1, 1);
 
     public static void Append(SqlText sql, RowFilter filter, TableInfo table, int depth = 0)
     {
@@ -127,30 +126,12 @@ internal static class FilterSql
                 return (NpgsqlDbType.Text, Array.ConvertAll(values, v => ToText(column, v)));
             // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
             // the first and the last value of .NET as -infinity and infinity.
+            // Dates and times go as the numbers that PostgreSQL keeps, counted from 2000-01-01. The driver would send
+            // the first and the last value of .NET as -infinity and infinity.
             case ColumnClass.Date:
-                return (
-                    NpgsqlDbType.Date,
-                    All<int>(column, values, v =>
-                        DateOnly.TryParseExact(
-                            v as string,
-                            "yyyy-MM-dd",
-                            CultureInfo.InvariantCulture,
-                            DateTimeStyles.None,
-                            out var date
-                        )
-                            ? date.DayNumber - _firstDay.DayNumber
-                            : null
-                    )
-                );
+                return (NpgsqlDbType.Date, All(column, values, ToDate));
             case ColumnClass.Time:
-                return (
-                    NpgsqlDbType.Time,
-                    All<TimeOnly>(column, values, v =>
-                        TimeOnly.TryParse(v as string, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)
-                            ? time
-                            : null
-                    )
-                );
+                return (NpgsqlDbType.Time, All(column, values, ToDay));
             case ColumnClass.Timestamp:
                 return (NpgsqlDbType.Timestamp, All(column, values, v => ToTime(v, zoned: false)));
             case ColumnClass.TimestampWithZone:
@@ -205,33 +186,30 @@ internal static class FilterSql
     private static decimal? Parse(string text) =>
         decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
 
-    /// <summary>
-    /// Microseconds since 2000-01-01. Without a zone a value counts as UTC against a column with a zone, and as written
-    /// against one without. A seventh digit is rounded half to even, as PostgreSQL does with the same text.
-    /// </summary>
-    private static long? ToTime(object value, bool zoned)
+    private static int? ToDate(object value)
     {
-        if (
-            !DateTimeOffset.TryParse(
-                value as string,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal,
-                out var time
-            )
-        )
+        // GDAL writes every date with the time 00:00:00, so midnight without a zone is the date.
+        if (IsoTime.Read(value as string) is not { Offset: null, Day: null or 0 } time)
         {
             return null;
         }
 
-        var ticks = (zoned ? time.UtcTicks : time.Ticks) - _firstDay.ToDateTime(TimeOnly.MinValue).Ticks;
-        var micros = Math.DivRem(ticks, TimeSpan.TicksPerMicrosecond, out var rest);
-        if (rest < 0)
-        {
-            (micros, rest) = (micros - 1, rest + TimeSpan.TicksPerMicrosecond);
-        }
-
-        return rest > 5 || (rest == 5 && micros % 2 != 0) ? micros + 1 : micros;
+        return time.Date.DayNumber - new DateOnly(2000, 1, 1).DayNumber;
     }
+
+    /// <summary>24:00:00 is refused: the time of a day ends before it.</summary>
+    private static TimeSpan? ToDay(object value) =>
+        IsoTime.ReadDay(value as string) is { } ticks
+        && IsoTime.RoundToMicroseconds(ticks) is var micros and < TimeSpan.TicksPerDay / TimeSpan.TicksPerMicrosecond
+            ? TimeSpan.FromTicks(micros * TimeSpan.TicksPerMicrosecond)
+            : null;
+
+    /// <summary>
+    /// Without a zone a value counts as UTC against a column with a zone, and as written against one without. A zone
+    /// against a column without one is refused: PostgreSQL would drop it without a word.
+    /// </summary>
+    private static long? ToTime(object value, bool zoned) =>
+        IsoTime.Read(value as string) is { } time && (zoned || time.Offset is null) ? time.Microseconds() : null;
 
     /// <summary>PostgreSQL holds no U+0000, and half of a UTF-16 pair is no letter at all.</summary>
     private static string ToText(ColumnInfo column, object value) =>
@@ -263,10 +241,15 @@ internal static class FilterSql
             !IsText(text) || text.Any(char.IsControl) ? "given"
             : text.Length <= 40 ? text
             : string.Concat(text.AsSpan(0, cut), "...");
-        var hint =
-            column.Class is ColumnClass.Text or ColumnClass.TextByCast ? ". Write the value in quotes"
-            : column.Class == ColumnClass.Date ? ". Write it as 2026-12-31"
-            : "";
+        var hint = column.Class switch
+        {
+            ColumnClass.Text or ColumnClass.TextByCast => ". Write the value in quotes",
+            ColumnClass.Date => ". Write it as 2026-12-31",
+            ColumnClass.Timestamp => ". Write it as 2026-12-31T10:30:00, without a zone",
+            ColumnClass.TimestampWithZone => ". Write it as 2026-12-31T10:30:00Z",
+            ColumnClass.Time => ". Write it as 10:30:00",
+            _ => "",
+        };
         return Wrong(
             $"the value {shown} does not fit column {column.Name}, which has the type {column.TypeName}{hint}"
         );
