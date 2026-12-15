@@ -9,7 +9,8 @@ namespace Mapvolt.Engine;
 /// Collects the encoded picture in native blocks. Only spans: a <see cref="Memory{T}"/> over native memory would need
 /// a third file with pointers, and no encoder asks for it.
 /// </summary>
-internal sealed class NativeWriter(IMemoryLease memory, CancellationToken ct = default)
+/// <param name="most">More bytes than this are an error: <see cref="ErrorKind.LimitReached"/>.</param>
+internal sealed class NativeWriter(IMemoryLease memory, CancellationToken ct = default, long most = long.MaxValue)
     : IBufferWriter<byte>,
         IDisposable
 {
@@ -44,6 +45,10 @@ internal sealed class NativeWriter(IMemoryLease memory, CancellationToken ct = d
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, (_block?.Span.Length ?? 0) - _used);
         _used += count;
         Length += count;
+        if (Length > most)
+        {
+            throw new NotImplementedException();
+        }
     }
 
     public Memory<byte> GetMemory(int sizeHint = 0) => throw new NotSupportedException("Use GetSpan.");
@@ -58,6 +63,9 @@ internal sealed class NativeWriter(IMemoryLease memory, CancellationToken ct = d
             _used = 0;
         }
     }
+
+    /// <summary>Sends everything in pieces, so that a <see cref="PacedWriter"/> sees the progress of the client.</summary>
+    public ValueTask CopyToAsync(PipeWriter output, CancellationToken ct) => throw new NotImplementedException();
 
     public void Dispose()
     {
