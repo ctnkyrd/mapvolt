@@ -4,7 +4,7 @@
 <xsd:complexType name="parcelsType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
 <xsd:element name="id" type="xsd:int" minOccurs="0"/>
 <xsd:element name="_x0032_nd" type="xsd:string" minOccurs="0"/>
-<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/> <!-- restricted to Polygon -->
 </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
 <xsd:element name="parcels" type="mapvolt:parcelsType" substitutionGroup="gml:AbstractFeature"/>
 </xsd:schema>
