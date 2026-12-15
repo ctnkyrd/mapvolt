@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Microsoft.AspNetCore.Http;
@@ -42,6 +43,9 @@ internal sealed partial class WfsHandler(
 
     private readonly PerSnapshot<Capabilities> _capabilities = new(snapshot => new Capabilities(snapshot));
     private readonly PerSnapshot<Schemas> _schemas = new(snapshot => new Schemas(snapshot));
+    private readonly PerSnapshot<StrongBox<bool>> _isPublic = new(snapshot =>
+        new(FeatureTypes.HasPublicType(snapshot))
+    );
     private readonly GetFeatureReader _reader = new(projection);
 
     public async Task HandleAsync(HttpContext context)
@@ -54,14 +58,15 @@ internal sealed partial class WfsHandler(
                     "The server is starting and has no active configuration yet. Try again in a few seconds."
                 );
             context.Response.Headers["Mapvolt-Revision"] = snapshot.Revision.ToString(CultureInfo.InvariantCulture);
+            var client = ReadClient(context, snapshot);
             var parameters = WfsParameters.Read(context.Request.QueryString.Value);
             parameters.Check();
             await (
                 ReadOperation(parameters) switch
                 {
-                    "GetCapabilities" => SendCapabilitiesAsync(context, snapshot),
-                    "DescribeFeatureType" => SendSchemaAsync(context, snapshot, parameters),
-                    _ => SendFeaturesAsync(context, snapshot, parameters),
+                    "GetCapabilities" => SendCapabilitiesAsync(context, snapshot, client),
+                    "DescribeFeatureType" => SendSchemaAsync(context, snapshot, client, parameters),
+                    _ => SendFeaturesAsync(context, snapshot, client, parameters),
                 }
             );
         }
@@ -80,26 +85,70 @@ internal sealed partial class WfsHandler(
         }
     }
 
-    private Task SendCapabilitiesAsync(HttpContext context, Snapshot snapshot)
+    /// <summary>
+    /// Who asks, or null for nobody. Refuses who cannot get anything here, whatever the request says. Only the option
+    /// of the host and this method give 401 and 403, besides a name that is not public.
+    /// </summary>
+    private string? ReadClient(HttpContext context, Snapshot snapshot)
+    {
+        if (snapshot.Clients.Count == 0)
+        {
+            return null; // no key has a meaning, so a wrong one does no harm either
+        }
+        string? client;
+        try
+        {
+            client = options.Client(context);
+        }
+        catch (MapvoltException e) when (e.Kind == ErrorKind.Unauthenticated)
+        {
+            throw Refused(StatusCodes.Status401Unauthorized, e.Message);
+        }
+        if (client is null)
+        {
+            return _isPublic.Get(snapshot).Value
+                ? null
+                : throw Refused(
+                    StatusCodes.Status401Unauthorized,
+                    "This service needs an access key. Send it as the password of HTTP Basic or as a Bearer token."
+                );
+        }
+        return snapshot.Clients.Contains(client)
+            ? client
+            : throw Refused(
+                StatusCodes.Status403Forbidden,
+                "The access key is valid, but the active configuration does not name its client. "
+                    + "Ask the operator of this server."
+            );
+    }
+
+    /// <summary>OGC 06-121r3 requires a code; NoApplicableCode is the only one that gives no wrong hint.</summary>
+    private static WfsException Refused(int status, string text) =>
+        new(WfsException.NoApplicableCode, null, text) { Status = status };
+
+    private Task SendCapabilitiesAsync(HttpContext context, Snapshot snapshot, string? client)
     {
         var content = _capabilities.Get(snapshot);
         var head = content.Head(options.PublicAddress(context, snapshot.Server));
+        var rest = content.Rest(client, out var isTemporary);
         // QGIS keeps a document without an expiry date for a day, and would show an outage as long. Without
-        // public_url the addresses come from the request, so only the client may keep the document.
+        // public_url the addresses come from the request, so only the client may keep the document. While clients
+        // exist, the same address has another document for the next one.
         context.Response.Headers.CacheControl =
-            content.IsTemporary ? "no-store"
+            isTemporary || snapshot.Clients.Count > 0 ? "no-store"
             : snapshot.Server.PublicUrl is null ? "private, max-age=60"
             : "max-age=60";
-        return SendAsync(context, "text/xml", [head, content.Rest]); // OGC 06-121r3, 7.3.5; no charset, as in the WMS
+        return SendAsync(context, "text/xml", [head, .. rest]); // OGC 06-121r3, 7.3.5; no charset, as in the WMS
     }
 
     /// <summary>What the client can correct comes before an outage, which goes away by waiting.</summary>
-    private Task SendSchemaAsync(HttpContext context, Snapshot snapshot, WfsParameters parameters)
+    private Task SendSchemaAsync(HttpContext context, Snapshot snapshot, string? client, WfsParameters parameters)
     {
         var schemas = _schemas.Get(snapshot);
+        var asksForKey = client is null && snapshot.Clients.Count > 0;
         var types = parameters.Optional(WfsParameter.TypeNames) is { } names
-            ? FeatureTypes.Read(names, schemas.Find)
-            : schemas.Types;
+            ? FeatureTypes.Read(names, name => schemas.Find(name, client), asksForKey)
+            : schemas.TypesFor(client);
         if (parameters.Optional(WfsParameter.OutputFormat) is { } format && !OutputFormats.IsGml(format))
         {
             throw new WfsException(
@@ -119,7 +168,8 @@ internal sealed partial class WfsHandler(
                     + "Try again later, or name only other layers in TYPENAMES."
             );
         }
-        context.Response.Headers.CacheControl = "max-age=60"; // no address is inside
+        // No address is inside. While clients exist, the next one may get other types at the same address.
+        context.Response.Headers.CacheControl = snapshot.Clients.Count > 0 ? "no-store" : "max-age=60";
         return SendAsync(context, OutputFormats.Gml, schemas.Of(types));
     }
 
