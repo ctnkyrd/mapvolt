@@ -40,16 +40,18 @@
     options.url = address("");
   } else {
     options.strategy = mode === "bbox" ? ol.loadingstrategy.bbox : ol.loadingstrategy.all;
-    options.loader = async (extent, resolution, projection, success, failure) => {
+    // Since OpenLayers 10.11.0 (not in 10.8.0) a loader that returns a promise is the normal form: the source adds the
+    // features that the promise gives, fires featuresloadend itself, and fires featuresloaderror when the promise fails.
+    // The success and failure arguments are then switched off (source/Vector.js, loadFeatures: `disableCallbacks =
+    // true`), so a loader that adds the features and calls success() itself gets an error: addFeatures(undefined) throws.
+    options.loader = async (extent, resolution, projection) => {
       log.extents.push(extent);
       const box = mode === "bbox" ? `&BBOX=${extent.join(",")},EPSG:3857` : "";
       try {
-        const features = await readPages(address(`&COUNT=${count}${box}`), projection);
-        source.addFeatures(features);
-        success(features);
+        return await readPages(address(`&COUNT=${count}${box}`), projection);
       } catch (error) {
         log.errors.push(String(error));
-        failure();
+        throw error; // the source fires featuresloaderror
       }
     };
   }
