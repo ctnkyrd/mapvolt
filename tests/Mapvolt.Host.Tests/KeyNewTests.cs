@@ -17,7 +17,7 @@ public sealed partial class KeyNewTests : IDisposable
 {
     private const string Rule = "[A-Za-z_][A-Za-z0-9_-]*";
 
-    /// <summary>Wrong use of any command, section 4 of the specification.</summary>
+    /// <summary>Wrong use of any command, section 1.4 of the specification.</summary>
     private const int WrongUse = 64;
 
     private readonly string _folder = Directory.CreateTempSubdirectory("mapvolt-key-new-").FullName;

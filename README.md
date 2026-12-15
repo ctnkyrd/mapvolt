@@ -35,9 +35,11 @@ nothing here is ready for production. The first version is small on purpose. Wha
 - styles with rules by attribute and scale, outlines with casing, dashes, five symbols
 - a database that is down costs only its own layers, also at the start; they come back without a restart
 - limits for time, rows and memory on every request; what is refused says why and what to change
+- access keys: a layer can be restricted to named clients, who send a key as HTTP Basic or Bearer
 
-Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and login. A container image
-and a Homebrew package are planned for `v0.1.0-alpha.2`. Connection poolers such as PgBouncer are not supported yet.
+Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and keys in the address. A container
+image and a Homebrew package are planned for `v0.1.0-alpha.2`. Connection poolers such as PgBouncer are not supported
+yet.
 
 ## Try it
 
@@ -89,7 +91,8 @@ shows it. Use a database role that can only read what may be public.
 
 Open `http://127.0.0.1:8080/` for the address of the service, and add that address to a WMS client. The
 server listens on `127.0.0.1:8080`. Change it with `--listen` or `MAPVOLT_LISTEN`, for example
-`--listen 0.0.0.0:8080`. **There is no login**, so open other addresses only on a network you trust.
+`--listen 0.0.0.0:8080`. **Without `clients` every layer is public** (see [Access keys](#access-keys)), so open
+other addresses only on a network you trust.
 The features of a layer come over WFS at `http://localhost:8080/wfs`. In QGIS: Layer, Add WFS Layer, a new
 connection with that URL, then Connect. With GDAL, one layer into a GeoPackage:
 
@@ -110,6 +113,53 @@ memory, and under load the process grows far beyond its own limit:
 ```
 export MALLOC_MMAP_THRESHOLD_=32768 MALLOC_TRIM_THRESHOLD_=1048576
 ```
+
+## Access keys
+
+Without `clients` every layer can be read by everyone who reaches the server. To restrict a layer, name the
+clients, and say for every layer who may read it:
+
+```yaml
+clients:
+  planning:
+  portal:
+layers:
+  roads:
+    source: city
+    table: osm.roads
+    access: { public: all }
+  parcels:
+    source: city
+    table: cadastre.parcels
+    access: { planning: all, portal: map }
+```
+
+`all` means maps (WMS) and features (WFS); `map` or `features` gives one of them. With `clients` every layer
+needs `access`: a layer without it is an error, never public. A key never stands in the document; one there is
+refused.
+
+Make a key for a client:
+
+```
+mapvolt key new planning
+```
+
+In the container image the program is `dotnet /app/mapvolt.dll`, so run
+`docker exec <container> dotnet /app/mapvolt.dll key new planning`. Use `docker exec`, not `docker run`, so that
+the key does not land in the log of a container. The command writes
+no file. It prints the key once, and a line with its hash. Write that line into a file whose first line is
+`{"format":1}`, and name the file in `MAPVOLT_KEYS`. The server notices a change of the file within about 2 s
+**[measured]**. To revoke a key, add `"revoked":"2026-12-15"` to its line or delete the line.
+
+A client sends the key as the password of HTTP Basic (the user name is ignored) or as `Authorization: Bearer`, never
+in the address. In QGIS use a Basic login, or the "API header" method with `Authorization`. GDAL sends Basic with
+`GDAL_HTTP_USERPWD=any:KEY` in the environment (for WFS not as `-oo`); do not set `GDAL_HTTP_AUTH=ANY` or `ANYSAFE`,
+because GDAL then sends the key only after a 401 and sees only the public layers. A layer that a client may not read
+looks to it like a layer that does not exist. Answers to a request with a key are never stored by caches
+(`Cache-Control: no-store`), and no log line holds a key. Mapvolt ends no TLS: where the network is not trusted, put a
+proxy with TLS in front, or keys travel readable. A key typed by mistake into `LAYERS` or `TYPENAMES` comes back in
+the error text to whoever sent it. A browser that holds a Basic login for the server may send it with pictures that a
+foreign page loads from there.
 
 ## Clients
 

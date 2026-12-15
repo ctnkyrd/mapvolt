@@ -124,7 +124,7 @@ public sealed class ConfigurationTests : IDisposable
 
         var code = await Cli.RunAsync(["serve", argument], output, error);
 
-        Assert.Equal(64, code); // section 4 of the specification
+        Assert.Equal(64, code); // section 1.4 of the specification
         Assert.Empty(output.ToString());
         Assert.StartsWith("mapvolt: ", error.ToString(), StringComparison.Ordinal);
     }
