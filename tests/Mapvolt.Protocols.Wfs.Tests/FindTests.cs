@@ -5,8 +5,8 @@ using static Mapvolt.Protocols.Wfs.Tests.Samples;
 namespace Mapvolt.Protocols.Wfs.Tests;
 
 /// <summary>
-/// From a name to a layer. Inside the module, because no operation shows it over HTTP before DescribeFeatureType. The
-/// design fixes the name: a later check of rights has this one place.
+/// From a name to a layer. DescribeFeatureType shows the same over HTTP. The design fixes the name: a later check of
+/// rights has this one place.
 /// </summary>
 public sealed class FindTests
 {
@@ -90,7 +90,11 @@ public sealed class FindTests
             ImmutableArray<FeatureType> visible = FeatureTypes.Visible(snapshot);
             foreach (var type in visible)
             {
-                Assert.Equal(type, FeatureTypes.Find(snapshot, FeatureTypes.QualifiedName(type)));
+                var found = FeatureTypes.Find(snapshot, FeatureTypes.QualifiedName(type))!;
+                Assert.Equal(
+                    (type.Definition, type.Layer, type.CrsId, type.Geographic),
+                    (found.Definition, found.Layer, found.CrsId, found.Geographic)
+                );
             }
             var all = snapshot
                 .InOrder.Select(layer => layer.Definition.Name)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mapvolt="urn:mapvolt:features" targetNamespace="urn:mapvolt:features" elementFormDefault="qualified" version="1.0">
+<xsd:import namespace="http://www.opengis.net/gml/3.2" schemaLocation="http://schemas.opengis.net/gml/3.2.1/gml.xsd"/>
+<xsd:complexType name="placesType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geom" type="gml:PointPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="places" type="mapvolt:placesType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="tracksType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:CurvePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="tracks" type="mapvolt:tracksType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="areasType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="areas" type="mapvolt:areasType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="stopsType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:MultiPointPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="stops" type="mapvolt:stopsType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="streamsType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:MultiCurvePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="streams" type="mapvolt:streamsType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="districtsType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:MultiSurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="districts" type="mapvolt:districtsType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="shapesType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="kind" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geom" type="gml:GeometryPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="shapes" type="mapvolt:shapesType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="curiositiesType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:GeometryPropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="curiosities" type="mapvolt:curiositiesType" substitutionGroup="gml:AbstractFeature"/>
+</xsd:schema>

@@ -112,6 +112,28 @@ internal static class Samples
         );
     }
 
+    /// <summary>The layer with everything that its schema shows.</summary>
+    /// <param name="properties">Null: the document has no such list.</param>
+    public static CompiledLayer Table(
+        this CompiledLayer layer,
+        AttributeColumn[] columns,
+        GeometryKind? kind = GeometryKind.Polygon,
+        bool multi = false,
+        string[]? properties = null,
+        string geometry = "geom"
+    ) =>
+        layer with
+        {
+            Definition = layer.Definition with { Properties = properties?.ToImmutableArray() },
+            Facts = layer.Facts with
+            {
+                Columns = [.. columns],
+                OnlyKind = kind,
+                Multi = multi,
+                GeometryColumn = geometry,
+            },
+        };
+
     /// <summary>The same document and revision while these layers cannot be read.</summary>
     public static Snapshot Without(this Snapshot full, string[] names, bool extentKnown = true)
     {

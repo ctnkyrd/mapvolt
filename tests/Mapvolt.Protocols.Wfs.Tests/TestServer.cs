@@ -20,6 +20,7 @@ internal sealed record OwsError(string Code, string? Locator, string Text);
 internal sealed class TestServer : IAsyncDisposable
 {
     public const string GetCapabilities = "SERVICE=WFS&REQUEST=GetCapabilities";
+    public const string DescribeFeatureType = "SERVICE=WFS&VERSION=2.0.0&REQUEST=DescribeFeatureType";
     public const string DefaultAddress = "https://maps.example.org/gis";
 
     private readonly WebApplication _app;
@@ -107,6 +108,19 @@ internal sealed class TestServer : IAsyncDisposable
         var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.True(200 == (int)response.StatusCode, $"{(int)response.StatusCode} for {query}\n{body}");
         Assert.Equal("text/xml", response.Content.Headers.GetValues("Content-Type").Single()); // OGC 06-121r3, 7.3.5
+        return body;
+    }
+
+    /// <summary>The bytes of a schema as text, after the checks that hold for each of them.</summary>
+    /// <param name="more">What stands after the name of the operation.</param>
+    public async Task<string> GetSchemaAsync(string more = "", Snapshot? snapshot = null)
+    {
+        Snapshots.Current = snapshot ?? Snapshots.Current;
+        using var response = await GetAsync(DescribeFeatureType + more);
+        var body = Page.Text(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+        Assert.True(200 == (int)response.StatusCode, $"{(int)response.StatusCode} for {more}\n{body}");
+        Assert.Equal("application/gml+xml; version=3.2", response.Content.Headers.GetValues("Content-Type").Single());
+        Assert.Equal("max-age=60", response.Headers.GetValues("Cache-Control").Single()); // no address is inside
         return body;
     }
 

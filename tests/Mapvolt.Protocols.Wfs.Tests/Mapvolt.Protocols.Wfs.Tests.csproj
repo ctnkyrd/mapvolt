@@ -7,6 +7,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Update="pages\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="pages\*;schemas\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

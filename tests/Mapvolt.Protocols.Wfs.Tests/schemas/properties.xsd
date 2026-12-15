@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:mapvolt="urn:mapvolt:features" targetNamespace="urn:mapvolt:features" elementFormDefault="qualified" version="1.0">
+<xsd:import namespace="http://www.opengis.net/gml/3.2" schemaLocation="http://schemas.opengis.net/gml/3.2.1/gml.xsd"/>
+<xsd:complexType name="everythingType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="id" type="xsd:int" minOccurs="0"/>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="area" type="xsd:double" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="everything" type="mapvolt:everythingType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="without-keyType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="area" type="xsd:double" minOccurs="0"/>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="without-key" type="mapvolt:without-keyType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="twiceType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="id" type="xsd:int" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="twice" type="mapvolt:twiceType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="geometry_namedType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="id" type="xsd:int" minOccurs="0"/>
+<xsd:element name="name" type="xsd:string" minOccurs="0"/>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="geometry_named" type="mapvolt:geometry_namedType" substitutionGroup="gml:AbstractFeature"/>
+<xsd:complexType name="nothingType"><xsd:complexContent><xsd:extension base="gml:AbstractFeatureType"><xsd:sequence>
+<xsd:element name="geom" type="gml:SurfacePropertyType" minOccurs="0"/>
+</xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+<xsd:element name="nothing" type="mapvolt:nothingType" substitutionGroup="gml:AbstractFeature"/>
+</xsd:schema>
