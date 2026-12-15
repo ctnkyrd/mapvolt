@@ -1,0 +1,9 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <PropertyIsGreaterThanOrEqualTo>
+    <ValueReference>built</ValueReference><Literal>2020-01-01T00:00:00</Literal>
+  </PropertyIsGreaterThanOrEqualTo>
+</Filter>

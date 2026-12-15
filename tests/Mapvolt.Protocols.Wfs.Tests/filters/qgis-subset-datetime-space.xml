@@ -1,0 +1,6 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsGreaterThan>
+    <fes:ValueReference>mapvolt:updated</fes:ValueReference>
+    <fes:Literal>2026-01-01 10:30:00</fes:Literal>
+  </fes:PropertyIsGreaterThan>
+</fes:Filter>

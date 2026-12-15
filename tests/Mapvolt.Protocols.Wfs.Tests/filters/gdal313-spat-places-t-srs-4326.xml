@@ -1,0 +1,11 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <BBOX>
+    <ValueReference>mapvolt:geom</ValueReference><gml:Envelope>
+      <gml:lowerCorner>40.8999999999999986 28.8999999999999986</gml:lowerCorner><gml:upperCorner>41.1000000000000014 29.1000000000000014</gml:upperCorner>
+    </gml:Envelope>
+  </BBOX>
+</Filter>

@@ -1,0 +1,17 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <And>
+    <Or>
+      <PropertyIsEqualTo>
+        <ValueReference>kind</ValueReference><Literal>konut</Literal>
+      </PropertyIsEqualTo><PropertyIsGreaterThan>
+        <ValueReference>floors</ValueReference><Literal>4</Literal>
+      </PropertyIsGreaterThan>
+    </Or><Not>
+      <PropertyIsLessThan><ValueReference>area</ValueReference><Literal>100</Literal></PropertyIsLessThan>
+    </Not>
+  </And>
+</Filter>

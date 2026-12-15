@@ -1,0 +1,15 @@
+<Filter
+  xmlns="http://www.opengis.net/fes/2.0"
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+>
+  <Not>
+    <Or>
+      <PropertyIsEqualTo>
+        <ValueReference>kind</ValueReference><Literal>konut</Literal>
+      </PropertyIsEqualTo><PropertyIsEqualTo>
+        <ValueReference>kind</ValueReference><Literal>ticari</Literal>
+      </PropertyIsEqualTo>
+    </Or>
+  </Not>
+</Filter>

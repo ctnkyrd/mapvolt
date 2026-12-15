@@ -1,0 +1,5 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">
+  <fes:PropertyIsEqualTo>
+    <fes:ValueReference>ad</fes:ValueReference><fes:Literal>&#199;aml&#305;ca Parseli</fes:Literal>
+  </fes:PropertyIsEqualTo>
+</fes:Filter>

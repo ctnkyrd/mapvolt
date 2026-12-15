@@ -1,0 +1,6 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsLike singleChar="_" escapeChar="\" wildCard="%" matchCase="false">
+    <fes:ValueReference>mapvolt:ad</fes:ValueReference>
+    <fes:Literal>ç%</fes:Literal>
+  </fes:PropertyIsLike>
+</fes:Filter>

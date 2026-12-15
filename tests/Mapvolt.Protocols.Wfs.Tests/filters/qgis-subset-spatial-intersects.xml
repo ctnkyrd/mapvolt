@@ -1,0 +1,16 @@
+<fes:Filter
+  xmlns:fes="http://www.opengis.net/fes/2.0"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+  xmlns:mapvolt="urn:mapvolt:features"
+>
+  <fes:Intersects>
+    <fes:ValueReference>mapvolt:geom</fes:ValueReference>
+    <gml:Polygon srsName="urn:ogc:def:crs:EPSG::3857" gml:id="qgis_id_geom_1">
+      <gml:exterior>
+        <gml:LinearRing>
+          <gml:posList srsDimension="2">3224000 5012000 3224500 5012000 3224500 5012300 3224000 5012000</gml:posList>
+        </gml:LinearRing>
+      </gml:exterior>
+    </gml:Polygon>
+  </fes:Intersects>
+</fes:Filter>

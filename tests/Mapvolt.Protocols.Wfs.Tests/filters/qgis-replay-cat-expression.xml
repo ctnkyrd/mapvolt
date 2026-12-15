@@ -1,0 +1,21 @@
+<fes:Filter
+  xmlns:mapvolt="urn:mapvolt:features"
+  xmlns:gml="http://www.opengis.net/gml/3.2"
+  xmlns:fes="http://www.opengis.net/fes/2.0"
+>
+  <fes:And>
+    <fes:BBOX>
+      <fes:ValueReference>mapvolt:geom</fes:ValueReference>
+      <gml:Envelope srsName="urn:ogc:def:crs:EPSG::3857">
+        <gml:lowerCorner>3223820 5011900</gml:lowerCorner>
+        <gml:upperCorner>3224540 5012300</gml:upperCorner>
+      </gml:Envelope>
+    </fes:BBOX>
+    <fes:PropertyIsEqualTo xmlns:fes="http://www.opengis.net/fes/2.0">
+      <fes:Function xmlns:fes="http://www.opengis.net/fes/2.0" name="upper">
+        <fes:ValueReference>mapvolt:kind</fes:ValueReference>
+      </fes:Function>
+      <fes:Literal xmlns:fes="http://www.opengis.net/fes/2.0">KONUT</fes:Literal>
+    </fes:PropertyIsEqualTo>
+  </fes:And>
+</fes:Filter>

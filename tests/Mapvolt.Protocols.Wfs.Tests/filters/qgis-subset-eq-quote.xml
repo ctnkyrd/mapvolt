@@ -1,0 +1,6 @@
+<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0" xmlns:mapvolt="urn:mapvolt:features">
+  <fes:PropertyIsEqualTo>
+    <fes:ValueReference>mapvolt:ad</fes:ValueReference>
+    <fes:Literal>O'Brien "x" &amp; &lt;y></fes:Literal>
+  </fes:PropertyIsEqualTo>
+</fes:Filter>
