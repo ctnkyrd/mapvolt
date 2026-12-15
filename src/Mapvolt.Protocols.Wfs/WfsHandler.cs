@@ -11,11 +11,18 @@ using Microsoft.Extensions.Logging;
 namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>Answers one WFS request. Holds no state but the documents of the active snapshot.</summary>
-internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions options, ILogger<WfsHandler> logger)
+internal sealed partial class WfsHandler(
+    ISnapshotProvider snapshots,
+    FeatureReader features,
+    IProjection projection,
+    WfsOptions options,
+    ILogger<WfsHandler> logger
+)
 {
     private const string RetryAfterSeconds = "5";
     private const int Piece = 32 * 1024;
-    private const string Offered = "This service offers REQUEST=GetCapabilities and REQUEST=DescribeFeatureType.";
+    private const string Offered =
+        "This service offers REQUEST=GetCapabilities, REQUEST=DescribeFeatureType and REQUEST=GetFeature.";
 
     /// <summary>Operations that 09-025r2 defines, by their right spelling. Others are no operation of WFS.</summary>
     private static readonly FrozenDictionary<string, string> _operations = new[]
@@ -35,6 +42,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
 
     private readonly PerSnapshot<Capabilities> _capabilities = new(snapshot => new Capabilities(snapshot));
     private readonly PerSnapshot<Schemas> _schemas = new(snapshot => new Schemas(snapshot));
+    private readonly GetFeatureReader _reader = new(projection);
 
     public async Task HandleAsync(HttpContext context)
     {
@@ -49,9 +57,12 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
             var parameters = WfsParameters.Read(context.Request.QueryString.Value);
             parameters.Check();
             await (
-                ReadOperation(parameters) == "GetCapabilities"
-                    ? SendCapabilitiesAsync(context, snapshot)
-                    : SendSchemaAsync(context, snapshot, parameters)
+                ReadOperation(parameters) switch
+                {
+                    "GetCapabilities" => SendCapabilitiesAsync(context, snapshot),
+                    "DescribeFeatureType" => SendSchemaAsync(context, snapshot, parameters),
+                    _ => SendFeaturesAsync(context, snapshot, parameters),
+                }
             );
         }
         catch (Exception e) when (context.RequestAborted.IsCancellationRequested)
@@ -149,15 +160,14 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         {
             return operation;
         }
-        if (operation == "GetFeature" && parameters.Refusal is { } refusal)
+        if (operation == "GetFeature")
         {
-            throw refusal;
+            return parameters.Refusal is { } refusal ? throw refusal : operation;
         }
-        // GetFeature comes with part 10. It leaves this line then.
         throw new WfsException(
             WfsException.OperationNotSupported,
             operation,
-            $"REQUEST={operation} is not supported{(operation == "GetFeature" ? " yet" : "")}. {Offered}"
+            $"REQUEST={operation} is not supported. {Offered}"
         );
     }
 
@@ -169,6 +179,11 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
         if (error is not (WfsException or MapvoltException { Kind: ErrorKind.Busy or ErrorKind.SourceUnavailable }))
         {
             InternalError(error, id);
+        }
+        else if (error is WfsException { Status: StatusCodes.Status500InternalServerError })
+        {
+            // The text names layer and key, nothing else of the row; the exception would tell more.
+            NotWritten(id, error.Message);
         }
         else if (error.InnerException is { } cause)
         {
@@ -213,10 +228,20 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
     }
 
     /// <summary>Sends pieces of bytes as one body, so that requests can share them.</summary>
-    private async Task SendAsync(HttpContext context, string contentType, IReadOnlyList<ReadOnlyMemory<byte>> body)
+    private Task SendAsync(HttpContext context, string contentType, IReadOnlyList<ReadOnlyMemory<byte>> body) =>
+        SendAsync(context, contentType, body.Sum(piece => (long)piece.Length), (writer, ct) =>
+            CopyAsync(body, writer, ct)
+        );
+
+    private async Task SendAsync(
+        HttpContext context,
+        string contentType,
+        long length,
+        Func<PipeWriter, CancellationToken, ValueTask> copy
+    )
     {
         context.Response.ContentType = contentType;
-        context.Response.ContentLength = body.Sum(piece => (long)piece.Length);
+        context.Response.ContentLength = length;
         if (HttpMethods.IsHead(context.Request.Method))
         {
             return;
@@ -235,7 +260,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
                 ClientTooSlow(context.TraceIdentifier);
                 context.Abort();
             });
-            await CopyAsync(body, writer, context.RequestAborted);
+            await copy(writer, context.RequestAborted);
         }
         finally
         {
@@ -287,6 +312,9 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
 
     [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} ended with an error of the server or its source.")]
     private partial void RequestFailed(Exception exception, string requestId);
+
+    [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} could not be answered: {Text}")]
+    private partial void NotWritten(string requestId, string text);
 
     [LoggerMessage(LogLevel.Error, "WFS request {RequestId} failed with an internal error.")]
     private partial void InternalError(Exception exception, string requestId);
