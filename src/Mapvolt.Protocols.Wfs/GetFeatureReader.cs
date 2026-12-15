@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
@@ -14,6 +15,8 @@ internal sealed class GetFeatureReader(IProjection projection)
 {
     /// <summary>The highest COUNT is the larger of this and limits.page_features.</summary>
     private const int HighestCount = 100_000;
+
+    private readonly PerSnapshot<FrozenDictionary<string, UnavailableLayer>> _away = new(FeatureTypes.AwayByName);
 
     /// <param name="client">A client of the snapshot. Null: nobody, who gets only what is public.</param>
     public GetFeature Read(WfsParameters parameters, Snapshot snapshot, string? client = null)
@@ -91,7 +94,7 @@ internal sealed class GetFeatureReader(IProjection projection)
         );
     }
 
-    private static FeatureType TypeOf(WfsParameters parameters, Snapshot snapshot, string? client)
+    private FeatureType TypeOf(WfsParameters parameters, Snapshot snapshot, string? client)
     {
         var names = parameters.Optional(WfsParameter.TypeNames)
             ?? throw new WfsException(
@@ -114,7 +117,8 @@ internal sealed class GetFeatureReader(IProjection projection)
             );
         }
         var asksForKey = client is null && snapshot.Clients.Count > 0;
-        return FeatureTypes.Read(names, name => FeatureTypes.Find(snapshot, name, client), asksForKey)[0];
+        var away = _away.Get(snapshot);
+        return FeatureTypes.Read(names, name => FeatureTypes.Find(away, snapshot, name, client), asksForKey)[0];
     }
 
     private static bool IsHits(string? value) =>
