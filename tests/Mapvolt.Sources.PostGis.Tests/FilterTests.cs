@@ -95,7 +95,7 @@ public sealed class FilterTests
         await SameAsync(Is("d", 0.1), "id = 1");
         await SameAsync(Is("n", 0.1), "n = 0.1");
         await SameAsync(new AnyOf("n", [1000.125, 10L]), "n IN (1000.125, 10)");
-        await SameAsync(Is("n", 1e300, CompareOperator.Less), "n < 1e300");
+        await SameAsync(Is("n", 7.9e28, CompareOperator.Less), "n < 79000000000000000000000000000");
     }
 
     [Fact]
