@@ -36,26 +36,6 @@ internal interface IKeyFileSystem
     string? LinkTarget(string path);
 }
 
-/// <summary>The real file system.</summary>
-internal sealed class KeyFileSystem : IKeyFileSystem
-{
-    public static KeyFileSystem Instance { get; } = new();
-
-    public KeyFileRead Read(string path) => throw new NotImplementedException();
-
-    public string? MountInfo() => throw new NotImplementedException();
-
-    public string? LinkTarget(string path) => throw new NotImplementedException();
-}
-
-/// <summary>Finds whether the file of keys is a mount point of its own.</summary>
-internal static class KeyFileMount
-{
-    /// <summary>Whether the path or its link target is a mount point in the text of <c>/proc/self/mountinfo</c>.</summary>
-    public static bool IsAlone(string? mountInfo, string path, string? linkTarget) =>
-        throw new NotImplementedException();
-}
-
 /// <summary>
 /// The file <c>keys</c>, format 1. A thread of its own checks it by content: 1 s after the last check, and 100 ms
 /// after a read that gave a new result, which applies only when the second read is equal. Lookups never wait for a read.
