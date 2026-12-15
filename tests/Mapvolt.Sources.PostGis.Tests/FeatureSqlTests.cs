@@ -16,11 +16,11 @@ public sealed class FeatureSqlTests
         new Compare("lanes", CompareOperator.Less, 5L),
     ]);
 
-    private static TableInfo Table(string geometry = "LINESTRING", bool mayHaveZ = false)
+    private static TableInfo Table(string geometry = "LINESTRING", bool mayHaveZ = false, int srid = 3857)
     {
         ColumnInfo Column(string name, ColumnClass columnClass, AttributeType attribute, string type) =>
             new(name, columnClass, attribute, type, true, null);
-        var type = new GeometryType(geometry, 3857, mayHaveZ);
+        var type = new GeometryType(geometry, srid, mayHaveZ);
         var geom = new ColumnInfo("geom", ColumnClass.Geometry, AttributeType.Bytes, "geometry", false, type);
         ImmutableArray<ColumnInfo> columns =
         [
@@ -78,11 +78,84 @@ public sealed class FeatureSqlTests
         ["features-any-type"] = () => Sql(QueryPurpose.Features, ["class"], table: Table("GEOMETRY", true)),
         ["count-no-condition"] = () => Sql(QueryPurpose.Count),
         ["count-filters"] = () => Sql(QueryPurpose.Count, filter: _open, asked: _wide, box: _box),
+        ["count-or"] = () => Sql(QueryPurpose.Count, asked: new Or([Is("class", "motorway"), new IsNull("lanes")])),
+        ["count-or-empty"] = () => Sql(QueryPurpose.Count, asked: new Or([])),
+        ["count-not"] = () => Sql(QueryPurpose.Count, asked: new Not(Is("lanes", 2L))),
+        ["count-like"] = () =>
+            Sql(
+                QueryPurpose.Count,
+                asked: new AllOf([
+                    new Like("class", "a\\_b%'; DROP TABLE roads; --", MatchCase: true),
+                    new Like("state", "op_n", MatchCase: false),
+                    new Like("code", "a0ee%", MatchCase: true),
+                ])
+            ),
+        ["count-in-box"] = () => Sql(QueryPurpose.Count, asked: new InBox(_box)),
+        ["features-box-no-srid"] = () =>
+            Sql(
+                QueryPurpose.Features,
+                asked: new Not(new InBox(new Box(1, 2, 3, 4))),
+                box: _box,
+                table: Table(srid: 0)
+            ),
+        ["features-nested"] = () =>
+            Sql(
+                QueryPurpose.Features,
+                filter: _open,
+                asked: new Or([
+                    new Like("class", "%way", MatchCase: false),
+                    new Not(new IsNull("lanes")),
+                    new InBox(_box),
+                    new AllOf([new AnyOf("lanes", [1L, 2L]), new Not(new Or([Is("class", "path"), new Or([])]))]),
+                ])
+            ),
     };
+
+    private static Compare Is(string column, object value) => new(column, CompareOperator.Equal, value);
 
     public static readonly TheoryData<string> Names = [.. _forms.Keys];
 
     [Theory]
     [MemberData(nameof(Names))]
     public void Sql_is_as_stored(string name) => SqlTests.AssertIsStored(name, _forms[name]());
+
+    /// <summary>
+    /// With an infinite corner PostGIS misses the points inside without a word, and a NaN is an error of the database. So
+    /// such a box never gets as far as a statement.
+    /// </summary>
+    [Theory]
+    [InlineData(double.NaN, 0, 1, 1)]
+    [InlineData(0, double.NegativeInfinity, 1, 1)]
+    [InlineData(0, 0, double.PositiveInfinity, 1)]
+    [InlineData(0, 0, 1, double.NaN)]
+    public void A_box_that_is_not_finite_is_refused_before_the_database(double x1, double y1, double x2, double y2)
+    {
+        var box = new Box(x1, y1, x2, y2);
+        foreach (var purpose in new[] { QueryPurpose.Features, QueryPurpose.Count })
+        {
+            AssertRefused(() => Sql(purpose, box: box));
+            AssertRefused(() => Sql(purpose, asked: new InBox(box)));
+            AssertRefused(() => Sql(purpose, asked: new Not(new Or([new InBox(_box), new InBox(box)]))));
+        }
+    }
+
+    /// <summary>The reader of a filter allows 32 levels. One that is far deeper must not end the process.</summary>
+    [Fact]
+    public void Nesting_has_a_limit_for_every_kind_of_condition()
+    {
+        foreach (
+            var around in new Func<RowFilter, RowFilter>[] { f => new Not(f), f => new Or([f]), f => new AllOf([f]) }
+        )
+        {
+            RowFilter Nested(int levels) =>
+                Enumerable.Range(0, levels).Aggregate(Is("lanes", 2L), (RowFilter f, int _) => around(f));
+
+            Assert.Contains("\"lanes\" = $1", Sql(QueryPurpose.Count, asked: Nested(32)), StringComparison.Ordinal);
+            AssertRefused(() => Sql(QueryPurpose.Count, asked: Nested(33)));
+            AssertRefused(() => Sql(QueryPurpose.Count, asked: Nested(100_000)));
+        }
+    }
+
+    private static void AssertRefused(Func<string> build) =>
+        Assert.Equal(ErrorKind.InvalidParameter, Assert.Throws<MapvoltException>(build).Kind);
 }
