@@ -28,7 +28,7 @@ internal static class HealthProbe
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException)
         {
             await error.WriteLineAsync(
-                $"mapvolt: no answer from {host}:{line.Listen[(colon + 1)..]}. Is the server running?"
+                KeyMask.Of($"mapvolt: no answer from {host}:{line.Listen[(colon + 1)..]}. Is the server running?")
             );
         }
         return 1;

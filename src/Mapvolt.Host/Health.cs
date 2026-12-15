@@ -19,8 +19,17 @@ internal static class Health
             .WithMetadata(new ReadsNoKey());
         routes
             .MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
-                Send(context, state.IsReady ? 200 : 503, state.Status, state.DownSources, state.UnavailableLayers)
-            )
+            {
+                // While clients exist the state alone is shown: names and counts of sources and layers go to the log.
+                var onlyState = state.Current?.Clients.Count > 0;
+                return Send(
+                    context,
+                    state.IsReady ? 200 : 503,
+                    state.Status,
+                    onlyState ? [] : state.DownSources,
+                    onlyState ? 0 : state.UnavailableLayers
+                );
+            })
             .WithMetadata(new ReadsNoKey());
     }
 

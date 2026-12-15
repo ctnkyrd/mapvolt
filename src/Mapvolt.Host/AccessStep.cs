@@ -62,6 +62,12 @@ internal sealed partial class AccessStep
     private readonly ServerState _state;
     private readonly ILogger _logger;
     private readonly Func<object, Task> _start;
+    private readonly TimerCallback _writeFailures;
+
+    // Requests refused for want of a valid key since the last line, and whether a timer waits to write it.
+    private int _failed;
+    private int _armed;
+    private ITimer? _timer;
 
     // The routes that the guard has named, one line each.
     private readonly ConcurrentDictionary<Endpoint, byte> _named = new();
@@ -77,6 +83,7 @@ internal sealed partial class AccessStep
         _state = state;
         _logger = logger;
         _start = Start;
+        _writeFailures = WriteFailures;
     }
 
     public RequestDelegate Wrap(RequestDelegate next) => context => Invoke(context, next);
@@ -85,13 +92,44 @@ internal sealed partial class AccessStep
     /// The client that the step found, for <c>WmsOptions.Client</c> and <c>WfsOptions.Client</c>: null for nobody.
     /// </summary>
     /// <exception cref="MapvoltException">The request has no valid key.</exception>
-    public string? ClientOf(HttpContext context) =>
-        context.Features.Get<AccessFinding>() switch
+    public string? ClientOf(HttpContext context)
+    {
+        switch (context.Features.Get<AccessFinding>())
         {
-            null => null,
-            { NoValidKey: true } => throw new MapvoltException(ErrorKind.Unauthenticated, NoValidKey),
-            var finding => finding.Client,
-        };
+            case null:
+                return null;
+            case { NoValidKey: true }:
+                CountFailure();
+                throw new MapvoltException(ErrorKind.Unauthenticated, NoValidKey);
+            case var finding:
+                return finding.Client;
+        }
+    }
+
+    /// <summary>
+    /// A request that a module refused for want of a valid key. The first one after a line starts a timer of a minute;
+    /// the line says how many came, and a minute with none writes nothing. No count is lost, also when no request follows.
+    /// </summary>
+    private void CountFailure()
+    {
+        Interlocked.Increment(ref _failed);
+        if (Interlocked.CompareExchange(ref _armed, 1, 0) == 0)
+        {
+            var clock = _state.Keys?.Clock ?? TimeProvider.System;
+            _timer = clock.CreateTimer(_writeFailures, null, LineEvery, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void WriteFailures(object? unused)
+    {
+        // Open to the next failure first: one that comes now arms a timer of its own, and this line may count it too.
+        Volatile.Write(ref _armed, 0);
+        if (Interlocked.Exchange(ref _failed, 0) is var count and > 0)
+        {
+            var problem = _state.Keys?.Problem;
+            FailedKeys(count, problem is null ? "" : " " + problem);
+        }
+    }
 
     private Task Invoke(HttpContext context, RequestDelegate next)
     {
@@ -391,6 +429,12 @@ internal sealed partial class AccessStep
             + "Authorization header."
     )]
     private partial void KeyInAddress(string id, string client, int count);
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "access: {Count} request(s) had no valid access key since the last line about them.{Reason}"
+    )]
+    private partial void FailedKeys(int count, string reason);
 
     [LoggerMessage(
         LogLevel.Error,

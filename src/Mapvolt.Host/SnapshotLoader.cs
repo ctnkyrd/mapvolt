@@ -24,7 +24,8 @@ internal sealed partial class SnapshotLoader(
     TextWriter errorStream,
     TimeSpan retry,
     TimeProvider? time = null,
-    KeyFile? keys = null
+    KeyFile? keys = null,
+    Func<Snapshot, Snapshot>? restrict = null // a test seam until a document can name clients; the host passes null
 ) : IHostedService
 {
     /// <summary>Document of the first start. The revision store of package 8 brings the others.</summary>
@@ -113,6 +114,10 @@ internal sealed partial class SnapshotLoader(
             _time
         );
 
+        if (restrict is not null)
+        {
+            result = result with { Snapshot = restrict(result.Snapshot) };
+        }
         if (before is not null)
         {
             Continue(before, result);
@@ -167,7 +172,61 @@ internal sealed partial class SnapshotLoader(
         var layers = Counted(snapshot.Layers.Count + snapshot.Unavailable.Length, "layer", "layers");
         var off = snapshot.Unavailable.Length == 0 ? "" : $", {snapshot.Unavailable.Length:N0} of them unavailable";
         Loaded(layers + off, snapshot.Revision);
+        LoadLines(snapshot);
         return true;
+    }
+
+    /// <summary>
+    /// What the operator reads at each load of the document: the public layers, the file of keys, the keys whose client
+    /// the document does not name, and plain HTTP while clients exist.
+    /// </summary>
+    private void LoadLines(Snapshot snapshot)
+    {
+        // The order of the document; a layer that is off still counts, because it is public as soon as it can be drawn.
+        var all = new LayerDefinition?[snapshot.InOrder.Length + snapshot.Unavailable.Length];
+        foreach (var off in snapshot.Unavailable)
+        {
+            all[off.Index] = off.Definition;
+        }
+        var drawn = snapshot.InOrder.GetEnumerator();
+        for (var i = 0; i < all.Length; i++)
+        {
+            if (all[i] is null && drawn.MoveNext())
+            {
+                all[i] = drawn.Current.Definition;
+            }
+        }
+        var open = all.Where(d => d!.Access.GetValueOrDefault(LayerDefinition.Public) != LayerRights.None).ToList();
+        PublicLayers(
+            open.Count == all.Length && all.Length > 0 ? "all"
+                : open.Count == 0 ? "none"
+                : Names(open.Select(d => d!.Name).ToList()),
+            open.Count,
+            all.Length
+        );
+
+        if (keys?.State is { } judged)
+        {
+            KeysRead(judged.Summary);
+            string[] strangers =
+            [
+                .. judged
+                    .Valid.Values.Select(e => e.Client)
+                    .Where(c => !snapshot.Clients.Contains(c))
+                    .Distinct()
+                    .Order(StringComparer.Ordinal),
+            ];
+            if (strangers.Length > 0)
+            {
+                var count = judged.Valid.Values.Count(e => !snapshot.Clients.Contains(e.Client));
+                KeysWithoutClient(Counted(count, "valid key", "valid keys"), Names(strangers));
+            }
+        }
+
+        if (snapshot.Clients.Count > 0 && snapshot.Server.PublicUrl is not { Scheme: "https" })
+        {
+            PlainHttp();
+        }
     }
 
     /// <summary>
@@ -293,6 +352,24 @@ internal sealed partial class SnapshotLoader(
 
     [LoggerMessage(LogLevel.Information, "Configuration loaded: {Layers}, revision {Revision}. The server is ready.")]
     private partial void Loaded(string layers, long revision);
+
+    [LoggerMessage(LogLevel.Information, "Public layers: {Names} ({Open} of {All})")]
+    private partial void PublicLayers(string names, int open, int all);
+
+    [LoggerMessage(LogLevel.Information, "keys read: {Summary}")]
+    private partial void KeysRead(string summary);
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "keys: {Keys} belong to clients that this configuration does not name: {Clients}. They work again if a client of that name returns."
+    )]
+    private partial void KeysWithoutClient(string keys, string clients);
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "Configuration: clients are named, but server.public_url is missing or does not start with https:, so access keys travel as plain text. Set public_url to an https address, or put a proxy with TLS in front."
+    )]
+    private partial void PlainHttp();
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Warning}")]
     private partial void Warned(string warning);
