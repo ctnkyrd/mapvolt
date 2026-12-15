@@ -95,7 +95,8 @@ internal static class FeatureTypes
     }
 
     /// <summary>The value of TYPENAMES: the types in its order, each once.</summary>
-    public static ImmutableArray<FeatureType> Read(Snapshot snapshot, string names)
+    /// <param name="find">Finds one name as <see cref="Find"/> does.</param>
+    public static ImmutableArray<FeatureType> Read(string names, Func<string, FeatureType?> find)
     {
         var types = ImmutableArray.CreateBuilder<FeatureType>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -107,7 +108,7 @@ internal static class FeatureTypes
                 continue;
             }
             types.Add(
-                Find(snapshot, name)
+                find(name)
                     ?? throw new WfsException(
                         WfsException.InvalidParameterValue,
                         "typenames",

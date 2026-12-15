@@ -15,6 +15,7 @@ internal sealed class Schemas
     private readonly ReadOnlyMemory<byte> _head;
     private readonly ReadOnlyMemory<byte> _end = Encoding.UTF8.GetBytes("</xsd:schema>\n");
     private readonly FrozenDictionary<string, ReadOnlyMemory<byte>> _pieces; // by the name of the layer
+    private readonly FrozenDictionary<string, FeatureType> _types;
 
     /// <summary>All types of the snapshot, also those that are away.</summary>
     public ImmutableArray<FeatureType> Types { get; }
@@ -23,10 +24,14 @@ internal sealed class Schemas
     {
         Types = FeatureTypes.Visible(snapshot);
         _head = Head(FeatureTypes.NamespaceOf(snapshot.Server));
+        _types = Types.ToFrozenDictionary(type => type.Definition.Name, StringComparer.Ordinal);
         _pieces = Types
             .Where(type => type.IsAvailable)
             .ToFrozenDictionary(type => type.Definition.Name, Piece, StringComparer.Ordinal);
     }
+
+    /// <summary>As <see cref="FeatureTypes.Find"/>, without making the type again.</summary>
+    public FeatureType? Find(string name) => _types.GetValueOrDefault(FeatureTypes.WithoutPrefix(name));
 
     /// <summary>The pieces of one schema with these types, in this order. All of them are available.</summary>
     public IReadOnlyList<ReadOnlyMemory<byte>> Of(ImmutableArray<FeatureType> types) =>

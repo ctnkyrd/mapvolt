@@ -87,7 +87,7 @@ internal sealed partial class WfsHandler(ISnapshotProvider snapshots, WfsOptions
     {
         var schemas = _schemas.Get(snapshot);
         var types = parameters.Optional(WfsParameter.TypeNames) is { } names
-            ? FeatureTypes.Read(snapshot, names)
+            ? FeatureTypes.Read(names, schemas.Find)
             : schemas.Types;
         if (parameters.Optional(WfsParameter.OutputFormat) is { } format && !OutputFormats.IsGml(format))
         {
