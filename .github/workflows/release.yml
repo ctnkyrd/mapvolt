@@ -488,6 +488,9 @@ jobs:
       LATEST: ${{ needs.prepare.outputs.latest }}
     steps:
       # Creating the same index again gives the same bytes, so a run that is repeated after a failure is safe here.
+      # The index carries no annotations: "docker push" sends the two images with Docker media types, and buildx refuses
+      # annotations on a Docker manifest list. The images carry the labels (source, licences, version), and the source
+      # label links the package to this repository.
       - name: Create the index, and "latest" for the highest release that is not a pre-release
         env:
           REGISTRY_USER: ${{ github.actor }}
@@ -497,11 +500,7 @@ jobs:
           printf '%s' "${REGISTRY_TOKEN}" | docker login ghcr.io --username "${REGISTRY_USER}" --password-stdin
           tags=(--tag "${image}:${VERSION}")
           [[ "${LATEST}" == "true" ]] && tags+=(--tag "${image}:latest")
-          docker buildx imagetools create "${tags[@]}" \
-            --annotation "index:org.opencontainers.image.source=https://github.com/ctnkyrd/mapvolt" \
-            --annotation "index:org.opencontainers.image.description=Map server for PostGIS, with WMS" \
-            --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
-            "${image}:${VERSION}-amd64" "${image}:${VERSION}-arm64"
+          docker buildx imagetools create "${tags[@]}" "${image}:${VERSION}-amd64" "${image}:${VERSION}-arm64"
           docker buildx imagetools inspect "${image}:${VERSION}"
 
   # The last job makes a DRAFT and stops. It does not publish. The notes are written, and the draft is published, by hand.
