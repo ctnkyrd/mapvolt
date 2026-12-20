@@ -271,6 +271,12 @@ public sealed class SilentSourceReviewTests
             "  x: { source: city, table: t, access: { planning: map } }\nclients: { planning: {} }\n",
             true
         ),
+        (
+            "StyleConditions",
+            "  x: { source: city, table: t, styles: { default: { rules: [ { when: { id: 1 }, fill: \"#ffffff\" } ] } } }\n",
+            "  x: { source: city, table: t, styles: { default: { rules: [ { when: { id: 2 }, fill: \"#ffffff\" } ] } } }\n",
+            true
+        ),
     ];
 
     private static readonly (string Property, string Before, string After)[] SourceProperties =

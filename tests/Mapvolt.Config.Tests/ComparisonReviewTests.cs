@@ -239,8 +239,26 @@ public sealed class ComparisonReviewTests
     {
         var deconstruct = Assert.Single(record.GetMethods(), m => m.Name == "Deconstruct");
 
-        Assert.Equal(deconstruct.GetParameters().Select(p => p.Name!).Order(), Members(record));
+        Assert.Equal(
+            deconstruct.GetParameters().Select(p => p.Name!).Order(),
+            Members(record).Except(_shownAnotherWay.Where(m => m.Record == record).Select(m => m.Member))
+        );
     }
+
+    /// <summary>
+    /// Members in the body of a record that the comparison does not need, because it shows the same content in another
+    /// place. Each one needs a test that pins that the two cannot drift apart, so this list is no way to make a new
+    /// member pass unseen.
+    /// </summary>
+    private static readonly (Type Record, string Member)[] _shownAnotherWay =
+    [
+        // Repeats the `when` of the styles, which the comparison shows rule by rule. The design carries it beside the
+        // styles so that a source can check it at inspection; leaving it out here follows from that and weakens no
+        // check of the comparison. The test
+        // StyleConditionTests.The_conditions_of_all_rules_of_all_styles_reach_the_definition_in_the_order_of_the_document
+        // pins that the Binder fills it from the same styles and that it agrees with the compiled conditions.
+        (typeof(LayerDefinition), nameof(LayerDefinition.StyleConditions)),
+    ];
 
     /// <summary>
     /// The comparison reads these by name, so the compiler says nothing about a new member, positional or not. If this
