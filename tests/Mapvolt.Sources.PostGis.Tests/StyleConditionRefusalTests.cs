@@ -167,6 +167,23 @@ public sealed class StyleConditionRefusalTests : IAsyncLifetime
         );
     }
 
+    /// <summary>A filter that the source can build does not stand in for the check of the styles.</summary>
+    [Fact]
+    public async Task A_style_condition_is_refused_also_beside_a_filter_the_source_can_build()
+    {
+        await CreateAsync();
+        await using var sources = ReaderDatabase.Sources();
+        var layer = StyledWith(_orderOnEnum) with { Filter = _good };
+
+        var error = await InspectionRefusesAsync(sources.Get("city"), layer);
+
+        Assert.Equal(
+            "Layer styled, style default, rule 1: A condition is not valid: column kind (styled_kind) has no order, "
+                + "so it can only be equal or not equal, or one of a list.",
+            error.Message
+        );
+    }
+
     [Fact]
     public async Task Properties_come_first_then_the_filter_then_the_styles_in_their_order()
     {
