@@ -25,6 +25,13 @@ internal sealed class ReadSession(
     private const int FirstStaging = 64 * 1024;
     private const int CopyBuffer = 16 * 1024;
 
+    // The built-in type numbers of PostgreSQL. A type made by a user has 16384 or more, so it never matches.
+    private const uint SmallintOid = 21;
+    private const uint IntegerOid = 23;
+    private const uint BigintOid = 20;
+    private const uint TidOid = 27;
+    private const uint OidOid = 26;
+
     // What the driver does for this request gets this token, not ct. See DriverToken.
     private readonly DriverToken _driver = new(ct);
 
@@ -246,6 +253,12 @@ internal sealed class ReadSession(
                 _opening = _layer;
                 await reader.NextResultAsync(_driver.Token).ConfigureAwait(false);
                 _opening = -1;
+            }
+
+            var misfit = Misfit(reader, statement.SortKey);
+            if (misfit >= 0)
+            {
+                throw Retyped(reader, queries[_layer], statement.SortKey, misfit);
             }
 
             _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
@@ -597,6 +610,37 @@ internal sealed class ReadSession(
         var bytes = _copy.AsMemory(0, checked((int)stream.Length));
         await stream.ReadExactlyAsync(bytes, _driver.Token).ConfigureAwait(false);
         return bytes;
+    }
+
+    /// <summary>
+    /// The first column of the open statement whose type is not the one that its bytes are read as, or -1. Only the
+    /// columns that this class takes apart itself are looked at: the integer key, the ctid and the tableoid. The type
+    /// number comes from the description of the result, which the driver has already read, so this costs no memory.
+    /// </summary>
+    internal static int Misfit(NpgsqlDataReader reader, SortKey key) =>
+        key switch
+        {
+            SortKey.Integer when !IsInteger(reader.GetDataTypeOID(2)) => 2,
+            SortKey.Place or SortKey.PlaceInPartition when reader.GetDataTypeOID(2) != TidOid => 2,
+            SortKey.PlaceInPartition when reader.GetDataTypeOID(3) != OidOid => 3,
+            _ => -1,
+        };
+
+    private static bool IsInteger(uint type) => type is SmallintOid or IntegerOid or BigintOid;
+
+    /// <summary>The table is not the one that the statement was built for. The cause is for the log only.</summary>
+    private MapvoltException Retyped(NpgsqlDataReader reader, LayerQuery query, SortKey key, int column)
+    {
+        var layer = query.Layer.Definition.Name;
+        var (name, expected) =
+            key == SortKey.Integer ? (query.Layer.Facts.Key[0], "smallint, integer or bigint")
+            : column == 2 ? ("ctid", "tid")
+            : ("tableoid", "oid");
+        var cause = new InvalidCastException(
+            $"Layer {layer}: the database now sends column {name} as {reader.GetDataTypeName(column)}, "
+                + $"but the statement was built for {expected}."
+        );
+        return database.TableChanged(layer, cause);
     }
 
     /// <summary>smallint, integer, bigint or oid, as PostgreSQL sends them. An oid comes back through a cast to uint.</summary>
