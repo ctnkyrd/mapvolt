@@ -182,7 +182,7 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
             var type = reader.GetString(2);
-            var (columnClass, attribute) = Classify(type, reader.GetString(3)[0]);
+            var (columnClass, attribute) = Classify(type, reader.GetString(3)[0], reader.GetBoolean(9));
             GeometryType? geometry = null;
             if (columnClass == ColumnClass.Geometry)
             {
@@ -203,29 +203,67 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         return found.ToImmutable();
     }
 
-    private static (ColumnClass, AttributeType) Classify(string type, char typeKind) =>
-        type switch
+    /// <summary>
+    /// Says how a column of this type is read. A role that is not a superuser can make an enum, a composite or a range
+    /// with any name, also <c>int4</c> or <c>geometry</c>, but not a base type. So a built-in name counts only in
+    /// <c>pg_catalog</c> (<paramref name="inCatalog"/>), and <c>geometry</c>, <c>geography</c> and <c>citext</c>, which
+    /// may live in any schema, count only as base types (<paramref name="typeKind"/> is <c>b</c>).
+    /// Anything else is text by cast if it is an enum, and otherwise not read.
+    /// </summary>
+    internal static (ColumnClass, AttributeType) Classify(string type, char typeKind, bool inCatalog)
+    {
+        if (typeKind == 'b')
         {
-            "int2" or "int4" => (ColumnClass.Integer, AttributeType.Int32),
-            "int8" => (ColumnClass.Integer, AttributeType.Int64),
-            "float4" => (ColumnClass.Real, AttributeType.Double),
-            "float8" => (ColumnClass.Double, AttributeType.Double),
-            "numeric" => (ColumnClass.Decimal, AttributeType.Decimal),
-            "bool" => (ColumnClass.Boolean, AttributeType.Boolean),
-            "text" or "varchar" or "bpchar" or "name" => (ColumnClass.Text, AttributeType.Text),
-            "citext" => (ColumnClass.TextByCast, AttributeType.Text),
-            "date" => (ColumnClass.Date, AttributeType.Date),
-            "time" => (ColumnClass.Time, AttributeType.Time),
-            "timestamp" => (ColumnClass.Timestamp, AttributeType.LocalDateTime),
-            "timestamptz" => (ColumnClass.TimestampWithZone, AttributeType.Instant),
-            "interval" => (ColumnClass.Other, AttributeType.Duration),
-            "uuid" => (ColumnClass.Uuid, AttributeType.Text),
-            "bytea" => (ColumnClass.Other, AttributeType.Bytes),
-            "json" or "jsonb" => (ColumnClass.Other, AttributeType.Json),
-            "geometry" => (ColumnClass.Geometry, AttributeType.Bytes),
-            "geography" => (ColumnClass.Geography, AttributeType.Bytes),
-            _ => (typeKind == 'e' ? ColumnClass.TextByCast : ColumnClass.Other, AttributeType.Text),
-        };
+            switch (type)
+            {
+                case "geometry":
+                    return (ColumnClass.Geometry, AttributeType.Bytes);
+                case "geography":
+                    return (ColumnClass.Geography, AttributeType.Bytes);
+                case "citext":
+                    return (ColumnClass.TextByCast, AttributeType.Text);
+            }
+        }
+
+        if (inCatalog)
+        {
+            switch (type)
+            {
+                case "int2" or "int4":
+                    return (ColumnClass.Integer, AttributeType.Int32);
+                case "int8":
+                    return (ColumnClass.Integer, AttributeType.Int64);
+                case "float4":
+                    return (ColumnClass.Real, AttributeType.Double);
+                case "float8":
+                    return (ColumnClass.Double, AttributeType.Double);
+                case "numeric":
+                    return (ColumnClass.Decimal, AttributeType.Decimal);
+                case "bool":
+                    return (ColumnClass.Boolean, AttributeType.Boolean);
+                case "text" or "varchar" or "bpchar" or "name":
+                    return (ColumnClass.Text, AttributeType.Text);
+                case "date":
+                    return (ColumnClass.Date, AttributeType.Date);
+                case "time":
+                    return (ColumnClass.Time, AttributeType.Time);
+                case "timestamp":
+                    return (ColumnClass.Timestamp, AttributeType.LocalDateTime);
+                case "timestamptz":
+                    return (ColumnClass.TimestampWithZone, AttributeType.Instant);
+                case "interval":
+                    return (ColumnClass.Other, AttributeType.Duration);
+                case "uuid":
+                    return (ColumnClass.Uuid, AttributeType.Text);
+                case "bytea":
+                    return (ColumnClass.Other, AttributeType.Bytes);
+                case "json" or "jsonb":
+                    return (ColumnClass.Other, AttributeType.Json);
+            }
+        }
+
+        return (typeKind == 'e' ? ColumnClass.TextByCast : ColumnClass.Other, AttributeType.Text);
+    }
 
     private static ColumnInfo ChooseGeometry(LayerDefinition layer, string table, ImmutableArray<ColumnInfo> columns)
     {
