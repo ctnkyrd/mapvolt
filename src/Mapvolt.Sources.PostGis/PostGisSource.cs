@@ -164,7 +164,9 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
             }
             catch (MapvoltException error) when (error.Kind == ErrorKind.SourceUnavailable)
             {
-                throw _database.TableChanged(layer.Name, error);
+                // A condition that the facts cannot show to be wrong would be inspected again for ever. It stays a
+                // doubt, and the log carries the reason.
+                throw _database.TableChanged(layer.Name, error, stale: !table.ColumnsFit(queries[i].Layer.Facts));
             }
         }
 
