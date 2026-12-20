@@ -1,10 +1,7 @@
-using System.Collections.Frozen;
-using System.Reflection;
 using Mapvolt.Config;
 using Mapvolt.Config.Tests;
 using Mapvolt.Core;
 using Mapvolt.Projection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,10 +10,7 @@ namespace Mapvolt.Host.Tests;
 
 /// <summary>
 /// The start of the server, as <see cref="SnapshotLoader"/> does it, with a file of keys whose lines go to the same log.
-/// No document can name clients yet. So a test that needs them gives the loader a function that adds clients and rights
-/// to every snapshot that it compiles, before it activates one. That function is the one seam these tests assume: an
-/// optional last parameter of the constructor, which the host never uses and the first host change after documents
-/// name clients removes. It is found by reflection so that the tests build before it exists.
+/// Clients and rights come from the document itself, under <c>clients</c> and <c>access</c>.
 /// </summary>
 internal sealed class LoadRig : IAsyncDisposable
 {
@@ -49,11 +43,9 @@ internal sealed class LoadRig : IAsyncDisposable
 
     /// <summary>Starts the loader and waits until the configuration is loaded.</summary>
     /// <param name="keys">The content of the file of keys, which applies before the start; null: no file.</param>
-    /// <param name="restrict">Gives the compiled snapshots clients and rights; null: the loader as it is.</param>
     public static async Task<LoadRig> StartAsync(
         string document,
         string? keys = null,
-        Func<Snapshot, Snapshot>? restrict = null,
         Func<LayerDefinition, Task<LayerFacts>>? answer = null,
         bool keepRunning = false
     )
@@ -73,40 +65,21 @@ internal sealed class LoadRig : IAsyncDisposable
         var parsed = ConfigurationDocument.Parse(document).Document!;
         var logger = loggers.CreateLogger<SnapshotLoader>();
         var (projection, outcome, pace) = (new ClosedFormProjection(), new Outcome(), SnapshotLoader.RetryEvery);
-        rig._loader = restrict is null
-            ? new SnapshotLoader(
-                parsed,
-                "m.yaml",
-                rig._sources,
-                projection,
-                rig.State,
-                outcome,
-                Secrets.None,
-                rig._life,
-                logger,
-                TextWriter.Null,
-                pace,
-                rig.Clock,
-                rig.Keys?.File
-            )
-            : WithClients(
-                [
-                    parsed,
-                    "m.yaml",
-                    rig._sources,
-                    projection,
-                    rig.State,
-                    outcome,
-                    Secrets.None,
-                    rig._life,
-                    logger,
-                    TextWriter.Null,
-                    pace,
-                    rig.Clock,
-                    rig.Keys?.File,
-                ],
-                restrict
-            );
+        rig._loader = new SnapshotLoader(
+            parsed,
+            "m.yaml",
+            rig._sources,
+            projection,
+            rig.State,
+            outcome,
+            Secrets.None,
+            rig._life,
+            logger,
+            TextWriter.Null,
+            pace,
+            rig.Clock,
+            rig.Keys?.File
+        );
         var loader = rig._loader;
         await loader.StartAsync(TestContext.Current.CancellationToken);
         rig._life.NotifyStarted();
@@ -127,36 +100,6 @@ internal sealed class LoadRig : IAsyncDisposable
         return rig;
     }
 
-    private static SnapshotLoader WithClients(object?[] arguments, Func<Snapshot, Snapshot> restrict)
-    {
-        Type[] parameters =
-        [
-            typeof(ConfigurationDocument),
-            typeof(string),
-            typeof(IVectorSources),
-            typeof(IProjection),
-            typeof(ServerState),
-            typeof(Outcome),
-            typeof(Secrets),
-            typeof(IHostApplicationLifetime),
-            typeof(ILogger<SnapshotLoader>),
-            typeof(TextWriter),
-            typeof(TimeSpan),
-            typeof(TimeProvider),
-            typeof(KeyFile),
-            typeof(Func<Snapshot, Snapshot>),
-        ];
-        const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        var constructor = typeof(SnapshotLoader).GetConstructor(Any, parameters);
-        Assert.True(
-            constructor is not null,
-            "SnapshotLoader needs, until a document can name clients, an internal, optional last constructor parameter "
-                + "Func<Snapshot, Snapshot>? that it applies to every snapshot it compiles, before it activates it. "
-                + "MapvoltHost.Build passes null."
-        );
-        return (SnapshotLoader)constructor.Invoke([.. arguments, restrict]);
-    }
-
     /// <summary>
     /// Moves the clock to the next round of a loader that keeps running, waits for the line of that round, and stops the
     /// loader, which ends that round first.
@@ -174,33 +117,6 @@ internal sealed class LoadRig : IAsyncDisposable
             () => Clock.Waits.Contains(SnapshotLoader.RetryEvery) && !Clock.Waits.Contains(TimeSpan.FromSeconds(30)),
             "the loader rests"
         );
-
-    /// <summary>The clients, and for each named layer its rights; a layer not named keeps what it has.</summary>
-    public static Func<Snapshot, Snapshot> Restrict(
-        string[] clients,
-        params (string Layer, (string Who, LayerRights What)[] Access)[] layers
-    )
-    {
-        var access = layers.ToDictionary(l => l.Layer, l => l.Access, StringComparer.Ordinal);
-        LayerDefinition Change(LayerDefinition d) =>
-            access.TryGetValue(d.Name, out var rights)
-                ? d with
-                {
-                    Access = rights.ToFrozenDictionary(r => r.Who, r => r.What, StringComparer.Ordinal),
-                }
-                : d;
-        return snapshot =>
-        {
-            CompiledLayer[] drawn = [.. snapshot.InOrder.Select(l => l with { Definition = Change(l.Definition) })];
-            return snapshot with
-            {
-                InOrder = [.. drawn],
-                Layers = drawn.ToFrozenDictionary(l => l.Definition.Name, StringComparer.Ordinal),
-                Unavailable = [.. snapshot.Unavailable.Select(l => l with { Definition = Change(l.Definition) })],
-                Clients = clients.ToFrozenSet(StringComparer.Ordinal),
-            };
-        };
-    }
 
     public async ValueTask DisposeAsync()
     {
