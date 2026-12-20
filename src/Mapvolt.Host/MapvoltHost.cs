@@ -38,6 +38,7 @@ public static class MapvoltHost
 
     // A running map ends at its deadline, and the answer needs a moment to leave.
     private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MostPatience = TimeSpan.FromSeconds(5);
 
     /// <summary>The version of this build, without the build metadata after a plus sign.</summary>
     public static string Version { get; } =
@@ -110,9 +111,13 @@ public static class MapvoltHost
         builder.Services.AddSingleton<IProjection>(projection);
         // By factory, so that the container disposes them after the last request.
         builder.Services.AddSingleton(_ => postgres);
+        // A read that is cancelled after this long without a first chunk is a doubt: a silent database ends a read only
+        // at its deadline.
+        var patience = limits.Deadline / 2 < MostPatience ? limits.Deadline / 2 : MostPatience;
         builder.Services.AddSingleton<IVectorSources>(services => new ObservedSources(
             services.GetRequiredService<PostGisSources>(),
-            state
+            state,
+            patience
         ));
         builder.Services.AddSingleton(_ => slots);
         builder.Services.AddSingleton(budget);

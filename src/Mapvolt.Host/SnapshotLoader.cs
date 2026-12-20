@@ -9,7 +9,9 @@ namespace Mapvolt.Host;
 /// <summary>
 /// Compiles the document against the databases, after the port is open. A table that does not fit then ends the
 /// process with exit code 1. A source that does not answer stops nothing: the server is ready after this first round,
-/// and the layers that it could not check are off and asked again until all of them can be drawn.
+/// and the layers that it could not check are off and asked again until all of them can be drawn. A source that raised a
+/// doubt, because a map or a check of it ended without an answer, is asked one question at once; a source that does
+/// not answer that either has its maps refused until it answers.
 /// </summary>
 internal sealed partial class SnapshotLoader(
     ConfigurationDocument document,
@@ -24,8 +26,7 @@ internal sealed partial class SnapshotLoader(
     TextWriter errorStream,
     TimeSpan retry,
     TimeProvider? time = null,
-    KeyFile? keys = null,
-    Func<Snapshot, Snapshot>? restrict = null // a test seam until a document can name clients; the host passes null
+    KeyFile? keys = null
 ) : IHostedService
 {
     /// <summary>Document of the first start. The revision store of package 8 brings the others.</summary>
@@ -41,6 +42,15 @@ internal sealed partial class SnapshotLoader(
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly CancellationTokenSource _stopping = new();
+    private readonly Dictionary<string, string> _sourceOf = document.Layers.ToDictionary(
+        l => l.Name,
+        l => l.Source,
+        StringComparer.Ordinal
+    );
+    private readonly ILookup<string, LayerDefinition> _layersOf = document.Layers.ToLookup(
+        l => l.Source,
+        StringComparer.Ordinal
+    );
     private Task _running = Task.CompletedTask;
 
     // Of the last round. Only the loop uses them.
@@ -70,7 +80,8 @@ internal sealed partial class SnapshotLoader(
         {
             while (await TryRoundAsync(ct) is { } pause)
             {
-                await Task.Delay(pause, _time, ct);
+                var ended = _time.GetTimestamp();
+                await SleepAsync(pause, ended, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -79,7 +90,47 @@ internal sealed partial class SnapshotLoader(
         }
     }
 
-    /// <summary>One round. Returns the time until the next one; null: nothing is left to ask.</summary>
+    /// <summary>
+    /// Sleeps for <paramref name="pause"/>, or until a doubt, whichever is first, but never less than the pace of the
+    /// loop from the end of the last round: a thousand doubts in a second bring one question.
+    /// </summary>
+    private async Task SleepAsync(TimeSpan pause, long ended, CancellationToken ct)
+    {
+        using var woken = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            var doubt = state.UntilDoubtAsync(woken.Token);
+            if (pause == Timeout.InfiniteTimeSpan)
+            {
+                await doubt;
+            }
+            else
+            {
+                var finished = await Task.WhenAny(Task.Delay(pause, _time, woken.Token), doubt);
+                if (finished != doubt)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            await woken.CancelAsync();
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var rest = retry - _time.GetElapsedTime(ended);
+        if (rest > TimeSpan.Zero)
+        {
+            await Task.Delay(rest, _time, ct);
+        }
+    }
+
+    /// <summary>
+    /// One round. Returns the time until the next one, <see cref="Timeout.InfiniteTimeSpan"/> if only a doubt is to wake
+    /// the loop; null: the loop ends.
+    /// </summary>
     private async Task<TimeSpan?> TryRoundAsync(CancellationToken ct)
     {
         try
@@ -100,41 +151,54 @@ internal sealed partial class SnapshotLoader(
     private async Task<TimeSpan?> RoundAsync(CancellationToken ct)
     {
         var before = state.Current;
+        var unexpected = before is null ? null : await AskSilentSourcesAsync(before, ct);
+
         // Beside the compile, so that the wait is not longer than the longer of the two.
         var keysRead = before is null ? WaitForKeysAsync(ct) : Task.CompletedTask;
-        var result = await SnapshotCompiler.CompileActiveAsync(
-            document,
-            FirstRevision,
-            sources,
-            projection,
-            ct,
-            // Only of layers that are drawn. The old facts of one that is off would switch it on again.
-            known: before?.Layers.ToDictionary(l => l.Key, l => l.Value.Facts, StringComparer.Ordinal),
-            ask: before is null ? null : _unchecked.ToHashSet(StringComparer.Ordinal),
-            _time
-        );
+        // Later rounds: the layers of a source that works. What waits for a silent source is not asked.
+        var ask = before is null
+            ? null
+            : _unchecked.Where(name => state.Works(_sourceOf[name])).ToHashSet(StringComparer.Ordinal);
+        var misfits = 0;
+        if (ask is null or { Count: > 0 })
+        {
+            var result = await SnapshotCompiler.CompileActiveAsync(
+                document,
+                FirstRevision,
+                sources,
+                projection,
+                ct,
+                // Only of layers that are drawn. The old facts of one that is off would switch it on again.
+                known: before?.Layers.ToDictionary(l => l.Key, l => l.Value.Facts, StringComparer.Ordinal),
+                ask,
+                _time
+            );
 
-        if (restrict is not null)
-        {
-            result = result with { Snapshot = restrict(result.Snapshot) };
-        }
-        if (before is not null)
-        {
-            Continue(before, result);
-        }
-        else
-        {
-            await keysRead;
-            if (!Start(result))
+            if (before is not null)
             {
-                return null;
+                Continue(before, result, ask!);
             }
+            else
+            {
+                await keysRead;
+                if (!Start(result))
+                {
+                    return null;
+                }
+            }
+
+            // What was not asked, because its source is silent, is still to ask.
+            _unchecked = ask is null
+                ? result.Unchecked
+                : [.. result.Unchecked.Union(_unchecked.Where(n => !ask.Contains(n)))];
+            misfits = result.Misfits.Length;
         }
 
-        _unchecked = result.Unchecked;
-        return result.Unchecked.Length > result.Misfits.Length ? retry
-            : result.Misfits.Length > 0 ? retry * SlowerForMisfits
-            : null;
+        // A question failed in a way that nobody foresaw, after the rest of the round was done.
+        unexpected?.Throw();
+        return _unchecked.Length > misfits || _layersOf.Any(source => !state.Works(source.Key)) ? retry
+            : misfits > 0 ? retry * SlowerForMisfits
+            : Timeout.InfiniteTimeSpan;
     }
 
     /// <summary>
@@ -234,10 +298,16 @@ internal sealed partial class SnapshotLoader(
     /// A later round. It never ends the process, and it activates a snapshot only if something changed: Capabilities are
     /// kept as long as the snapshot is the same object.
     /// </summary>
-    private void Continue(Snapshot before, ActiveResult result)
+    private void Continue(Snapshot before, ActiveResult result, IReadOnlySet<string> ask)
     {
         var after = KeepExtents(before, result.Snapshot);
-        if (!ReasonsOf(before).SequenceEqual(ReasonsOf(after)))
+        // New facts of a layer that is drawn before and after, which Capabilities and maps show, are news too.
+        var changed = ask.Any(name =>
+            before.Layers.TryGetValue(name, out var old)
+            && after.Layers.TryGetValue(name, out var now)
+            && !SameFacts(old.Facts, now.Facts)
+        );
+        if (changed || !ReasonsOf(before).SequenceEqual(ReasonsOf(after)))
         {
             state.Activate(after);
         }
