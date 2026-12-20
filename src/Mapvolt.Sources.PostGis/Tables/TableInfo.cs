@@ -138,5 +138,18 @@ internal sealed record TableInfo(
             && (geometry.Srid == 0 || string.Equals(geometry.CrsId, facts.Crs.Id, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// True if a new reading of the catalog gave the same table: what <see cref="Fits"/> and the statements depend on.
+    /// The counted rows are an estimate that moves by itself, so they are left out.
+    /// </summary>
+    public bool SameDescription(TableInfo other) =>
+        Oid == other.Oid
+        && Schema == other.Schema
+        && Name == other.Name
+        && Kind == other.Kind
+        && HasChildren == other.HasChildren
+        && GeometryColumn == other.GeometryColumn
+        && Columns.AsSpan().SequenceEqual(other.Columns.AsSpan());
+
     public ColumnInfo? Find(string column) => Columns.FirstOrDefault(c => c.Name == column);
 }

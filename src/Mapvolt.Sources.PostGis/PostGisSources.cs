@@ -15,17 +15,19 @@ public sealed class PostGisSources : IVectorSources, IAsyncDisposable
     /// </param>
     /// <param name="projection">Knows the coordinate systems that a table may have.</param>
     /// <param name="limits">Time, connections and sizes.</param>
+    /// <param name="time">The clock of the rule that stops a refusal from being reported again and again. Null: the system's.</param>
     /// <exception cref="MapvoltException"><c>InvalidParameter</c>: a reference has no value or cannot be read as a connection text.</exception>
     public PostGisSources(
         IEnumerable<SourceDefinition> definitions,
         Func<string, string?> resolve,
         IProjection projection,
-        PostGisLimits limits
+        PostGisLimits limits,
+        TimeProvider? time = null
     )
     {
         _sources = definitions.ToFrozenDictionary(
             definition => definition.Name,
-            definition => new PostGisSource(definition, resolve, projection, limits),
+            definition => new PostGisSource(definition, resolve, projection, limits, time),
             StringComparer.Ordinal
         );
     }
