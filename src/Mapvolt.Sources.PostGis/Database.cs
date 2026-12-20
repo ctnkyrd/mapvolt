@@ -165,9 +165,12 @@ internal sealed class Database : IAsyncDisposable
         _free.Dispose();
     }
 
-    /// <summary>The table is not the one that the configuration was checked with.</summary>
-    public MapvoltException TableChanged(string layer, Exception cause) =>
-        new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause);
+    /// <summary>
+    /// The table is not the one that the configuration was checked with. The error names the layer, so that the host
+    /// can inspect it again.
+    /// </summary>
+    public MapvoltException TableChanged(string layer, Exception? cause) =>
+        new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause) { StaleLayer = layer };
 
     private static string Pooler(string where) =>
         $"{where}: the database did not accept the settings of this server, such as its time limit. This happens "

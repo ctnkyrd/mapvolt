@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using Mapvolt.Core;
 using Mapvolt.Sources.PostGis.Queries;
 using Npgsql;
@@ -17,7 +16,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         CheckColumns(layer, table);
 
         var srid = await FindSridAsync(catalog, layer, table).ConfigureAwait(false);
-        var crs = projection.Resolve("EPSG:" + srid.ToString(CultureInfo.InvariantCulture));
+        var crs = projection.Resolve(GeometryType.CrsIdOf(srid));
         var unreadable = await catalog.UnreadableColumnsAsync(table).ConfigureAwait(false);
         var indexes = await catalog.IndexesAsync(table, unreadable).ConfigureAwait(false);
         await CheckSpatialIndexAsync(catalog, table, indexes, warnings).ConfigureAwait(false);
