@@ -20,13 +20,17 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
     // What InspectAsync found and the contracts do not carry: kind of table, declared type, types of the columns.
     private readonly ConcurrentDictionary<(string Table, string? Geometry), TableInfo> _tables = new();
 
+    private readonly StaleReads _stale;
+
     public PostGisSource(
         SourceDefinition definition,
         Func<string, string?> resolve,
         IProjection projection,
-        PostGisLimits limits
+        PostGisLimits limits,
+        TimeProvider? time = null
     )
     {
+        _stale = new StaleReads(time);
         _definition = definition;
         _limits = limits;
         _inspector = new Inspector(projection, limits);
@@ -101,10 +105,61 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
             memory,
             ct
         );
-        while (await session.NextAsync().ConfigureAwait(false) is { } chunk)
+        while (true)
         {
+            RawChunk? chunk;
+            try
+            {
+                chunk = await session.NextAsync().ConfigureAwait(false);
+            }
+            catch (MapvoltException error) when (IsRepeatedMissingFunction(error, queries))
+            {
+                // An inspection found the table unchanged, so another one would not repair this.
+                throw new MapvoltException(error.Kind, error.Message, error.InnerException);
+            }
+
+            if (chunk is null)
+            {
+                break;
+            }
+
             yield return chunk;
         }
+
+        if (session.Statements is { } statements)
+        {
+            for (var i = 0; i < statements.Length; i++)
+            {
+                if (statements[i] is not null)
+                {
+                    var layer = queries[i].Layer.Definition;
+                    _stale.Read((layer.Table, layer.Geometry));
+                }
+            }
+        }
+    }
+
+    private bool IsRepeatedMissingFunction(MapvoltException error, IReadOnlyList<LayerQuery> queries)
+    {
+        if (
+            error.StaleLayer is not { } name
+            || error.InnerException is not PostgresException { SqlState: PostgresErrorCodes.UndefinedFunction }
+        )
+        {
+            return false;
+        }
+
+        foreach (var query in queries)
+        {
+            var layer = query.Layer.Definition;
+            if (layer.Name == name)
+            {
+                var key = (layer.Table, layer.Geometry);
+                return !_stale.MayReport(key, _tables.GetValueOrDefault(key));
+            }
+        }
+
+        return false;
     }
 
     public DecodeResult Decode(RawChunk chunk, IMemoryLease memory) =>

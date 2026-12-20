@@ -68,6 +68,8 @@ internal sealed class Database : IAsyncDisposable
             Multiplexing = false,
             Enlist = false,
             IncludeErrorDetail = false,
+            // The driver would keep the failed statement, with its values, on an exception that is logged.
+            IncludeFailedBatchedCommand = false,
             PersistSecurityInfo = false,
             // Both ends must agree on UTF-8, or the database reads the letters of a value as others. Set here, it
             // also wins over PGCLIENTENCODING.
@@ -113,7 +115,16 @@ internal sealed class Database : IAsyncDisposable
     /// <c>Busy</c>: the database answered, so it must not count as down.
     /// </summary>
     /// <param name="purpose">Null: the inspection. It was the first to use the functions of PostGIS.</param>
-    public MapvoltException Translate(Exception error, string? layer, QueryPurpose? purpose = null)
+    /// <param name="layerIsKnown">
+    /// True if <paramref name="layer"/> is the layer of the statement that was refused. Only then can the error name
+    /// the layer as stale.
+    /// </param>
+    public MapvoltException Translate(
+        Exception error,
+        string? layer,
+        QueryPurpose? purpose = null,
+        bool layerIsKnown = false
+    )
     {
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
         var text = error is not PostgresException postgres
@@ -152,8 +163,25 @@ internal sealed class Database : IAsyncDisposable
             PostgresErrorCodes.ProgramLimitExceeded => ErrorKind.LimitReached,
             _ => ErrorKind.SourceUnavailable,
         };
-        return new MapvoltException(kind, text, error);
+        return new MapvoltException(kind, text, error)
+        {
+            StaleLayer = layerIsKnown && purpose is not null && NamesStale(error) ? layer : null,
+        };
     }
+
+    /// <summary>
+    /// A name in our own statement that the database does not know. Position 0 is an error inside a function, a view
+    /// or a foreign server, and no inspection repairs that.
+    /// </summary>
+    private static bool NamesStale(Exception error) =>
+        error
+            is PostgresException
+            {
+                SqlState: PostgresErrorCodes.UndefinedTable
+                    or PostgresErrorCodes.UndefinedColumn
+                    or PostgresErrorCodes.UndefinedFunction,
+                Position: > 0,
+            };
 
     /// <summary>Errors of the driver and the network, as opposed to our own and to a cancelled request.</summary>
     public static bool IsDriverError(Exception error) =>

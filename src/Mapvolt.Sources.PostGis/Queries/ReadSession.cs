@@ -36,6 +36,9 @@ internal sealed class ReadSession(
     private NpgsqlDataReader? _reader;
 
     private int _layer;
+
+    // The query whose statement the driver is opening right now, or -1: an error then is about that statement.
+    private int _opening = -1;
     private int _sequence;
     private bool _layerOpen;
     private int _results;
@@ -58,6 +61,9 @@ internal sealed class ReadSession(
     // chunk after it was read. It then waits in the staging, behind the rows of the chunk, and begins the next one.
     private TextStaging? _texts;
     private bool _rowWaits;
+
+    /// <summary>The statements of the batch, once it has been opened. A null entry is a layer without a statement.</summary>
+    public MapQuery?[]? Statements => _statements;
 
     /// <summary>Null after the last chunk of the last layer.</summary>
     public async ValueTask<RawChunk?> NextAsync()
@@ -88,8 +94,9 @@ internal sealed class ReadSession(
         }
         catch (Exception error) when (Database.IsDriverError(error))
         {
-            var query = queries[Math.Min(_layer, queries.Count - 1)];
-            throw database.Translate(error, query.Layer.Definition.Name, query.Purpose);
+            var known = _opening >= 0;
+            var query = queries[known ? _opening : Math.Min(_layer, queries.Count - 1)];
+            throw database.Translate(error, query.Layer.Definition.Name, query.Purpose, layerIsKnown: known);
         }
     }
 
@@ -214,9 +221,12 @@ internal sealed class ReadSession(
                 _batch.BatchCommands.Add(command);
             }
 
+            // PostgreSQL parses the whole batch first and refuses it at the first statement that it cannot.
+            _opening = Array.FindIndex(statements, s => s is not null);
             _reader = await _batch
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, _driver.Token)
                 .ConfigureAwait(false);
+            _opening = -1;
         }
 
         _statements = statements;
@@ -235,7 +245,9 @@ internal sealed class ReadSession(
         {
             if (_results++ > 0)
             {
+                _opening = _layer;
                 await reader.NextResultAsync(_driver.Token).ConfigureAwait(false);
+                _opening = -1;
             }
 
             _hasRow = await reader.ReadAsync(_driver.Token).ConfigureAwait(false);
