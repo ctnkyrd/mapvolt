@@ -24,8 +24,9 @@ public sealed class MapvoltException(ErrorKind kind, string message, Exception? 
     public ErrorKind Kind { get; } = kind;
 
     /// <summary>
-    /// The layer whose table no longer fits the facts that the query carried. Set only when an inspection of the layer
-    /// would now give other facts or fail; a source that cannot tell leaves it null. The host inspects the layer again.
+    /// The layer whose table no longer fits what the source knew of it when it built the query. Set only when an
+    /// inspection of the layer would now fail, give other facts, or change what the source knows of the table so that
+    /// the next query is built differently; a source that cannot tell leaves it null. The host inspects the layer again.
     /// </summary>
     public string? StaleLayer { get; init; }
 }
