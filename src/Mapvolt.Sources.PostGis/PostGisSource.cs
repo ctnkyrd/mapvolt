@@ -152,6 +152,12 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
                 _tables[(layer.Table, layer.Geometry)] = table;
             }
 
+            // The cache may hold a table that was made again since the facts of the query were taken.
+            if (!table.Fits(queries[i].Layer.Facts))
+            {
+                throw _database.TableChanged(layer.Name, cause: null);
+            }
+
             try
             {
                 statements[i] = MapQuery.Build(queries[i], table, _definition.Transfer);

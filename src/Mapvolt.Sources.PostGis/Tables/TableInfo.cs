@@ -51,6 +51,12 @@ internal sealed record ColumnInfo(
 /// <summary>The declared type of a geometry column. <c>Name</c> is upper case without Z and M.</summary>
 internal sealed record GeometryType(string Name, int Srid, bool MayHaveZOrM)
 {
+    /// <summary>The id of the CRS of the declared SRID, made once. Zero gives "EPSG:0", which nothing compares.</summary>
+    public string CrsId { get; } = CrsIdOf(Srid);
+
+    /// <summary>The one place that turns an SRID into the id of a CRS.</summary>
+    public static string CrsIdOf(int srid) => string.Create(CultureInfo.InvariantCulture, $"EPSG:{srid}");
+
     /// <summary>The types that TWKB and the decoders know. Such a column needs no test per row.</summary>
     public bool IsSimple =>
         Name is "POINT" or "LINESTRING" or "POLYGON" or "MULTIPOINT" or "MULTILINESTRING" or "MULTIPOLYGON";
@@ -114,6 +120,22 @@ internal sealed record TableInfo(
     {
         var alias = Alias(key);
         return "ORDER BY " + string.Join(", ", key.Select(name => $"{alias}.{SqlName.Quote(name)}"));
+    }
+
+    /// <summary>
+    /// True if the geometry facts of a query agree with this table: the column, its kind, single or multi, and the CRS
+    /// where the column declares an SRID. PostgreSQL checks none of them, so a table that was made again would give a
+    /// complete map in the wrong place. These are the facts that the inspection takes from the same fields. A column
+    /// without a declared SRID is not compared: its statements do not depend on the CRS of the layer.
+    /// </summary>
+    public bool Fits(LayerFacts facts)
+    {
+        var geometry = GeometryColumn.Geometry;
+        return geometry is not null
+            && string.Equals(GeometryColumn.Name, facts.GeometryColumn, StringComparison.Ordinal)
+            && geometry.OnlyKind == facts.OnlyKind
+            && !geometry.IsSingle == facts.Multi
+            && (geometry.Srid == 0 || string.Equals(geometry.CrsId, facts.Crs.Id, StringComparison.Ordinal));
     }
 
     public ColumnInfo? Find(string column) => Columns.FirstOrDefault(c => c.Name == column);
