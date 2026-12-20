@@ -240,7 +240,18 @@ internal sealed class WfsOverDatabase : IAsyncDisposable
         public Snapshot? Current => snapshot;
     }
 
-    public sealed record Line(string Category, LogLevel Level, string Text);
+    public sealed record Line(string Category, LogLevel Level, string Text)
+    {
+        /// <summary>The named values of the message, such as {Layer}.</summary>
+        public IReadOnlyList<KeyValuePair<string, object?>> Fields { get; init; } = [];
+
+        /// <summary>The value of a name, whatever its case, as text. Null: the message has no such name.</summary>
+        public string? Field(string name) =>
+            Fields
+                .Where(field => string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
+                .Select(field => Convert.ToString(field.Value, System.Globalization.CultureInfo.InvariantCulture))
+                .FirstOrDefault();
+    }
 
     public sealed class Lines : ILoggerProvider
     {
@@ -266,7 +277,13 @@ internal sealed class WfsOverDatabase : IAsyncDisposable
                 TState state,
                 Exception? exception,
                 Func<TState, Exception?, string> formatter
-            ) => lines.Enqueue(new Line(category, logLevel, formatter(state, exception) + " " + exception));
+            ) =>
+                lines.Enqueue(
+                    new Line(category, logLevel, formatter(state, exception) + " " + exception)
+                    {
+                        Fields = state is IEnumerable<KeyValuePair<string, object?>> pairs ? [.. pairs] : [],
+                    }
+                );
         }
     }
 
