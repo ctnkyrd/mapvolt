@@ -75,6 +75,25 @@ public static partial class Wms
     public static async Task<Png> GetMapAsync(this TestServer server, MapQuery query) =>
         Png.Decode(await server.GetMapFileAsync(query));
 
+    /// <summary>
+    /// The first picture after a source has returned. Until the server has asked the source again, its maps may be
+    /// refused with 503; that answer means "not yet", every other one ends the wait.
+    /// </summary>
+    public static async Task<Png> UntilMapAsync(this TestServer server, MapQuery query, TimeSpan limit)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            using var answer = await server.Client.GetAsync(query.ToString(), TestContext.Current.CancellationToken);
+            if (answer.StatusCode != HttpStatusCode.ServiceUnavailable)
+            {
+                return Png.Decode(await ReadMapAsync(answer));
+            }
+            Assert.True(watch.Elapsed < limit, $"No map after {watch.Elapsed}, although the source answers again.");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+
     public static async Task<byte[]> ReadMapAsync(HttpResponseMessage answer)
     {
         var type = answer.Content.Headers.ContentType?.MediaType;
