@@ -328,7 +328,11 @@ public static partial class SnapshotCompiler
             _ => "values of another type",
         };
 
-    /// <summary>Null when the value can be compared with the column; otherwise what to write instead.</summary>
+    /// <summary>
+    /// Null when the value can be compared with the column; otherwise what to write instead. This is the check by type
+    /// that holds for every source, also on facts kept while a source is silent. A source that answers has already
+    /// refused what it cannot build.
+    /// </summary>
     private static string? Mismatch(AttributeType type, object value)
     {
         const string DateAdvice = "Write the date as text in quotes, for example \"2024-05-31\".";

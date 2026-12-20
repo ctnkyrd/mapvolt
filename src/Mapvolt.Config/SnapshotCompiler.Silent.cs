@@ -229,6 +229,8 @@ public static partial class SnapshotCompiler
         /// The canonical text of a layer without the keys that are known not to matter for the facts (title, abstract,
         /// services, refresh, overview, finest level, access). A key counts as changed if <c>Canonical.Layer</c> writes it, so a
         /// new key that <c>Canonical.Layer</c> does not write would be missed; tests check that it writes every property.
+        /// Style conditions are not part of it: under a silent source they are checked against the old facts, and by the
+        /// source when it answers.
         /// </summary>
         private static string Question(LayerDefinition d) =>
             Canonical.Layer(
