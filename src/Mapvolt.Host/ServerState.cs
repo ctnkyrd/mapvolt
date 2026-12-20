@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using Mapvolt.Core;
 
 namespace Mapvolt.Host;
@@ -7,9 +8,33 @@ namespace Mapvolt.Host;
 /// The active snapshot and which sources are down. Swapping the snapshot is one reference assignment, so a request
 /// sees either the old or the new one, never a mixture.
 /// </summary>
+/// <remarks>
+/// Each source is working, doubtful or refused. A map can only raise a doubt. Only a question of the loop that fails
+/// after a doubt refuses the source, and any answer ends a doubt or a refusal at once.
+/// </remarks>
 internal sealed class ServerState : ISnapshotProvider
 {
+    private enum Condition
+    {
+        Working,
+        Doubtful,
+        Refused,
+    }
+
+    private sealed class Watch
+    {
+        public Condition Condition;
+
+        /// <summary>An answer came since the last question began.</summary>
+        public bool Answered;
+    }
+
     private readonly ConcurrentDictionary<string, byte> _down = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Watch> _watched = new(StringComparer.Ordinal);
+    private TaskCompletionSource _doubt = NewDoubt();
+    private FrozenSet<string> _refused = FrozenSet<string>.Empty; // copied on each change, read without the lock
+    private FrozenSet<string> _unsettled = FrozenSet<string>.Empty; // sources that are not working, same rules
     private Snapshot? _snapshot;
 
     public Snapshot? Current => Volatile.Read(ref _snapshot);
@@ -17,16 +42,42 @@ internal sealed class ServerState : ISnapshotProvider
     /// <summary>The port is open and the active snapshot is loaded, also when it has no layers.</summary>
     public bool IsReady => Current is not null;
 
-    /// <summary>Names from the document of the sources that did not answer at their last use, in order.</summary>
-    public string[] DownSources => _down.IsEmpty ? [] : [.. _down.Keys.Order(StringComparer.Ordinal)];
+    /// <summary>
+    /// Names from the document of the sources that did not answer at their last use, and of the refused ones, in order.
+    /// </summary>
+    public string[] DownSources
+    {
+        get
+        {
+            var refused = Volatile.Read(ref _refused);
+            return _down.IsEmpty && refused.Count == 0
+                ? []
+                : [.. _down.Keys.Concat(refused).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        }
+    }
 
-    /// <summary>How many layers of the document cannot be drawn now.</summary>
-    public int UnavailableLayers => Current?.Unavailable.Length ?? 0;
+    /// <summary>How many layers of the document cannot be drawn now, also those of a refused source.</summary>
+    public int UnavailableLayers
+    {
+        get
+        {
+            if (Current is not { } snapshot)
+            {
+                return 0;
+            }
+            var refused = Volatile.Read(ref _refused);
+            return refused.Count == 0
+                ? snapshot.Unavailable.Length
+                : snapshot.Unavailable.Length
+                    + snapshot.Layers.Values.Count(l => refused.Contains(l.Definition.Source));
+        }
+    }
 
     /// <summary>The file of keys, when <c>MAPVOLT_KEYS</c> names one. A fault of it makes the server degraded.</summary>
     public KeyFile? Keys { get; set; }
 
-    public bool IsDegraded => !_down.IsEmpty || UnavailableLayers > 0 || Keys?.Problem is not null;
+    public bool IsDegraded =>
+        !_down.IsEmpty || Volatile.Read(ref _refused).Count > 0 || UnavailableLayers > 0 || Keys?.Problem is not null;
 
     public string Status =>
         !IsReady ? "starting"
@@ -66,5 +117,141 @@ internal sealed class ServerState : ISnapshotProvider
         {
             _down.TryRemove(name, out _);
         }
+    }
+
+    /// <summary>True while the maps of this source are refused at once. One volatile read, no allocation.</summary>
+    public bool IsRefused(string source)
+    {
+        var refused = Volatile.Read(ref _refused);
+        return refused.Count != 0 && refused.Contains(source);
+    }
+
+    /// <summary>
+    /// A doubt: a read or an inspection of this source ended without an answer. It wakes
+    /// <see cref="UntilDoubtAsync"/> when the source was working.
+    /// </summary>
+    public void SourceSilent(string source)
+    {
+        lock (_gate)
+        {
+            var watch = WatchOf(source);
+            if (watch.Condition != Condition.Working)
+            {
+                return;
+            }
+            watch.Condition = Condition.Doubtful;
+            Settle();
+            _doubt.TrySetResult();
+            _doubt = NewDoubt();
+        }
+    }
+
+    /// <summary>This source answered. It works again, and a refusal ends.</summary>
+    public void SourceAnswered(string source)
+    {
+        if (!Volatile.Read(ref _unsettled).Contains(source))
+        {
+            return; // this source works: there is nothing to end, and an answer is only noted for a question
+        }
+        lock (_gate)
+        {
+            var watch = WatchOf(source);
+            watch.Answered = true;
+            if (watch.Condition != Condition.Working)
+            {
+                watch.Condition = Condition.Working;
+                Settle();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A question to this source begins. False: the source works, so there is nothing to ask. Otherwise an answer that
+    /// comes from now on is noted for <see cref="Refuse"/>.
+    /// </summary>
+    public bool BeginQuestion(string source)
+    {
+        lock (_gate)
+        {
+            if (!_watched.TryGetValue(source, out var watch) || watch.Condition == Condition.Working)
+            {
+                return false;
+            }
+            watch.Answered = false;
+            return true;
+        }
+    }
+
+    /// <summary>A question failed. False: the source works, or an answer came since the question began.</summary>
+    public bool Refuse(string source)
+    {
+        lock (_gate)
+        {
+            if (!_watched.TryGetValue(source, out var watch) || watch.Condition == Condition.Working || watch.Answered)
+            {
+                return false;
+            }
+            if (watch.Condition != Condition.Refused)
+            {
+                watch.Condition = Condition.Refused;
+                Settle();
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// True if no doubt or refusal stands against this source. A source that is not known works.
+    /// </summary>
+    public bool Works(string source)
+    {
+        lock (_gate)
+        {
+            return !_watched.TryGetValue(source, out var watch) || watch.Condition == Condition.Working;
+        }
+    }
+
+    /// <summary>
+    /// Ends at once while a source is doubtful, otherwise when a source turns from working to doubtful. A refused source
+    /// does not wake it. Each token ends only its own wait.
+    /// </summary>
+    public Task UntilDoubtAsync(CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            return _watched.Values.Any(w => w.Condition == Condition.Doubtful)
+                ? ct.IsCancellationRequested
+                    ? Task.FromCanceled(ct)
+                    : Task.CompletedTask
+                : _doubt.Task.WaitAsync(ct);
+        }
+    }
+
+    private static TaskCompletionSource NewDoubt() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private Watch WatchOf(string source)
+    {
+        if (!_watched.TryGetValue(source, out var watch))
+        {
+            _watched[source] = watch = new Watch();
+        }
+        return watch;
+    }
+
+    /// <summary>After each change, under the lock: what the reads without a lock see.</summary>
+    private void Settle()
+    {
+        string[] refused = [.. _watched.Where(w => w.Value.Condition == Condition.Refused).Select(w => w.Key)];
+        if (refused.Length != _refused.Count || refused.Any(name => !_refused.Contains(name)))
+        {
+            Volatile.Write(ref _refused, refused.ToFrozenSet(StringComparer.Ordinal));
+        }
+        Volatile.Write(
+            ref _unsettled,
+            _watched
+                .Where(w => w.Value.Condition != Condition.Working)
+                .Select(w => w.Key)
+                .ToFrozenSet(StringComparer.Ordinal)
+        );
     }
 }
