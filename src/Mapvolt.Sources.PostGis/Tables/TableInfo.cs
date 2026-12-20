@@ -138,5 +138,25 @@ internal sealed record TableInfo(
             && (geometry.Srid == 0 || string.Equals(geometry.CrsId, facts.Crs.Id, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// False when a column of the facts is gone from this table or holds another type now. Only such a difference heals
+    /// when the layer is inspected again: the facts carry nothing else of the columns. Error path only.
+    /// </summary>
+    public bool ColumnsFit(LayerFacts facts)
+    {
+        if (facts.Columns.IsDefault)
+        {
+            return true;
+        }
+        foreach (var column in facts.Columns)
+        {
+            if (Find(column.Name) is not { } found || found.Attribute != column.Type)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public ColumnInfo? Find(string column) => Columns.FirstOrDefault(c => c.Name == column);
 }

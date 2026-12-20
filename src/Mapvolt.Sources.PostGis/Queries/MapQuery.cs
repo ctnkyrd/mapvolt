@@ -378,8 +378,10 @@ internal sealed record MapQuery(
     }
 
     /// <summary>
-    /// A condition of the document. It was checked at the inspection, so a value that does not fit now means that the
-    /// table has changed. The client is told neither that its request is wrong nor what the condition says.
+    /// A condition of the document. The filter of the layer was checked by the inspection. The conditions of its styles
+    /// were checked only against the facts, which know the type of a column and not its class. A refusal here means
+    /// that the table has changed, or that a condition never fitted it. The client is told neither that its request is
+    /// wrong nor what the condition says.
     /// </summary>
     private static void AppendOwn(SqlText sql, RowFilter filter, TableInfo table)
     {
