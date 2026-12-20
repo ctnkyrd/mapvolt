@@ -29,6 +29,9 @@ public sealed class Criterion09_ErrorTests(TestDatabase database, Criterion09_Er
 
     public sealed class City() : SharedServer(Documents.WithLayers(Layers, "limits: { picture_side: 1024 }"));
 
+    /// <summary>A question every 5 s, and one that hangs ends at the latest after the deadline and 5 s more.</summary>
+    private static readonly TimeSpan ReturnLimit = TimeSpan.FromSeconds(20);
+
     [Theory]
     [InlineData("VERSION")]
     [InlineData("LAYERS")]
@@ -224,7 +227,8 @@ public sealed class Criterion09_ErrorTests(TestDatabase database, Criterion09_Er
         }
 
         relay.Open();
-        var map = await server.GetMapAsync(MapQuery.Of("compass"));
+        // If the server asked the source while it was away, its maps are refused until the next question.
+        var map = await server.UntilMapAsync(MapQuery.Of("compass"), ReturnLimit);
 
         Assert.Equal(Pixel.Of("#d02010"), map[60, 36]);
     }

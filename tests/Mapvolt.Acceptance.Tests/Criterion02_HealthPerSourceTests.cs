@@ -47,7 +47,10 @@ public sealed class Criterion02_HealthPerSourceTests(TestDatabase database)
         await AssertDegradedAsync(server, "after a map of both, in which only the healthy source was read");
 
         relay.Open();
-        await AssertDrawnAsync(server, "piers", "#d02010");
+        // Its maps may be refused until the server has asked the source again: a question every 5 s, and one that
+        // hangs ends at the latest after the deadline and 5 s more.
+        var back = await server.UntilMapAsync(MapQuery.Of("piers"), TimeSpan.FromSeconds(20));
+        Assert.Equal(Pixel.Of("#d02010"), back[60, 36]);
         Assert.DoesNotContain("degraded", await ReadyAsync(server), StringComparison.Ordinal);
     }
 
