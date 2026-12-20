@@ -18,6 +18,17 @@ public sealed class ConnectionSettingsTests
                 .ConnectionString
         );
 
+    /// <summary>
+    /// The driver would keep the failed statement, with its values, on an exception that is logged. So it is off also
+    /// when the operator's text turns it on.
+    /// </summary>
+    [Theory]
+    [InlineData("Host=db;Username=reader")]
+    [InlineData("Host=db;Include Failed Batched Command=true;Username=reader")]
+    [InlineData("Host=db;IncludeFailedBatchedCommand=true;Username=reader")]
+    public void A_failed_statement_is_not_kept_on_the_error(string text) =>
+        Assert.False(Settings(text).IncludeFailedBatchedCommand);
+
     [Fact]
     public void GSS_encryption_is_off_when_the_text_does_not_mention_it() =>
         Assert.Equal(GssEncryptionMode.Disable, Settings("Host=db;Username=reader").GssEncryptionMode);
