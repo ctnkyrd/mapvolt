@@ -1,4 +1,5 @@
 using Mapvolt.Core;
+using Mapvolt.Projection;
 using Microsoft.Extensions.Logging;
 using static Mapvolt.Host.Tests.LoopRig;
 using static Mapvolt.Host.Tests.SilentRig;
@@ -62,7 +63,7 @@ public sealed class RefusalLoopTests
 
     /// <summary>
     /// The driver says nothing when packets are swallowed: a map only ends at its deadline, cancelled. That alone is a
-    /// doubt. The question comes 5 s after the last round and fails at its limit, min(deadline + 5 s, 30 s).
+    /// doubt. The question comes 5 s after the last round and fails at its limit, deadline + 5 s.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -102,11 +103,8 @@ public sealed class RefusalLoopTests
 
     [Theory]
     [InlineData(10, 15)]
-    [InlineData(60, 30)]
-    public async Task A_question_fails_when_it_reaches_the_deadline_and_5_s_but_never_later_than_30_s(
-        int deadline,
-        int limit
-    )
+    [InlineData(60, 65)]
+    public async Task A_question_fails_when_it_reaches_the_deadline_and_5_s(int deadline, int limit)
     {
         await using var rig = await StartAsync(WithDeadline(deadline));
         rig.Inspect = IgnoresToken;
@@ -234,16 +232,19 @@ public sealed class RefusalLoopTests
         );
     }
 
-    /// <summary>The facts of a question are dropped: it only asks whether the source answers.</summary>
-    [Fact]
-    public async Task One_failed_read_and_an_answered_question_refuse_no_map_and_change_no_layer()
+    /// <summary>
+    /// One failed read at 1 s raises a doubt, and the question at 5 s answers as <paramref name="answer"/> says. Until
+    /// then nothing is refused. Returns the layer that the question asked about.
+    /// </summary>
+    private static async Task<string> AnsweredAt5Async(
+        SilentRig rig,
+        Func<LayerDefinition, CancellationToken, Task<LayerFacts>> answer
+    )
     {
-        await using var rig = await StartAsync();
-        var snapshot = rig.State.Current;
         rig.Clock.Advance(Second);
         rig.Read = (_, _) => Throws(Silent());
         await rig.MapAsync("lakes");
-        rig.Inspect = (l, _) => MissesColumn(l);
+        rig.Inspect = answer;
         rig.Read = (_, _) => Answers();
         await rig.RestAsync(); // until 5 s after the first round
 
@@ -255,13 +256,127 @@ public sealed class RefusalLoopTests
         }
         rig.Clock.Advance(Second);
         await UntilAskedAsync(rig, 1);
+        return rig.Questions()[0].Layer;
+    }
+
+    private static string[] CheckedAfterTheStart(SilentRig rig) =>
+        [.. rig.Inspections.Where(i => i.Source == "city" && !i.IsQuestion && i.At > 0).Select(i => i.Layer)];
+
+    /// <summary>
+    /// The question passes an extent, so a different extent says nothing, and neither do a row estimate or warnings.
+    /// The layer is not checked again, and Capabilities are kept.
+    /// </summary>
+    [Fact]
+    public async Task A_question_that_answers_with_the_same_facts_changes_no_layer()
+    {
+        await using var rig = await StartAsync();
+        var snapshot = rig.State.Current;
+        await AnsweredAt5Async(rig, async (l, _) =>
+            (await Fits(l)) with
+            {
+                Extent = new Box(0, 0, 1, 1),
+                EstimatedRows = 7,
+                Warnings = ["Table t.lakes has no spatial index."],
+            }
+        );
         await SettleAsync();
 
         Assert.False(rig.State.IsRefused("city"));
-        Assert.Null(await rig.MapAsync("lakes"));
         Assert.Same(snapshot, rig.State.Current);
-        Assert.Empty(Said(rig, DoesNotAnswer));
         Assert.DoesNotContain(rig.Log.Lines, l => l.Level >= LogLevel.Warning);
+        Assert.Empty(CheckedAfterTheStart(rig));
+        Assert.Null(await rig.MapAsync("lakes"));
+    }
+
+    [Fact]
+    public async Task A_question_that_answers_with_other_facts_checks_that_layer_in_the_same_round()
+    {
+        await using var rig = await StartAsync();
+        var snapshot = rig.State.Current;
+        var asked = await AnsweredAt5Async(rig, (l, _) => MissesColumn(l));
+        await UntilAsync(
+            () => rig.State.Current!.Unavailable.Any(l => l.Definition.Name == asked),
+            $"{asked} is switched off in the round of the question"
+        );
+        await SettleAsync();
+
+        Assert.False(rig.State.IsRefused("city"));
+        Assert.DoesNotContain(rig.Log.Lines, l => l.Text.Contains("does not answer", StringComparison.Ordinal));
+        var current = rig.State.Current!;
+        Assert.NotSame(snapshot, current);
+        Assert.Equal(1, current.Revision);
+        var off = Assert.Single(current.Unavailable);
+        Assert.Equal("It does not fit its table any more; the operator has to check it.", off.Reason);
+        Assert.Equal([asked], CheckedAfterTheStart(rig));
+        Assert.Equal(
+            [5.0],
+            rig.Inspections.Where(i => i.Layer == asked && !i.IsQuestion && i.At > 0).Select(i => i.At)
+        );
+        var warning = Assert.Single(rig.Log.Lines, l => l.Level >= LogLevel.Warning);
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        var line = asked == "lakes" ? 6 : 8;
+        Assert.Matches($@"m\.yaml:{line}:\d+: .*layer {asked} \(table t\.{asked}\) has no column", warning.Text);
+        // A map of a layer that is off is refused with the reason above, before any source is read.
+        Assert.False(current.Layers.ContainsKey(asked));
+        Assert.Null(await rig.MapAsync(asked == "lakes" ? "roads" : "lakes"));
+    }
+
+    [Fact]
+    public async Task A_question_that_answers_with_a_new_CRS_swaps_the_snapshot_and_maps_use_the_new_CRS()
+    {
+        await using var rig = await StartAsync();
+        var snapshot = rig.State.Current;
+        var wgs84 = new ClosedFormProjection().Resolve("EPSG:4326");
+        var asked = await AnsweredAt5Async(rig, async (l, _) =>
+            (await Fits(l)) with
+            {
+                Crs = wgs84,
+                Extent = new Box(32.4, 39.8, 33.1, 40.1),
+            }
+        );
+        await UntilAsync(() => !ReferenceEquals(snapshot, rig.State.Current), "a new snapshot");
+        await SettleAsync();
+
+        var current = rig.State.Current!;
+        Assert.Equal((1L, "EPSG:4326"), (current.Revision, current.Layers[asked].Facts.Crs.Id));
+        Assert.Equal("EPSG:3857", current.Layers[asked == "lakes" ? "roads" : "lakes"].Facts.Crs.Id);
+        Assert.Equal([asked], CheckedAfterTheStart(rig));
+        Assert.DoesNotContain(rig.Log.Lines, l => l.Level >= LogLevel.Warning);
+        Assert.Null(await rig.MapAsync(asked)); // it reads the layer of the new snapshot
+    }
+
+    /// <summary>
+    /// All layers of a source that returns are checked. A new row estimate or new warnings are no news, so Capabilities
+    /// are kept. A new extent of a drawn layer is news.
+    /// </summary>
+    [Theory]
+    [InlineData("row estimate", false)]
+    [InlineData("warnings", false)]
+    [InlineData("extent", true)]
+    public async Task After_a_return_only_facts_that_Capabilities_show_swap_the_snapshot(string change, bool swaps)
+    {
+        await using var rig = await RefusedAt5Async();
+        var snapshot = rig.State.Current;
+        var box = new Box(3600000, 4800000, 3700000, 4900000);
+        rig.Inspect = async (l, _) =>
+            change switch
+            {
+                "row estimate" => (await Fits(l)) with { EstimatedRows = 99 },
+                "warnings" => (await Fits(l)) with { Warnings = ["Table t.lakes has no spatial index."] },
+                _ => (await Fits(l)) with { Extent = box },
+            };
+        rig.Read = (_, _) => Answers();
+        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        await UntilAsync(() => CheckedAfterTheStart(rig).Length == 2, "the check of lakes and roads");
+        await SettleAsync();
+
+        Assert.False(rig.State.IsRefused("city"));
+        Assert.Equal(swaps, !ReferenceEquals(snapshot, rig.State.Current));
+        Assert.Equal(1, rig.State.Current!.Revision);
+        if (swaps)
+        {
+            Assert.Equal(box, rig.State.Current.Layers["lakes"].Facts.Extent);
+        }
     }
 
     [Theory]
