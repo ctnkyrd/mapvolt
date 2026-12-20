@@ -20,18 +20,32 @@ public sealed class LoadLinesTests
     private static readonly TestKey S = TestKey.Make(new Random(9102));
     private static readonly TestKey R = TestKey.Make(new Random(9103));
 
-    private static (string, LayerRights)[] Only(string who, LayerRights what = LayerRights.All) => [(who, what)];
+    /// <summary>
+    /// <see cref="Document"/> with the client planning, and the access of each layer as the document writes it, for
+    /// example <c>{ planning: all }</c>.
+    /// </summary>
+    private static string WithClients(string lakes, string parks, string roads) => $$"""
+        version: 1
+        sources:
+          city: { type: postgis, connection: "env:LOOP_NOT_USED" }
+          land: { type: postgis, connection: "env:LOOP_NOT_USED" }
+        clients:
+          planning: {}
+        layers:
+          lakes: { source: city, table: t.lakes, properties: [cls], access: {{lakes}} }
+          parks: { source: land, table: t.parks, properties: [cls], access: {{parks}} }
+          roads: { source: city, table: t.roads, properties: [cls], access: {{roads}} }
+        """;
 
     /// <summary>Roads are public; lakes and parks are for planning alone.</summary>
-    private static readonly Func<Snapshot, Snapshot> RoadsPublic = Restrict(
-        [Planning],
-        ("lakes", Only(Planning)),
-        ("parks", Only(Planning)),
-        ("roads", Only(LayerDefinition.Public))
+    private static readonly string RoadsPublic = WithClients(
+        "{ planning: all }",
+        "{ planning: all }",
+        "{ public: all }"
     );
 
-    private static string WithUrl(string url) =>
-        Document.Replace("version: 1\n", $"version: 1\nserver:\n  public_url: {url}\n", StringComparison.Ordinal);
+    private static string WithUrl(string url, string document = Document) =>
+        document.Replace("version: 1\n", $"version: 1\nserver:\n  public_url: {url}\n", StringComparison.Ordinal);
 
     private static string[] PublicLines(LoadRig rig) =>
         [.. rig.Lines.Where(l => l.Text.StartsWith("Public layers: ", StringComparison.Ordinal)).Select(l => l.Text)];
@@ -56,12 +70,7 @@ public sealed class LoadLinesTests
     public async Task With_clients_and_every_layer_public_the_line_says_all()
     {
         await using var rig = await StartAsync(
-            Document,
-            restrict: Restrict(
-                [Planning],
-                ("lakes", Only(LayerDefinition.Public, LayerRights.Map)),
-                ("parks", Only(LayerDefinition.Public, LayerRights.Features))
-            ),
+            WithClients("{ public: map }", "{ public: features }", "{ public: all }"),
             answer: l => l.Source == "city" ? LoopRig.Silent(l) : LoopRig.Fits(l)
         );
 
@@ -71,7 +80,7 @@ public sealed class LoadLinesTests
     [Fact]
     public async Task With_clients_the_line_names_the_public_layers_and_counts_all()
     {
-        await using var rig = await StartAsync(Document, restrict: RoadsPublic);
+        await using var rig = await StartAsync(RoadsPublic);
 
         Assert.True(PublicLines(rig) is ["Public layers: roads (1 of 3)"], Shown(rig));
     }
@@ -81,13 +90,7 @@ public sealed class LoadLinesTests
     public async Task A_layer_public_for_one_kind_and_a_layer_that_is_off_are_public_layers()
     {
         await using var rig = await StartAsync(
-            Document,
-            restrict: Restrict(
-                [Planning],
-                ("lakes", Only(Planning)),
-                ("parks", Only(LayerDefinition.Public, LayerRights.Features)),
-                ("roads", Only(LayerDefinition.Public, LayerRights.Map))
-            ),
+            WithClients("{ planning: all }", "{ public: features }", "{ public: map }"),
             answer: l => l.Source == "city" ? LoopRig.Silent(l) : LoopRig.Fits(l)
         );
 
@@ -99,13 +102,7 @@ public sealed class LoadLinesTests
     public async Task With_nothing_public_the_line_counts_none_and_names_none()
     {
         await using var rig = await StartAsync(
-            Document,
-            restrict: Restrict(
-                [Planning],
-                ("lakes", Only(Planning)),
-                ("parks", Only(Planning)),
-                ("roads", Only(Planning))
-            )
+            WithClients("{ planning: all }", "{ planning: all }", "{ planning: all }")
         );
 
         var line = Assert.Single(PublicLines(rig));
@@ -119,7 +116,7 @@ public sealed class LoadLinesTests
     public async Task The_load_repeats_the_line_of_the_file_of_keys()
     {
         var keys = KeyRig.Content(P.Line(), R.Line(more: ",\"revoked\":\"2026-12-15\""));
-        await using var rig = await StartAsync(Document, keys, RoadsPublic);
+        await using var rig = await StartAsync(RoadsPublic, keys);
 
         Assert.True(
             rig.Lines.Count(l =>
@@ -132,7 +129,7 @@ public sealed class LoadLinesTests
     [Fact]
     public async Task Without_a_file_of_keys_the_load_writes_no_line_about_keys()
     {
-        await using var rig = await StartAsync(Document, restrict: RoadsPublic);
+        await using var rig = await StartAsync(RoadsPublic);
 
         Assert.DoesNotContain(rig.Lines, l => l.Text.StartsWith("keys read", StringComparison.Ordinal));
     }
@@ -141,12 +138,8 @@ public sealed class LoadLinesTests
     [Fact]
     public async Task A_valid_key_without_its_client_is_one_warning_that_names_the_client()
     {
-        await using var named = await StartAsync(Document, KeyRig.Content(P.Line()), RoadsPublic);
-        await using var stranger = await StartAsync(
-            Document,
-            KeyRig.Content(P.Line(), S.Line("surveyors")),
-            RoadsPublic
-        );
+        await using var named = await StartAsync(RoadsPublic, KeyRig.Content(P.Line()));
+        await using var stranger = await StartAsync(RoadsPublic, KeyRig.Content(P.Line(), S.Line("surveyors")));
 
         var more = More(named, stranger);
         Assert.True(more.Length == 1, Shown(stranger));
@@ -158,12 +151,11 @@ public sealed class LoadLinesTests
     [Fact]
     public async Task Keys_whose_clients_all_exist_and_revoked_keys_of_a_lost_client_give_no_warning()
     {
-        await using var none = await StartAsync(Document, restrict: RoadsPublic);
-        await using var named = await StartAsync(Document, KeyRig.Content(P.Line()), RoadsPublic);
+        await using var none = await StartAsync(RoadsPublic);
+        await using var named = await StartAsync(RoadsPublic, KeyRig.Content(P.Line()));
         await using var revoked = await StartAsync(
-            Document,
-            KeyRig.Content(P.Line(), R.Line("oldoffice", ",\"revoked\":\"2026-12-01\"")),
-            RoadsPublic
+            RoadsPublic,
+            KeyRig.Content(P.Line(), R.Line("oldoffice", ",\"revoked\":\"2026-12-01\""))
         );
 
         Assert.True(More(none, named).Length == 0, Shown(named));
@@ -188,8 +180,8 @@ public sealed class LoadLinesTests
     [InlineData("HTTP://maps.example.org/gis")]
     public async Task With_clients_a_missing_or_plain_public_url_is_one_more_warning(string? url)
     {
-        await using var safe = await StartAsync(WithUrl("https://maps.example.org/gis"), restrict: RoadsPublic);
-        await using var plain = await StartAsync(url is null ? Document : WithUrl(url), restrict: RoadsPublic);
+        await using var safe = await StartAsync(WithUrl("https://maps.example.org/gis", RoadsPublic));
+        await using var plain = await StartAsync(url is null ? RoadsPublic : WithUrl(url, RoadsPublic));
 
         var more = More(safe, plain);
         Assert.True(more.Length == 1, Shown(plain));
@@ -212,9 +204,8 @@ public sealed class LoadLinesTests
     public async Task A_round_that_switches_a_layer_on_is_no_load()
     {
         await using var rig = await StartAsync(
-            Document,
-            KeyRig.Content(P.Line(), S.Line("surveyors")),
             RoadsPublic,
+            KeyRig.Content(P.Line(), S.Line("surveyors")),
             l => l.Source == "city" ? LoopRig.Silent(l) : LoopRig.Fits(l),
             keepRunning: true
         );
