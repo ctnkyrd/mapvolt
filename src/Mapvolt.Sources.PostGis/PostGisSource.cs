@@ -125,18 +125,6 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
 
             yield return chunk;
         }
-
-        if (session.Statements is { } statements)
-        {
-            for (var i = 0; i < statements.Length; i++)
-            {
-                if (statements[i] is not null)
-                {
-                    var layer = queries[i].Layer.Definition;
-                    _stale.Read((layer.Table, layer.Geometry));
-                }
-            }
-        }
     }
 
     private bool IsRepeatedMissingFunction(MapvoltException error, IReadOnlyList<LayerQuery> queries)
