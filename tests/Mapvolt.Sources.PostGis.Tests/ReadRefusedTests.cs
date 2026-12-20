@@ -311,19 +311,25 @@ public sealed class ReadRefusedTests : IAsyncLifetime
 
     /// <summary>
     /// The column becomes an enum and text again before the inspection, which then finds the table as the source knew
-    /// it. To the source this is a 42883 that an inspection did not repair, as a function of PostGIS that only reads use
-    /// would be. The next one is not stale, so that the host does not inspect the layer for ever; it stays loud.
+    /// it. To the source this is a 42883 that an inspection did not repair, as a function of PostGIS that only maps use
+    /// would be. The next ones are not stale for 60 s, so that the host does not inspect the layer again and again; they
+    /// stay loud.
     /// </summary>
-    private static async Task<(IVectorSource Source, LayerQuery Query)> RefusedAfterAnUnchangedInspectionAsync(
-        PostGisSources sources,
-        bool readBetween
-    )
+    /// <returns>Also the facts of a layer <c>plain</c> on the same table, inspected before any change.</returns>
+    private static async Task<(
+        IVectorSource Source,
+        LayerQuery Query,
+        LayerFacts Facts,
+        LayerQuery Plain
+    )> RefusedAfterAnUnchangedInspectionAsync(PostGisSources sources, bool readBetween)
     {
         await CreateAsync();
         var source = sources.Get("city");
         var layer = Styled(KindIsA);
         var facts = await source.InspectAsync(layer, Ct);
         var query = Map(layer, facts, KindIsA);
+        var plain = Rows("plain");
+        var plainQuery = Plain(plain, await source.InspectAsync(plain, Ct));
 
         await ToEnumAsync();
         await StaleAsync(source, query, "42883");
@@ -335,33 +341,77 @@ public sealed class ReadRefusedTests : IAsyncLifetime
             Assert.Equal([1L], answer.Ids());
         }
         await ToEnumAsync();
-        return (source, query);
+        return (source, query, facts, plainQuery);
     }
 
-    [Fact]
-    public async Task A_second_42883_after_an_inspection_found_the_table_unchanged_is_not_stale()
+    /// <summary>The map is refused as before, with the text of a changed table, but does not name the layer.</summary>
+    private static async Task LatchedAsync(IVectorSource source, LayerQuery query)
     {
-        await using var sources = ReaderDatabase.Sources();
-        var (source, query) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
-
         var (chunks, error) = await RefusedAsync(source, query);
 
         Assert.Empty(chunks);
-        Assert.Equal((ErrorKind.SourceUnavailable, Changed("refused")), (error.Kind, error.Message));
+        Assert.Equal((ErrorKind.SourceUnavailable, Changed(query.Layer.Definition.Name)), (error.Kind, error.Message));
         var postgres = Assert.IsType<PostgresException>(error.InnerException);
         Assert.Equal("42883", postgres.SqlState);
         Assert.True(postgres.Position > 0, $"position {postgres.Position}");
         Assert.Null(error.StaleLayer);
     }
 
-    /// <summary>A read that works in between shows that the table fitted again, so a later 42883 is news.</summary>
     [Fact]
-    public async Task A_42883_after_a_read_that_worked_is_stale_again()
+    public async Task A_second_42883_after_an_inspection_found_the_table_unchanged_is_not_stale()
     {
         await using var sources = ReaderDatabase.Sources();
-        var (source, query) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: true);
+        var (source, query, _, _) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
 
-        await StaleAsync(source, query, "42883");
+        await LatchedAsync(source, query);
+    }
+
+    /// <summary>A read that works proves only that its own statement works. Only the 60 s end the latch.</summary>
+    [Fact]
+    public async Task A_42883_after_a_read_that_worked_is_still_held_within_60_s()
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var (source, query, _, _) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: true);
+
+        await LatchedAsync(source, query);
+    }
+
+    /// <summary>A page and a count compare no kind, so they work on the enum while the map is refused.</summary>
+    [Theory]
+    [InlineData("page")]
+    [InlineData("count")]
+    public async Task A_latched_refusal_stays_latched_while_pages_and_counts_of_the_layer_work(string between)
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var (source, query, facts, _) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
+        var layer = query.Layer.Definition;
+        await LatchedAsync(source, query);
+
+        if (between == "page")
+        {
+            Assert.Equal(2, (await Features.ReadAsync(source, Page(layer, facts))).Rows.Count);
+        }
+        else
+        {
+            var count = await Features.ReadAsync(source, Features.Count(layer, facts));
+            Assert.Equal("2", Assert.Single(Assert.Single(count.Rows).Values));
+        }
+
+        await LatchedAsync(source, query);
+    }
+
+    /// <summary>Both layers share what the source knows of the table, and the latch of that table.</summary>
+    [Fact]
+    public async Task A_latched_refusal_stays_latched_while_another_layer_of_the_table_reads()
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var (source, query, _, plain) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
+        await LatchedAsync(source, query);
+
+        var answer = await Layers.ReadAsync(source, [plain], ct: Ct);
+        Assert.Equal(2, answer.Rows);
+
+        await LatchedAsync(source, query);
     }
 
     /// <summary>The chunks that came, by layer, and the error that ended the read.</summary>

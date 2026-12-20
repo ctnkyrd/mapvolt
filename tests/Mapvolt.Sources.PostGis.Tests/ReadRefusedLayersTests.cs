@@ -165,4 +165,57 @@ public sealed class ReadRefusedLayersTests : IAsyncLifetime
         Assert.Empty(lease.Mistakes);
         Assert.All(errors, error => AssertStale(error, "b", "42703"));
     }
+
+    /// <summary>
+    /// The statement before the refused one gave no row, gave several chunks, or a layer without a statement stands
+    /// between them. Each time the refused statement is the one being opened.
+    /// </summary>
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("many")]
+    [InlineData("null-between")]
+    public async Task The_refused_second_statement_is_named(string first)
+    {
+        await CreateAsync(TableB);
+        await ReaderDatabase.RunAsync(
+            $"""
+            DROP TABLE IF EXISTS {TableA};
+            CREATE TABLE {TableA} (id int PRIMARY KEY, geom geometry(Point, 4326), kind text, note text);
+            INSERT INTO {TableA}
+              SELECT i, ST_SetSRID(ST_MakePoint(29 + i * 1e-5, 41), 4326), 'a', 'n' FROM generate_series(1, 5000) i;
+            ANALYZE {TableA};
+            """
+        );
+        await using var sources = ReaderDatabase.Sources();
+        var source = sources.Get("city");
+        var a = Styled(KindIsA, "a", TableA);
+        var b = Styled(KindIsA, "b", TableB);
+        var x = Styled(KindIsA, "x", TableA);
+        var factsA = await source.InspectAsync(a, Ct);
+        var factsB = await source.InspectAsync(b, Ct);
+        var factsX = await source.InspectAsync(x, Ct);
+        var queryA =
+            first == "empty"
+                ? Layers.Query(
+                    a,
+                    factsA,
+                    new Box(0, 0, 1, 1),
+                    conditions: [KindIsA],
+                    style: Layers.Style(Layers.Rule(0))
+                )
+                : Map(a, factsA, KindIsA);
+        var outOfScale = Layers.Style(Layers.Rule(0, from: 0, to: 500));
+        var queryX = Layers.Query(x, factsX, Layers.Everything, conditions: [KindIsA], style: outOfScale);
+        await ReaderDatabase.RunAsync($"ALTER TABLE {TableB} DROP COLUMN kind");
+
+        LayerQuery[] queries =
+            first == "null-between" ? [queryA, queryX, Map(b, factsB, KindIsA)] : [queryA, Map(b, factsB, KindIsA)];
+        var (chunks, error) = await RefusedAsync(source, queries);
+
+        if (first == "many")
+        {
+            Assert.True(chunks.Count(c => c == 0) > 1, $"chunks of a: {chunks.Count(c => c == 0)}");
+        }
+        AssertStale(error, "b", "42703");
+    }
 }

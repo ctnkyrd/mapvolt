@@ -161,21 +161,6 @@ public sealed class StaleReadRuleTests : IAsyncDisposable
         Assert.True(latch.MayReport(_key, reported)); // no inspection yet: every read before the round is stale
         Assert.False(latch.MayReport(_key, inspectedAgain));
         Assert.True(latch.MayReport(_key, retyped));
-        latch.Read(_key);
-        Assert.True(latch.MayReport(_key, inspectedAgain));
-    }
-
-    [Fact]
-    public void A_read_that_ends_without_error_opens_the_latch_again()
-    {
-        var latch = new StaleReads();
-        var inspectedAgain = Table();
-        Assert.True(latch.MayReport(_key, Table()));
-        Assert.False(latch.MayReport(_key, inspectedAgain));
-
-        latch.Read(_key);
-
-        Assert.True(latch.MayReport(_key, inspectedAgain));
     }
 
     /// <summary>A clock that stands still until the test sets it.</summary>
