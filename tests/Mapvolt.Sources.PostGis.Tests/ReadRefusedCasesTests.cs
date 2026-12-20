@@ -1,0 +1,218 @@
+using Mapvolt.Core;
+using Mapvolt.Testing;
+using Npgsql;
+using static Mapvolt.Sources.PostGis.Tests.ReadRefusedTests;
+
+namespace Mapvolt.Sources.PostGis.Tests;
+
+/// <summary>
+/// More places where PostgreSQL can refuse a read: inside SQL functions, behind a foreign table, at a schema that was
+/// renamed, and in reads that run at the same time. Each test drops what it made, also when it fails.
+/// </summary>
+public sealed class ReadRefusedCasesTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static LayerDefinition Layer(string name, string table) =>
+        Layers.Layer(table, key: ["id"], extent: new Box(28, 40, 31, 43)) with
+        {
+            Name = name,
+        };
+
+    private static LayerQuery Page(LayerDefinition layer, LayerFacts facts) =>
+        Features.Page(layer, facts, [.. facts.Columns.Select(c => c.Name).Except(facts.Key)]);
+
+    /// <summary>Refused, with the error of PostgreSQL inside, raised outside our statement, and not stale.</summary>
+    private static async Task AssertNotStaleAsync(IVectorSource source, LayerQuery query, string sqlState)
+    {
+        var (chunks, error) = await RefusedAsync(source, query);
+
+        Assert.Empty(chunks);
+        Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
+        var postgres = Assert.IsType<PostgresException>(error.InnerException);
+        Assert.Equal((sqlState, 0), (postgres.SqlState, postgres.Position));
+        Assert.Null(error.StaleLayer);
+    }
+
+    private const string FunctionObjects = """
+        DROP VIEW IF EXISTS reader_tests.refused_by_sql, reader_tests.refused_by_rows, reader_tests.refused_by_inline;
+        DROP FUNCTION IF EXISTS reader_tests.refused_label(int), reader_tests.refused_rows_of(),
+          reader_tests.refused_inline(int), reader_tests.refused_helper(int);
+        DROP TABLE IF EXISTS reader_tests.refused_points, reader_tests.refused_lookup;
+        """;
+
+    /// <summary>A SQL function that is not inlined, one that returns rows, and one that is inlined.</summary>
+    [Theory]
+    [InlineData("refused_by_sql", "42P01")]
+    [InlineData("refused_by_rows", "42P01")]
+    [InlineData("refused_by_inline", "42883")]
+    public async Task An_error_inside_a_sql_function_is_not_stale(string view, string sqlState)
+    {
+        try
+        {
+            await ReaderDatabase.RunAsync(
+                FunctionObjects
+                    + """
+                    CREATE TABLE reader_tests.refused_points (id int PRIMARY KEY, geom geometry(Point, 4326));
+                    INSERT INTO reader_tests.refused_points VALUES (1, 'SRID=4326;POINT(29 41)'), (2, 'SRID=4326;POINT(30 42)');
+                    CREATE TABLE reader_tests.refused_lookup (id int PRIMARY KEY, name text, geom geometry(Point, 4326));
+                    INSERT INTO reader_tests.refused_lookup SELECT id, 'n' || id, geom FROM reader_tests.refused_points;
+                    CREATE FUNCTION reader_tests.refused_helper(int) RETURNS text LANGUAGE plpgsql IMMUTABLE
+                      AS $$ BEGIN RETURN 'h' || $1; END $$;
+                    CREATE FUNCTION reader_tests.refused_label(int) RETURNS text LANGUAGE sql STABLE
+                      AS $$ SELECT name FROM reader_tests.refused_lookup WHERE id = $1 $$;
+                    CREATE FUNCTION reader_tests.refused_inline(int) RETURNS text LANGUAGE sql IMMUTABLE
+                      AS $$ SELECT reader_tests.refused_helper($1) $$;
+                    CREATE FUNCTION reader_tests.refused_rows_of() RETURNS TABLE (id int, geom geometry) LANGUAGE sql STABLE
+                      AS $$ SELECT id, geom FROM reader_tests.refused_lookup $$;
+                    CREATE VIEW reader_tests.refused_by_sql AS
+                      SELECT p.id, p.geom, reader_tests.refused_label(p.id) AS label FROM reader_tests.refused_points p;
+                    CREATE VIEW reader_tests.refused_by_rows AS
+                      SELECT id, geom::geometry(Point, 4326) AS geom FROM reader_tests.refused_rows_of();
+                    CREATE VIEW reader_tests.refused_by_inline AS
+                      SELECT p.id, p.geom, reader_tests.refused_inline(p.id) AS label FROM reader_tests.refused_points p;
+                    """
+            );
+            await using var sources = ReaderDatabase.Sources();
+            var source = sources.Get("city");
+            var layer = Layer("labelled", "reader_tests." + view);
+            var facts = await source.InspectAsync(layer, Ct);
+            Assert.Equal(2, (await Features.ReadAsync(source, Page(layer, facts))).Rows.Count);
+
+            await ReaderDatabase.RunAsync(
+                view == "refused_by_inline"
+                    ? "DROP FUNCTION reader_tests.refused_helper(int)"
+                    : "DROP TABLE reader_tests.refused_lookup"
+            );
+
+            await AssertNotStaleAsync(source, Page(layer, facts), sqlState);
+        }
+        finally
+        {
+            await ReaderDatabase.RunAsync(FunctionObjects);
+        }
+    }
+
+    private const string ForeignObjects = """
+        DROP SCHEMA IF EXISTS refused_foreign CASCADE;
+        DROP TABLE IF EXISTS reader_tests.refused_remote;
+        """;
+
+    /// <summary>
+    /// A foreign table of postgres_fdw that reads a table of this database through a second connection. The extension,
+    /// its server, the user mapping and the foreign table live in a schema of their own, which is dropped at the end.
+    /// </summary>
+    [Theory]
+    [InlineData("column", "42703")]
+    [InlineData("table", "42P01")]
+    public async Task A_remote_change_behind_a_foreign_table_is_not_stale(string what, string sqlState)
+    {
+        var builder = new NpgsqlConnectionStringBuilder(TestDatabase.ConnectionString());
+        try
+        {
+            await ReaderDatabase.RunAsync(
+                ForeignObjects
+                    + $"""
+                    CREATE SCHEMA refused_foreign;
+                    CREATE EXTENSION postgres_fdw SCHEMA refused_foreign;
+                    CREATE SERVER refused_loop FOREIGN DATA WRAPPER postgres_fdw
+                      OPTIONS (host '127.0.0.1', port '5432', dbname '{builder.Database}');
+                    CREATE USER MAPPING FOR CURRENT_USER SERVER refused_loop OPTIONS (user '{builder.Username}');
+                    CREATE TABLE reader_tests.refused_remote (id int PRIMARY KEY, geom geometry(Point, 4326), note text);
+                    INSERT INTO reader_tests.refused_remote VALUES
+                      (1, 'SRID=4326;POINT(29 41)', 'a'), (2, 'SRID=4326;POINT(30 42)', 'b');
+                    CREATE FOREIGN TABLE refused_foreign.remote (id int, geom geometry(Point, 4326), note text)
+                      SERVER refused_loop OPTIONS (schema_name 'reader_tests', table_name 'refused_remote');
+                    """
+            );
+            await using var sources = ReaderDatabase.Sources();
+            var source = sources.Get("city");
+            var layer = Layer("remote", "refused_foreign.remote");
+            var facts = await source.InspectAsync(layer, Ct);
+            Assert.Equal(2, (await Features.ReadAsync(source, Page(layer, facts))).Rows.Count);
+
+            await ReaderDatabase.RunAsync(
+                what == "column"
+                    ? "ALTER TABLE reader_tests.refused_remote DROP COLUMN note"
+                    : "DROP TABLE reader_tests.refused_remote"
+            );
+
+            await AssertNotStaleAsync(source, Page(layer, facts), sqlState);
+        }
+        finally
+        {
+            await ReaderDatabase.RunAsync(ForeignObjects);
+        }
+    }
+
+    /// <summary>The name of the schema is in our statement, so the read is stale, and the inspection then fails.</summary>
+    [Fact]
+    public async Task A_renamed_schema_is_stale_and_the_inspection_fails()
+    {
+        const string Drop =
+            "DROP SCHEMA IF EXISTS refused_schema CASCADE; DROP SCHEMA IF EXISTS refused_renamed CASCADE;";
+        try
+        {
+            await ReaderDatabase.RunAsync(
+                Drop
+                    + """
+                    CREATE SCHEMA refused_schema;
+                    CREATE TABLE refused_schema.points (id int PRIMARY KEY, geom geometry(Point, 4326));
+                    INSERT INTO refused_schema.points VALUES (1, 'SRID=4326;POINT(29 41)');
+                    """
+            );
+            await using var sources = ReaderDatabase.Sources();
+            var source = sources.Get("city");
+            var layer = Layer("moved", "refused_schema.points");
+            var facts = await source.InspectAsync(layer, Ct);
+
+            await ReaderDatabase.RunAsync("ALTER SCHEMA refused_schema RENAME TO refused_renamed");
+
+            var (_, error) = await RefusedAsync(source, Layers.Query(layer, facts, Layers.Everything));
+            Assert.Equal(Changed("moved"), error.Message);
+            Assert.Equal("42P01", Assert.IsType<PostgresException>(error.InnerException).SqlState);
+            Assert.Equal("moved", error.StaleLayer);
+            var inspection = await Assert.ThrowsAsync<MapvoltException>(async () =>
+                await source.InspectAsync(layer, Ct)
+            );
+            Assert.Equal(ErrorKind.InvalidParameter, inspection.Kind);
+        }
+        finally
+        {
+            await ReaderDatabase.RunAsync(Drop);
+        }
+    }
+
+    /// <summary>
+    /// Maps refused at the same time all name the layer until an inspection finds the table unchanged, and none after it.
+    /// The column goes text, enum, text before the inspection, and enum again.
+    /// </summary>
+    [Fact]
+    public async Task Concurrent_refusals_are_all_stale_before_the_inspection_and_none_after()
+    {
+        try
+        {
+            await CreateAsync();
+            await using var sources = ReaderDatabase.Sources();
+            var source = sources.Get("city");
+            var layer = Styled(KindIsA);
+            var query = Map(layer, await source.InspectAsync(layer, Ct), KindIsA);
+
+            await ToEnumAsync();
+            var before = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => RefusedAsync(source, query)));
+            await ReaderDatabase.RunAsync($"ALTER TABLE {Table} ALTER COLUMN kind TYPE text USING kind::text");
+            await source.InspectAsync(layer, Ct);
+            await ToEnumAsync();
+            var after = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => RefusedAsync(source, query)));
+
+            Assert.All(before, r => Assert.Equal("refused", r.Error.StaleLayer));
+            Assert.All(after, r => Assert.Equal(("42883", null), (Code(r.Error), r.Error.StaleLayer)));
+        }
+        finally
+        {
+            await ReaderDatabase.RunAsync($"DROP TABLE IF EXISTS {Table}; DROP TYPE IF EXISTS {KindType};");
+        }
+
+        static string? Code(MapvoltException error) => (error.InnerException as PostgresException)?.SqlState;
+    }
+}
