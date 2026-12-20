@@ -168,7 +168,7 @@ public sealed class RefusalHttpTests
             }
             Assert.Equal(3, host.State.Current!.Layers.Count);
 
-            var observed = RefusalMembers.Observe(host, host.State, TimeSpan.FromSeconds(1.5), TimeProvider.System);
+            var observed = new ObservedSources(host, host.State, TimeSpan.FromSeconds(1.5), TimeProvider.System);
             var slots = new CpuSlots();
             var builder = WebApplication.CreateSlimBuilder(
                 new WebApplicationOptions { EnvironmentName = Environments.Production }

@@ -6,7 +6,7 @@ namespace Mapvolt.Host.Tests;
 /// <summary>
 /// What <see cref="ObservedSources"/> makes of each read and inspection: a doubt, an answer, or neither; and the refusal
 /// of a map of a refused source, before the read begins. No loop runs here: a doubt is seen by
-/// <see cref="RefusalMembers.UntilDoubtAsync"/>, an answer by a failed question that no longer refuses.
+/// <see cref="ServerState.UntilDoubtAsync"/>, an answer by a failed question that no longer refuses.
 /// </summary>
 public sealed class SourceDoubtTests
 {

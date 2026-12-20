@@ -31,7 +31,7 @@ internal sealed class SilentRig : IVectorSources, IAsyncDisposable
     private readonly ConcurrentDictionary<string, Table> _tables = new(StringComparer.Ordinal);
     private SnapshotLoader? _loader;
 
-    private SilentRig(TimeSpan patience) => Observed = RefusalMembers.Observe(this, State, patience, Clock);
+    private SilentRig(TimeSpan patience) => Observed = new ObservedSources(this, State, patience, Clock);
 
     public ManualClock Clock { get; } = new();
     public ServerState State { get; } = new();
