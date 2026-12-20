@@ -7,13 +7,16 @@ using Mapvolt.Core;
 namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>Writes a page as GeoJSON. One object per page.</summary>
-internal sealed class GeoJsonWriter(PageLayout layout) : IFeatureWriter
+internal sealed class GeoJsonWriter(PageLayout layout) : IPageWriter
 {
     private readonly byte[][] _names = [.. layout.Columns.Select((column, i) => MemberName(column.Name, i))];
     private readonly long _scale = PageParts.Scale(layout);
+    private readonly int[] _misfits = new int[layout.Columns.Length]; // one for the page, none for a value
     private bool _hasRows;
 
     public string ContentType => OutputFormats.GeoJson;
+
+    public ReadOnlySpan<int> Misfits => _misfits;
 
     public void WriteBatch(
         RawChunk rows,
@@ -100,17 +103,49 @@ internal sealed class GeoJsonWriter(PageLayout layout) : IFeatureWriter
                 output.Write("null"u8);
                 continue;
             }
-            switch (layout.Columns[i].Type)
+            WriteValue(i, layout.Columns[i].Type, text, output);
+        }
+    }
+
+    /// <summary>
+    /// As its type only if the whole text has the form of the type. Otherwise null, or for Json a string, and the
+    /// writer counts it.
+    /// </summary>
+    private void WriteValue(int column, AttributeType type, ReadOnlySpan<byte> text, IBufferWriter<byte> output)
+    {
+        if (type is AttributeType.Decimal or AttributeType.Double && ValueForms.IsWord(text))
+        {
+            output.Write("null"u8);
+        }
+        else if (ValueForms.Fits(type, text))
+        {
+            if (
+                type
+                is AttributeType.Boolean
+                    or AttributeType.Int32
+                    or AttributeType.Int64
+                    or AttributeType.Decimal
+                    or AttributeType.Double
+                    or AttributeType.Json
+            )
             {
-                case AttributeType.Decimal or AttributeType.Double:
-                    output.Write(PageParts.IsNumber(text) ? text : "null"u8);
-                    break;
-                case AttributeType.Boolean or AttributeType.Int32 or AttributeType.Int64 or AttributeType.Json:
-                    output.Write(text);
-                    break;
-                default:
-                    WriteString(text, output);
-                    break;
+                output.Write(text);
+            }
+            else
+            {
+                WriteString(text, output);
+            }
+        }
+        else
+        {
+            _misfits[column]++;
+            if (type == AttributeType.Json)
+            {
+                WriteString(text, output);
+            }
+            else
+            {
+                output.Write("null"u8);
             }
         }
     }

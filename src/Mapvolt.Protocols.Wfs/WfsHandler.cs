@@ -46,6 +46,7 @@ internal sealed partial class WfsHandler(
     private readonly PerSnapshot<StrongBox<bool>> _isPublic = new(snapshot =>
         new(FeatureTypes.HasPublicType(snapshot))
     );
+    private readonly PerSnapshot<MisfitNotes> _misfits = new(_ => new MisfitNotes());
     private readonly GetFeatureReader _reader = new(projection);
 
     public async Task HandleAsync(HttpContext context)

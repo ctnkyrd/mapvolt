@@ -24,9 +24,6 @@ internal static class PageParts
             : 10_000;
     }
 
-    /// <summary>False: one of the words NaN, Infinity and -Infinity of PostgreSQL.</summary>
-    public static bool IsNumber(ReadOnlySpan<byte> text) => !text.EndsWith("NaN"u8) && !text.EndsWith("Infinity"u8);
-
     /// <summary>A coordinate. A rounded one has no zeros at its end and never an exponent.</summary>
     public static void WriteNumber(double value, long scale, IBufferWriter<byte> output)
     {

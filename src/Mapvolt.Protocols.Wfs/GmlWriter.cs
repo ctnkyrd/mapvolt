@@ -6,7 +6,7 @@ using Mapvolt.Core;
 namespace Mapvolt.Protocols.Wfs;
 
 /// <summary>Writes a page as GML 3.2. One object per page.</summary>
-internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
+internal sealed class GmlWriter(PageLayout layout) : IPageWriter
 {
     private const string Prefix = FeatureTypes.Prefix;
 
@@ -22,8 +22,11 @@ internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
     private readonly Element? _geometry = layout.HasGeometry ? new(layout.Layer.Facts.GeometryColumn!) : null;
     private readonly byte[] _system = Encoding.UTF8.GetBytes(layout.Crs.Name);
     private readonly long _scale = PageParts.Scale(layout);
+    private readonly int[] _misfits = new int[layout.Columns.Length]; // one for the page, none for a value
 
     public string ContentType => OutputFormats.Gml;
+
+    public ReadOnlySpan<int> Misfits => _misfits;
 
     public void WriteBatch(
         RawChunk rows,
@@ -108,7 +111,7 @@ internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
                 continue;
             }
             var type = layout.Columns[i].Type;
-            if (type is AttributeType.Decimal or AttributeType.Double && !PageParts.IsNumber(text))
+            if (type is AttributeType.Decimal or AttributeType.Double && ValueForms.IsWord(text))
             {
                 if (type == AttributeType.Decimal)
                 {
@@ -118,6 +121,11 @@ internal sealed class GmlWriter(PageLayout layout) : IFeatureWriter
                     text.SequenceEqual("Infinity"u8) ? "INF"u8
                     : text.SequenceEqual("-Infinity"u8) ? "-INF"u8
                     : text;
+            }
+            else if (type != AttributeType.Json && !ValueForms.Fits(type, text))
+            {
+                _misfits[i]++;
+                continue; // minOccurs="0": a typed element never holds text of another form
             }
             output.Write(_columns[i].Start);
             WriteText(text, isAttribute: false, output);
