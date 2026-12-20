@@ -112,22 +112,31 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             }
         }
 
-        if (layer.Filter is not null)
+        if (layer.Filter is { } filter)
         {
-            try
-            {
-                FilterSql.Append(new SqlText(), layer.Filter, table);
-            }
-            catch (MapvoltException error)
-            {
-                throw new MapvoltException(error.Kind, $"Layer {layer.Name}, filter: {error.Message}", error);
-            }
+            CheckCondition(layer, "filter", filter, table);
+        }
+
+        foreach (var style in layer.StyleConditions.IsDefault ? [] : layer.StyleConditions)
+        {
+            CheckCondition(layer, $"style {style.Style}, rule {style.Rule + 1}", style.Condition, table);
         }
     }
 
-    /// <summary>
-    /// The columns of the document and the key. The columns in conditions of styles are not known here.
-    /// </summary>
+    /// <summary>The one check for every condition of the document. A map builds its statement the same way.</summary>
+    private static void CheckCondition(LayerDefinition layer, string place, RowFilter condition, TableInfo table)
+    {
+        try
+        {
+            FilterSql.Append(new SqlText(), condition, table);
+        }
+        catch (MapvoltException error)
+        {
+            throw new MapvoltException(error.Kind, $"Layer {layer.Name}, {place}: {error.Message}", error);
+        }
+    }
+
+    /// <summary>The columns of the document and the key.</summary>
     private static void CheckRights(
         LayerDefinition layer,
         TableInfo table,
@@ -145,6 +154,11 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             .. new[] { table.GeometryColumn.Name }
                 .Concat(key)
                 .Concat(ColumnsOf(layer.Filter))
+                .Concat(
+                    (layer.StyleConditions.IsDefault ? [] : layer.StyleConditions).SelectMany(c =>
+                        ColumnsOf(c.Condition)
+                    )
+                )
                 .Concat(layer.Properties ?? [])
                 .Where(unreadable.Contains)
                 .Distinct(StringComparer.Ordinal),
