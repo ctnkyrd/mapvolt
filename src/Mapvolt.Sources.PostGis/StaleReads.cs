@@ -4,10 +4,10 @@ using Mapvolt.Sources.PostGis.Tables;
 namespace Mapvolt.Sources.PostGis;
 
 /// <summary>
-/// Stops a missing function from being reported as a changed table again and again. A 42883 names the layer as stale
-/// so that the host inspects it. If that inspection finds the table as it was, the function is missing for all time,
-/// and the same report would only repeat the inspection. This holds the description that was reported last, for each
-/// table.
+/// Stops a missing function from being reported as a changed table again and again. A 42883 names the layer as stale.
+/// If an inspection then finds the table unchanged, further 42883 errors on that table are not stale for 60 s from the
+/// report, whatever other reads do in between: a read that works proves only that its own statement works. This holds
+/// the description that was reported last, for each table.
 /// </summary>
 internal sealed class StaleReads(TimeProvider? time = null)
 {
@@ -47,14 +47,5 @@ internal sealed class StaleReads(TimeProvider? time = null)
 
         _reported[key] = (current, now);
         return true;
-    }
-
-    /// <summary>A read that ended without error: a later 42883 is a new change, so the report is forgotten.</summary>
-    public void Read((string Table, string? Geometry) key)
-    {
-        if (!_reported.IsEmpty)
-        {
-            _reported.TryRemove(key, out _);
-        }
     }
 }

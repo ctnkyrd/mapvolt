@@ -62,9 +62,6 @@ internal sealed class ReadSession(
     private TextStaging? _texts;
     private bool _rowWaits;
 
-    /// <summary>The statements of the batch, once it has been opened. A null entry is a layer without a statement.</summary>
-    public MapQuery?[]? Statements => _statements;
-
     /// <summary>Null after the last chunk of the last layer.</summary>
     public async ValueTask<RawChunk?> NextAsync()
     {
@@ -221,7 +218,8 @@ internal sealed class ReadSession(
                 _batch.BatchCommands.Add(command);
             }
 
-            // PostgreSQL parses the whole batch first and refuses it at the first statement that it cannot.
+            // PostgreSQL runs the statements of the batch one after another: an error of a later statement comes at
+            // NextResultAsync, after all rows of the earlier ones. So the statement being opened is the one refused.
             _opening = Array.FindIndex(statements, s => s is not null);
             _reader = await _batch
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, _driver.Token)
