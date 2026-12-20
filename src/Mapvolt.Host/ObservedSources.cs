@@ -122,6 +122,17 @@ internal sealed class ObservedSource(
     /// <summary>What an error says about the source, for the health and for the loop.</summary>
     private void Judge(MapvoltException error, bool isInspection)
     {
+        // The table of one layer, not the source, is at fault. The loop inspects that layer again.
+        if (!isInspection && error.StaleLayer is { } layer)
+        {
+            state.LayerStale(layer);
+            if (ObservedSources.HasSqlState(error))
+            {
+                state.SourceAnswered(name);
+            }
+            return;
+        }
+
         if (error.Kind == ErrorKind.SourceUnavailable)
         {
             state.SourceFailed(name);
