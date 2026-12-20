@@ -637,11 +637,15 @@ internal sealed class ReadSession(
             : column == 2 ? ("ctid", "tid")
             : ("tableoid", "oid");
         var cause = new InvalidCastException(
-            $"Layer {layer}: the database now sends column {name} as {reader.GetDataTypeName(column)}, "
+            $"Layer {layer}: the database now sends column {name} as {TypeName(reader, column)}, "
                 + $"but the statement was built for {expected}."
         );
         return database.TableChanged(layer, cause);
     }
+
+    /// <summary>The driver writes -.- for a type that was made after the connection loaded the types; that one gets its number.</summary>
+    private static string TypeName(NpgsqlDataReader reader, int column) =>
+        reader.GetDataTypeName(column) is var name && name != "-.-" ? name : $"type {reader.GetDataTypeOID(column)}";
 
     /// <summary>smallint, integer, bigint or oid, as PostgreSQL sends them. An oid comes back through a cast to uint.</summary>
     private static long Number(ReadOnlyMemory<byte> bytes) =>
