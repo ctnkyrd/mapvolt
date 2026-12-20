@@ -42,6 +42,14 @@ public sealed record DecodeResult(GeometryBatch Batch, int SkippedRows)
 
 public interface IVectorSource
 {
+    /// <summary>
+    /// Compares the layer with its table and returns the facts. <see cref="ErrorKind.SourceUnavailable"/> and
+    /// <see cref="ErrorKind.Busy"/> say nothing about the layer. Any other error means that the layer does not fit its
+    /// table, and its text names the layer. A condition of <see cref="LayerDefinition.Filter"/> or of
+    /// <see cref="LayerDefinition.StyleConditions"/> that the source could not turn into a query is refused here, with
+    /// <see cref="ErrorKind.InvalidParameter"/>, never later by a read. For a style condition the text also names the
+    /// style and the rule.
+    /// </summary>
     ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct);
 
     /// <summary>All queries of one request on one connection. Chunks come layer by layer, rows in no order.</summary>

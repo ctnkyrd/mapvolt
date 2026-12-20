@@ -80,7 +80,22 @@ public sealed record LayerDefinition(
     /// </summary>
     public LayerRights RightsOf(string? client) =>
         Access.GetValueOrDefault(Public) | (client is null ? LayerRights.None : Access.GetValueOrDefault(client));
+
+    /// <summary>
+    /// The <c>when</c> of every rule of every style of this layer: styles in the order of the document, rules in their
+    /// order, rules without <c>when</c> left out. A condition that several rules share is listed once for each rule.
+    /// A source checks each one when it inspects the layer, as it checks <see cref="Filter"/>. They change no fact.
+    /// <see cref="CompiledLayer.Conditions"/> holds the same conditions without repeats. Empty: no rule has a condition.
+    /// </summary>
+    /// <remarks>It repeats what the styles of the document say, so it adds nothing to the digest.</remarks>
+    public ImmutableArray<StyleCondition> StyleConditions { get; init; } = [];
 }
+
+/// <summary>The condition of one rule of a style, and where that rule stands.</summary>
+/// <param name="Style">The name of the style.</param>
+/// <param name="Rule">The place of the rule in its style, from 0, as in <see cref="CompiledStyle.Rules"/>.</param>
+/// <param name="Condition">The parsed <c>when</c>.</param>
+public sealed record StyleCondition(string Style, int Rule, RowFilter Condition);
 
 /// <summary>The mark of a route whose module asks <see cref="LayerDefinition.RightsOf"/> before it answers.</summary>
 public sealed class AsksRights;
