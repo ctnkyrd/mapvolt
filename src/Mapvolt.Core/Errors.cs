@@ -22,4 +22,10 @@ public sealed class MapvoltException(ErrorKind kind, string message, Exception? 
     : Exception(message, inner)
 {
     public ErrorKind Kind { get; } = kind;
+
+    /// <summary>
+    /// Set by a source when the table of this layer no longer fits the facts that the query carried. The kind stays as it
+    /// is. The host inspects the layer again. Null for every other error.
+    /// </summary>
+    public string? StaleLayer { get; init; }
 }
