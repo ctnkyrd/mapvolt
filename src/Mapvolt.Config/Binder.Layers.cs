@@ -179,8 +179,32 @@ internal sealed partial class Binder
             overview,
             finest,
             access
-        );
+        )
+        {
+            StyleConditions = ConditionsOf(styles),
+        };
         return new LayerModel(definition, at, styles, [.. uses]);
+    }
+
+    /// <summary>
+    /// The <c>when</c> of every rule of every style, in the order of the document. A rule without <c>when</c> is left
+    /// out. The place of a rule counts all rules of its style.
+    /// </summary>
+    private static ImmutableArray<StyleCondition> ConditionsOf(ImmutableArray<StyleModel> styles)
+    {
+        var conditions = ImmutableArray.CreateBuilder<StyleCondition>();
+        foreach (var style in styles)
+        {
+            for (var i = 0; i < style.Rules.Length; i++)
+            {
+                if (style.Rules[i].When is { } when)
+                {
+                    conditions.Add(new StyleCondition(style.Name, i, when));
+                }
+            }
+        }
+
+        return conditions.ToImmutable();
     }
 
     private T? Required<T>(Section section, string key, string expects, Func<Node, string, T?> read)
