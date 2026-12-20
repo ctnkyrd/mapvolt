@@ -32,6 +32,8 @@ internal sealed class ServerState : ISnapshotProvider
     private readonly ConcurrentDictionary<string, byte> _down = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.Ordinal);
+    private readonly List<string> _stale = []; // layers to inspect again, in order of first arrival
+    private readonly HashSet<string> _staleSet = new(StringComparer.Ordinal); // the same names, for the lookup
     private TaskCompletionSource _doubt = NewDoubt();
     private FrozenSet<string> _refused = FrozenSet<string>.Empty; // copied on each change, read without the lock
     private FrozenSet<string> _unsettled = FrozenSet<string>.Empty; // sources that are not working, same rules
@@ -146,6 +148,44 @@ internal sealed class ServerState : ISnapshotProvider
         }
     }
 
+    /// <summary>
+    /// A read found that the table of this layer no longer fits its facts. The name is kept for the loop and wakes it,
+    /// unless the active snapshot does not draw the layer: then the loop has nothing to inspect.
+    /// </summary>
+    public void LayerStale(string layer)
+    {
+        if (Current is not { } snapshot || !snapshot.Layers.ContainsKey(layer))
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (!_staleSet.Add(layer))
+            {
+                return; // already pending, and the loop is awake or will find it
+            }
+            _stale.Add(layer);
+            _doubt.TrySetResult();
+            _doubt = NewDoubt();
+        }
+    }
+
+    /// <summary>The layers named by <see cref="LayerStale"/> since the last call, each once, first arrival first.</summary>
+    public string[] TakeStaleLayers()
+    {
+        lock (_gate)
+        {
+            if (_stale.Count == 0)
+            {
+                return [];
+            }
+            var names = _stale.ToArray();
+            _stale.Clear();
+            _staleSet.Clear();
+            return names;
+        }
+    }
+
     /// <summary>This source answered. It works again, and a refusal ends.</summary>
     public void SourceAnswered(string source)
     {
@@ -212,14 +252,14 @@ internal sealed class ServerState : ISnapshotProvider
     }
 
     /// <summary>
-    /// Ends at once while a source is doubtful, otherwise when a source turns from working to doubtful. A refused source
-    /// does not wake it. Each token ends only its own wait.
+    /// Ends at once while a source is doubtful or a layer waits to be inspected again, otherwise when a source turns from
+    /// working to doubtful or a layer turns stale. A refused source does not wake it. Each token ends only its own wait.
     /// </summary>
     public Task UntilDoubtAsync(CancellationToken ct)
     {
         lock (_gate)
         {
-            return _watched.Values.Any(w => w.Condition == Condition.Doubtful)
+            return _stale.Count > 0 || _watched.Values.Any(w => w.Condition == Condition.Doubtful)
                 ? ct.IsCancellationRequested
                     ? Task.FromCanceled(ct)
                     : Task.CompletedTask

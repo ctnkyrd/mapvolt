@@ -152,6 +152,10 @@ internal sealed partial class SnapshotLoader(
     {
         var before = state.Current;
         var unexpected = before is null ? null : await AskSilentSourcesAsync(before, ct);
+        if (before is not null)
+        {
+            InspectStaleLayersAgain(before);
+        }
 
         // Beside the compile, so that the wait is not longer than the longer of the two.
         var keysRead = before is null ? WaitForKeysAsync(ct) : Task.CompletedTask;
@@ -199,6 +203,23 @@ internal sealed partial class SnapshotLoader(
         return _unchecked.Length > misfits || _layersOf.Any(source => !state.Works(source.Key)) ? retry
             : misfits > 0 ? retry * SlowerForMisfits
             : Timeout.InfiniteTimeSpan;
+    }
+
+    /// <summary>
+    /// A read found that the table of a layer no longer fits its facts. The layer joins those that are asked again, and
+    /// stays there until a round has asked it, also while its source is silent. A name that the snapshot does not draw
+    /// is of no use.
+    /// </summary>
+    private void InspectStaleLayersAgain(Snapshot before)
+    {
+        foreach (var name in state.TakeStaleLayers())
+        {
+            if (before.Layers.ContainsKey(name) && !_unchecked.Contains(name))
+            {
+                _unchecked = _unchecked.Add(name);
+                LayerStale(name);
+            }
+        }
     }
 
     /// <summary>
@@ -453,6 +474,12 @@ internal sealed partial class SnapshotLoader(
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Layers} not fit the database any more: {Names}.")]
     private partial void DoNotFit(string layers, string names);
+
+    [LoggerMessage(
+        LogLevel.Information,
+        "Layer {Layer} no longer fits what was known of its table. It is inspected again."
+    )]
+    private partial void LayerStale(string layer);
 
     [LoggerMessage(LogLevel.Information, "{Layers} can be drawn now: {Names}.")]
     private partial void Returned(string layers, string names);
