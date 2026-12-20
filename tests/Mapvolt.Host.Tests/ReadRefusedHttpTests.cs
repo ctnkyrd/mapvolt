@@ -353,6 +353,55 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
     }
 
     /// <summary>
+    /// The column goes text, enum, and text again before the round, which finds the table unchanged; then enum again. To
+    /// the source the map's comparison now fails like a missing function: an inspection did not repair it. Its maps stay
+    /// 503 and name no stale layer for 60 s from the report, whatever pages of the layer do in between, so the layer is
+    /// inspected once a minute. Health lists the source after a refused map and not after a page that works, as on main.
+    /// </summary>
+    [Fact]
+    public async Task A_latched_refusal_is_inspected_once_a_minute_whatever_pages_do()
+    {
+        await CreateAsync();
+        var layer = Parcels(Rules($$"""{ when: { kind: a }, fill: "{{Blue}}" }, { fill: "{{Red}}" }"""));
+        await using var host = await Server.StartAsync(Document(layer));
+        Assert.Equal((Blue, Red), Colours(await host.GetAsync(GetMap())));
+        var mark = host.Log.Lines.Length;
+        int Reports() => Lines(host, mark, Loop).Count(l => l.Text == NoLongerFits);
+
+        await ToEnumAsync();
+        AssertChanged(await host.GetAsync(GetMap())); // reported at 0 s
+        await AssertHealthAsync(host, Ready);
+        await Database.RunAsync($"ALTER TABLE {Schema}.parcels ALTER COLUMN kind TYPE text USING kind::text");
+        await RoundAsync(host, () => host.InspectionsEnded("parcels") == 2, "parcels is inspected at 5 s");
+        Assert.Equal([0.0, 5.0], host.InspectedAt("parcels"));
+        await ToEnumAsync();
+
+        for (var second = 5; second <= 55; second += 5)
+        {
+            if (second > 5)
+            {
+                host.Clock.Advance(TimeSpan.FromSeconds(5));
+            }
+            AssertChanged(await host.GetAsync(GetMap()));
+            await AssertHealthAsync(host, """{"status":"degraded","sources":["city"]}""");
+            var page = await host.GetAsync(GetFeature());
+            Assert.True(page.Status == 200, $"GetFeature at {second} s: {page}");
+            await AssertHealthAsync(host, Ready);
+        }
+        Assert.Equal([0.0, 5.0], host.InspectedAt("parcels"));
+        Assert.Equal(1, Reports());
+
+        host.Clock.Advance(TimeSpan.FromSeconds(5));
+        AssertChanged(await host.GetAsync(GetMap())); // 60 s after the report: reported again
+        await LoopRig.UntilAsync(() => host.InspectionsEnded("parcels") == 3, "parcels is inspected at 60 s");
+
+        Assert.Equal([0.0, 5.0, 60.0], host.InspectedAt("parcels"));
+        Assert.Equal(2, Reports());
+        Assert.Equal((Blue, Red), Colours(await host.GetAsync(GetMap())));
+        await AssertHealthAsync(host, Ready);
+    }
+
+    /// <summary>
     /// The label of the view comes from a function whose table is dropped. PostgreSQL refuses the read inside the
     /// function, so no inspection can repair it: the source is marked as failing, as today, and the layer is not inspected
     /// again. The test wakes the loop itself for another layer, so that a round surely runs, and sees that the round

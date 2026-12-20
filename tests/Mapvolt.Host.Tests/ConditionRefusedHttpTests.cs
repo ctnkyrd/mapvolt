@@ -262,6 +262,7 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
         private readonly ConfigurationDocument _document = ConfigurationDocument.Parse(text).Document!;
         private readonly ClosedFormProjection _projection = new();
         private readonly ConcurrentQueue<(string Layer, double At)> _inspected = new();
+        private readonly ConcurrentQueue<string> _inspectionsEnded = new();
         private readonly StringWriter _errors = new();
         private readonly Outcome _outcome = new();
         private PostGisSources? _postgres;
@@ -279,6 +280,9 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
         /// <summary>The seconds on the clock at which the loop inspected this layer.</summary>
         public double[] InspectedAt(string layer) => [.. _inspected.Where(i => i.Layer == layer).Select(i => i.At)];
 
+        /// <summary>The inspections of this layer that have ended, with facts or with an error.</summary>
+        public int InspectionsEnded(string layer) => _inspectionsEnded.Count(name => name == layer);
+
         public static async Task<Server> StartAsync(string text, bool ready = true)
         {
             TestDatabase.ConnectionString(); // skips without a database
@@ -288,7 +292,8 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
                 document.Sources,
                 ConnectionReference.Resolve,
                 host._projection,
-                PostGisLimits.From(document.Server.Limits)
+                PostGisLimits.From(document.Server.Limits),
+                time: host.Clock
             );
             var observed = new ObservedSources(host, host.State, TimeSpan.FromSeconds(1.5), host.Clock);
             var budget = new MemoryBudget();
@@ -354,10 +359,17 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
 
         private sealed class Noted(Server host, IVectorSource inner) : IVectorSource
         {
-            public ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct)
+            public async ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct)
             {
                 host._inspected.Enqueue((layer.Name, TimeSpan.FromTicks(host.Clock.GetTimestamp()).TotalSeconds));
-                return inner.InspectAsync(layer, ct);
+                try
+                {
+                    return await inner.InspectAsync(layer, ct);
+                }
+                finally
+                {
+                    host._inspectionsEnded.Enqueue(layer.Name);
+                }
             }
 
             public IAsyncEnumerable<RawChunk> ReadAsync(
