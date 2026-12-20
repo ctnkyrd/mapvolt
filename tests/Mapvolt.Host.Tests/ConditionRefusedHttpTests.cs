@@ -6,6 +6,7 @@ using Mapvolt.Config.Tests;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Mapvolt.Projection;
+using Mapvolt.Protocols.Wfs;
 using Mapvolt.Protocols.Wms;
 using Mapvolt.Render;
 using Mapvolt.Sources.PostGis;
@@ -255,7 +256,8 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
         }
     }
 
-    private sealed class Server(string text) : IVectorSources, IAsyncDisposable
+    /// <summary>The real PostGIS source, the WMS, the WFS and the health, with the loop on a clock that the test moves.</summary>
+    internal sealed class Server(string text) : IVectorSources, IAsyncDisposable
     {
         private readonly ConfigurationDocument _document = ConfigurationDocument.Parse(text).Document!;
         private readonly ClosedFormProjection _projection = new();
@@ -290,6 +292,7 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
             );
             var observed = new ObservedSources(host, host.State, TimeSpan.FromSeconds(1.5), host.Clock);
             var budget = new MemoryBudget();
+            var slots = new CpuSlots();
             var builder = WebApplication.CreateSlimBuilder(
                 new WebApplicationOptions { EnvironmentName = Environments.Production }
             );
@@ -300,18 +303,13 @@ public sealed class ConditionRefusedHttpTests : IClassFixture<ConditionRefusedHt
             builder.Services.AddSingleton<ISnapshotProvider>(host.State);
             builder.Services.AddSingleton<IProjection>(host._projection);
             builder.Services.AddSingleton<IMapRenderer>(
-                new MapRenderer(
-                    observed,
-                    host._projection,
-                    new SkiaRasterizer(),
-                    new PngEncoder(),
-                    budget,
-                    new CpuSlots()
-                )
+                new MapRenderer(observed, host._projection, new SkiaRasterizer(), new PngEncoder(), budget, slots)
             );
+            builder.Services.AddSingleton(new FeatureReader(observed, host._projection, budget, slots));
             var app = builder.Build();
             Health.Map(app, host.State);
             app.MapWms(new WmsOptions { PictureSide = s => budget.PictureSideFor(s.Server.Limits) });
+            app.MapWfs(new WfsOptions { PublicAddress = PublicAddress.Of });
             host._app = app;
             host._loader = new SnapshotLoader(
                 document,
