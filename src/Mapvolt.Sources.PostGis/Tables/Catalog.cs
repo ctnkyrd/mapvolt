@@ -23,7 +23,16 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         {
             throw Refuse(
                 layer,
-                $"the table name {layer.Table} cannot be read. Write schema.table or table, and put a name that contains a dot in double quotes"
+                $"the table name {layer.Table} cannot be read. Write schema.table, and put a name that contains a dot in double quotes"
+            );
+        }
+
+        // The search path holds only pg_catalog, so a name without its schema means nothing.
+        if (schema is null)
+        {
+            throw Refuse(
+                layer,
+                $"the table name {layer.Table} has no schema. Write schema.table, for example public.{layer.Table}"
             );
         }
 
@@ -50,16 +59,11 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             .ConfigureAwait(false);
         if (found is null)
         {
-            throw Refuse(
-                layer,
-                $"there is no table or view {layer.Table}"
-                    + (schema is null ? " in the search path. Write schema.table" : "")
-                    + ". Check the spelling; capital letters count"
-            );
+            throw Refuse(layer, $"there is no table or view {layer.Table}. Check the spelling; capital letters count");
         }
 
         (oid, foundSchema, kind, rows, hasChildren) = found.Value;
-        var columns = await ColumnsAsync(oid).ConfigureAwait(false);
+        var (columns, typmods) = await ColumnsAsync(oid).ConfigureAwait(false);
         return new TableInfo(
             oid,
             foundSchema,
@@ -75,7 +79,7 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             hasChildren,
             rows,
             columns,
-            ChooseGeometry(layer, $"{foundSchema}.{name}", columns)
+            ChooseGeometry(layer, $"{foundSchema}.{name}", columns, typmods)
         );
     }
 
@@ -134,7 +138,8 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
 
     /// <summary>
     /// False: the type of a column has no order, as json, xml and point have none. PostgreSQL answers for the order that a
-    /// page will ask for. The table was planned a moment before, so the missing function is not one inside a view.
+    /// page will ask for. Only a function missing at a place of our own statement counts: one missing inside a function
+    /// that computes the key is a fault of that function.
     /// </summary>
     public async Task<bool> HasOrderAsync(TableInfo table, ImmutableArray<string> key)
     {
@@ -143,11 +148,27 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             await ScalarAsync<string>(CatalogSql.KeyOrder(table, key)).ConfigureAwait(false);
             return true;
         }
-        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedFunction)
+        catch (PostgresException error)
+            when (error is { SqlState: PostgresErrorCodes.UndefinedFunction, Position: > 0 })
         {
             return false;
         }
     }
+
+    /// <summary>Plans the columns that the layer reads, with the schema of PostGIS. It reads no row.</summary>
+    public Task PlanColumnsAsync(TableInfo table, IReadOnlyList<string> columns) =>
+        RunAsync(CatalogSql.PlanColumns(table, columns), _ => Task.FromResult(true));
+
+    /// <summary>Whether every role may create objects in the schema, and up to six roles outside the trust boundary that may.</summary>
+    public Task<(bool EveryRole, string[]? Roles)> SchemaWritersAsync(string schema) =>
+        RunAsync(
+            CatalogSql.SchemaWriters,
+            async reader =>
+                await reader.ReadAsync(ct).ConfigureAwait(false)
+                    ? (reader.GetBoolean(0), reader.IsDBNull(1) ? null : reader.GetFieldValue<string[]>(1))
+                    : (false, null),
+            schema
+        );
 
     /// <summary>The different SRIDs among the first 1,000 geometries: for columns whose type does not say it.</summary>
     public async Task<int[]> SampleSridsAsync(TableInfo table) =>
@@ -187,6 +208,9 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             [table.Schema, table.Name, table.GeometryColumn.Name]
         );
 
+    /// <summary>False once the driver closed the connection after an error that it does not recover from.</summary>
+    public bool IsOpen => connection.State == System.Data.ConnectionState.Open;
+
     public Task<Box?> ExactExtentAsync(TableInfo table) => RunAsync(CatalogSql.ExactExtent(table), ReadBoxAsync);
 
     public static MapvoltException Refuse(
@@ -206,30 +230,71 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             table.Kind == TableKind.View
                 ? ". A view with security_invoker needs the same for the tables that it reads"
                 : "";
+        // Every statement names the schema of PostGIS, so the right on it counts as well.
+        var postGis =
+            table.GeometryColumn.Geometry?.Schema is { } schema && schema != table.Schema
+                ? $", and USAGE on schema {SqlName.Quote(schema)}, which holds PostGIS"
+                : "";
         return Refuse(
             layer,
             $"the database does not let this server read {table.Schema}.{table.Name}. Grant the user of the connection "
-                + $"USAGE on schema {SqlName.Quote(table.Schema)} and SELECT on {table.QuotedName}{behind}",
+                + $"USAGE on schema {SqlName.Quote(table.Schema)} and SELECT on {table.QuotedName}{postGis}{behind}",
             cause: cause
         );
     }
 
-    /// <summary>The columns. The type modifier of each geometry column is decoded here, by no function of PostGIS.</summary>
-    private Task<ImmutableArray<ColumnInfo>> ColumnsAsync(uint oid) =>
+    /// <summary>
+    /// A function that the table or view calls fails with the search path of the server: a name inside it that the
+    /// database does not find. PostgreSQL's message may quote the body, so it stays in the cause.
+    /// </summary>
+    public static MapvoltException RefuseFunction(LayerDefinition layer, TableInfo table, PostgresException cause) =>
+        Refuse(
+            layer,
+            $"{table.Schema}.{table.Name} calls a function that fails with the search path pg_catalog, which Mapvolt "
+                + "always uses and psql usually does not. For PostgreSQL's message, which names the function, run in "
+                + "psql as the database role of this source: BEGIN READ ONLY; SET LOCAL search_path = pg_catalog, "
+                + $"pg_temp; SELECT * FROM {table.QuotedName} LIMIT 1; ROLLBACK; This shows the error in most cases, "
+                + "but not when the function fails only for some rows. Then write the schema of each name in that "
+                + "function that lacks one, or give the function its own search path with ALTER FUNCTION ... SET "
+                + "search_path",
+            cause: cause
+        );
+
+    /// <summary>
+    /// The columns, with the type modifier of each geometry column. Every one is decoded and none is refused: only the
+    /// column that the layer uses can be.
+    /// </summary>
+    private Task<(ImmutableArray<ColumnInfo>, Dictionary<string, int>)> ColumnsAsync(uint oid) =>
         RunAsync(
             CatalogSql.Columns,
             async reader =>
             {
                 var found = ImmutableArray.CreateBuilder<ColumnInfo>();
+                var typmods = new Dictionary<string, int>(StringComparer.Ordinal);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
                     var (name, type, inCatalog) = (reader.GetString(0), reader.GetString(2), reader.GetBoolean(6));
-                    var (columnClass, attribute) = Classify(type, reader.GetString(3)[0], inCatalog);
-                    var geometry =
-                        columnClass == ColumnClass.Geometry ? Decoded(reader.GetInt32(4), reader.GetString(7)) : null;
+                    var kind = reader.GetString(3)[0];
+                    var (columnClass, attribute) = Classify(type, kind, inCatalog);
+                    GeometryType? geometry = null;
+                    if (columnClass == ColumnClass.Geometry)
+                    {
+                        typmods[name] = reader.GetInt32(4);
+                        geometry = Decoded(reader.GetInt32(4), reader.GetString(7));
+                    }
 
                     found.Add(
-                        new ColumnInfo(name, columnClass, attribute, type, reader.GetBoolean(1), geometry)
+                        new ColumnInfo(
+                            name,
+                            columnClass,
+                            attribute,
+                            type,
+                            reader.GetBoolean(1),
+                            geometry,
+                            reader.GetBoolean(8),
+                            // The kind is that of the type after its domains.
+                            IsEnum: kind == 'e'
+                        )
                         {
                             IsNondeterministic = reader.GetBoolean(5),
                             InCatalog = inCatalog,
@@ -237,7 +302,7 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
                     );
                 }
 
-                return found.ToImmutable();
+                return (found.ToImmutable(), typmods);
             },
             oid
         );
@@ -308,13 +373,51 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
     /// The declared type of a geometry column, decoded from its type modifier. A modifier that this server cannot read
     /// is refused. <paramref name="table"/> is schema.name, <paramref name="schema"/> that of the geometry type.
     /// </summary>
-    internal static GeometryType Geometry(
-        LayerDefinition layer,
-        string table,
-        string column,
-        int typmod,
-        string schema
-    ) => throw new NotImplementedException();
+    internal static GeometryType Geometry(LayerDefinition layer, string table, string column, int typmod, string schema)
+    {
+        var srid = GeometryTypmod.Srid(typmod);
+        var kind = GeometryTypmod.Kind(typmod);
+        var check = string.Create(
+            CultureInfo.InvariantCulture,
+            $"PostGIS 3 does not write such a column. Check it with \\d {table} in psql, and report it if PostGIS made it"
+        );
+        if (srid is < 0 or > 999999)
+        {
+            // The SRID goes into the statements as a literal.
+            throw Refuse(
+                layer,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"column {column} of table {table} has the SRID {srid}, and SRIDs go from 0 to 999999, so this server cannot read it (type modifier {typmod}). {check}"
+                )
+            );
+        }
+
+        if (kind == GeometryTypmod.InvalidKind)
+        {
+            throw Refuse(
+                layer,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"column {column} of table {table} has a geometry kind that this server does not know (type modifier {typmod}). {check}"
+                )
+            );
+        }
+
+        if (kind == "NurbsCurve")
+        {
+            // No reader here, and no form in TWKB.
+            throw Refuse(
+                layer,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"column {column} of table {table} has the geometry kind NurbsCurve, which this server cannot read (type modifier {typmod}). Leave this layer out, or publish a view that converts the column to lines, for example with ST_CurveToLine"
+                )
+            );
+        }
+
+        return Decoded(typmod, schema);
+    }
 
     /// <summary>The declared type, for any modifier. Without one a column takes everything, also Z and M.</summary>
     private static GeometryType Decoded(int typmod, string schema) =>
@@ -327,8 +430,20 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             Schema = schema,
         };
 
-    private static ColumnInfo ChooseGeometry(LayerDefinition layer, string table, ImmutableArray<ColumnInfo> columns)
+    /// <summary>The chosen column is the one whose type modifier is checked.</summary>
+    private static ColumnInfo ChooseGeometry(
+        LayerDefinition layer,
+        string table,
+        ImmutableArray<ColumnInfo> columns,
+        Dictionary<string, int> typmods
+    )
     {
+        ColumnInfo Checked(ColumnInfo column) =>
+            column with
+            {
+                Geometry = Geometry(layer, table, column.Name, typmods[column.Name], column.Geometry!.Schema),
+            };
+
         var geometries = columns.Where(c => c.Class == ColumnClass.Geometry).ToArray();
         if (layer.Geometry is { } wanted)
         {
@@ -336,7 +451,7 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
             return named switch
             {
                 null => throw Refuse(layer, $"table {table} has no column {wanted}. Change geometry"),
-                { Class: ColumnClass.Geometry } => named,
+                { Class: ColumnClass.Geometry } => Checked(named),
                 { Class: ColumnClass.Geography } => throw RefuseGeography(layer, table, named, columns),
                 _ => throw Refuse(layer, $"column {wanted} of table {table} is not a geometry. Change geometry"),
             };
@@ -344,7 +459,7 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
 
         return geometries.Length switch
         {
-            1 => geometries[0],
+            1 => Checked(geometries[0]),
             0 when columns.FirstOrDefault(c => c.Class == ColumnClass.Geography) is { } geography =>
                 throw RefuseGeography(layer, table, geography, columns),
             0 => throw Refuse(layer, $"table {table} has no geometry column"),
