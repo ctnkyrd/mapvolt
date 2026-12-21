@@ -1,7 +1,8 @@
 Mapvolt: a map server for PostGIS, with WMS 1.3.0 and 1.1.1 and WFS 2.0.0.
 
 You need a PostGIS database and a table with geometries in EPSG:3857 or EPSG:4326. Use a database role that can only
-read what may be public.
+read what may be public, never a superuser. Write each table as schema.table, as in the example below. SECURITY.md
+at https://github.com/ctnkyrd/mapvolt says what else to check.
 
 1. Write the document mapvolt.yaml (here, the table is public.roads: use your own):
 

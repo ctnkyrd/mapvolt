@@ -104,6 +104,8 @@ layers:
             stroke: { color: "#909090", width: 1.5 }
 ```
 
+Write every table as `schema.table`, as above. A name without a schema is refused.
+
 Then start the server:
 
 ```
@@ -114,7 +116,11 @@ mapvolt serve --config mapvolt.yaml
 From the source, the second line is `dotnet run --project src/Mapvolt.Host -c Release -- serve --config mapvolt.yaml`.
 
 The password stays in the environment. The document with a password in it is refused, and the log never
-shows it. Use a database role that can only read what may be public.
+shows it. Use a database role that can only read what may be public, never a superuser.
+[SECURITY.md](SECURITY.md#what-to-know-before-you-run-it) says what else to check.
+
+Mapvolt reads with the search path `pg_catalog`. A function that a published view calls must write the schema of
+each name in it (`public.roads`, not `roads`), or set its own search path.
 
 Open `http://127.0.0.1:8080/` for the address of the service, and add that address to a WMS client. The
 server listens on `127.0.0.1:8080`. Change it with `--listen` or `MAPVOLT_LISTEN`, for example
