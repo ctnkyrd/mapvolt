@@ -2,45 +2,48 @@ using System.Collections.Immutable;
 
 namespace Mapvolt.Sources.PostGis.Tables;
 
-/// <summary>Fixed questions to the catalogs. Compared with the files under tests/.../sql like all other SQL.</summary>
+/// <summary>
+/// Fixed questions to the catalogs. Compared with the files under tests/.../sql like all other SQL. Every function,
+/// operator, type and relation names its schema: <c>pg_catalog</c>, or the schema of the geometry type for PostGIS.
+/// </summary>
 internal static class CatalogSql
 {
-    /// <summary>$1 name, $2 schema or NULL: then the first match in the search path.</summary>
+    /// <summary>$1 name, $2 schema. A name without a schema is refused before this runs.</summary>
     public const string Table = """
-        SELECT c.oid, n.nspname::text, c.relkind::text, c.reltuples::float8,
-               EXISTS (SELECT FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid)
+        SELECT c.oid, n.nspname::pg_catalog.text, c.relkind::pg_catalog.text, c.reltuples::pg_catalog.float8,
+               EXISTS (SELECT FROM pg_catalog.pg_inherits i WHERE i.inhparent OPERATOR(pg_catalog.=) c.oid)
         FROM pg_catalog.pg_class c
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relname = $1
-          AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
-          AND (n.nspname = $2 OR ($2 IS NULL AND n.nspname = ANY (current_schemas(false))))
-        ORDER BY array_position(current_schemas(false), n.nspname)
-        LIMIT 1
+        JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+        WHERE c.relname OPERATOR(pg_catalog.=) $1
+          AND c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[])
+          AND n.nspname OPERATOR(pg_catalog.=) $2
         """;
 
-    /// <summary>$1 table. Domains are followed to the type they are made of.</summary>
+    /// <summary>
+    /// $1 table. Domains are followed to the type they are made of. The type modifier is decoded in C#, so no function
+    /// of PostGIS is called; the last value is the schema of the type, which for geometry holds PostGIS.
+    /// </summary>
     public const string Columns = """
         WITH RECURSIVE base AS (
           SELECT a.attnum, a.attname, a.attnotnull, a.atttypid AS typid, a.atttypmod AS typmod, a.attcollation AS collation
           FROM pg_catalog.pg_attribute a
-          WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
+          WHERE a.attrelid OPERATOR(pg_catalog.=) $1 AND a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
           UNION ALL
           SELECT b.attnum, b.attname, b.attnotnull, t.typbasetype, t.typtypmod, b.collation
           FROM base b
-          JOIN pg_catalog.pg_type t ON t.oid = b.typid
-          WHERE t.typtype = 'd'
+          JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) b.typid
+          WHERE t.typtype OPERATOR(pg_catalog.=) 'd'
         )
-        SELECT b.attname::text, b.attnotnull, t.typname::text, t.typtype::text,
-               CASE WHEN t.typname = 'geometry' AND t.typtype = 'b' THEN postgis_typmod_type(b.typmod) END,
-               CASE WHEN t.typname = 'geometry' AND t.typtype = 'b' THEN postgis_typmod_srid(b.typmod) END,
-               CASE WHEN t.typname = 'geometry' AND t.typtype = 'b' THEN postgis_typmod_dims(b.typmod) END,
+        SELECT b.attname::pg_catalog.text, b.attnotnull, t.typname::pg_catalog.text, t.typtype::pg_catalog.text,
                b.typmod,
                COALESCE(NOT co.collisdeterministic, false),
-               t.typnamespace OPERATOR(pg_catalog.=) 'pg_catalog'::pg_catalog.regnamespace
+               t.typnamespace OPERATOR(pg_catalog.=) 'pg_catalog'::pg_catalog.regnamespace,
+               n.nspname::pg_catalog.text
         FROM base b
-        JOIN pg_catalog.pg_type t ON t.oid = b.typid
-        LEFT JOIN pg_catalog.pg_collation co ON co.oid = b.collation
-        WHERE t.typtype <> 'd'
+        JOIN pg_catalog.pg_type t ON t.oid OPERATOR(pg_catalog.=) b.typid
+        JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) t.typnamespace
+        LEFT JOIN pg_catalog.pg_collation co ON co.oid OPERATOR(pg_catalog.=) b.collation
+        WHERE t.typtype OPERATOR(pg_catalog.<>) 'd'
         ORDER BY b.attnum
         """;
 
@@ -50,28 +53,28 @@ internal static class CatalogSql
     /// </summary>
     public const string Indexes = """
         SELECT i.indisunique AND i.indimmediate AND i.indpred IS NULL
-                 AND count(a.attnum) = i.indnkeyatts,
-               m.amname IN ('gist', 'spgist', 'brin') AND i.indpred IS NULL,
-               coalesce(bool_and(a.attnotnull), false),
-               coalesce(array_agg(a.attname::text ORDER BY k.position) FILTER (WHERE a.attnum IS NOT NULL), ARRAY[]::text[])
+                 AND pg_catalog.count(a.attnum) OPERATOR(pg_catalog.=) i.indnkeyatts,
+               m.amname OPERATOR(pg_catalog.=) ANY ('{gist,spgist,brin}'::pg_catalog.name[]) AND i.indpred IS NULL,
+               COALESCE(pg_catalog.bool_and(a.attnotnull), false),
+               COALESCE(pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY k.position) FILTER (WHERE a.attnum IS NOT NULL), ARRAY[]::pg_catalog.text[])
         FROM pg_catalog.pg_index i
-        JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
-        JOIN pg_catalog.pg_am m ON m.oid = c.relam
-        CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum, position)
-        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum AND k.attnum > 0
-        WHERE i.indrelid = $1 AND i.indisvalid AND k.position <= i.indnkeyatts
+        JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.indexrelid
+        JOIN pg_catalog.pg_am m ON m.oid OPERATOR(pg_catalog.=) c.relam
+        CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY k(attnum, position)
+        LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) i.indrelid AND a.attnum OPERATOR(pg_catalog.=) k.attnum AND k.attnum OPERATOR(pg_catalog.>) 0
+        WHERE i.indrelid OPERATOR(pg_catalog.=) $1 AND i.indisvalid AND k.position OPERATOR(pg_catalog.<=) i.indnkeyatts
         GROUP BY i.indexrelid, i.indisprimary, i.indisunique, i.indimmediate, i.indpred IS NULL, i.indnkeyatts, m.amname
         ORDER BY i.indisprimary DESC, i.indnkeyatts, i.indexrelid
         """;
 
     /// <summary>$1 partitioned table, $2 geometry column.</summary>
     public const string PartitionsWithSpatialIndex = """
-        SELECT coalesce(bool_and(EXISTS (
+        SELECT COALESCE(pg_catalog.bool_and(EXISTS (
           SELECT FROM pg_catalog.pg_index i
-          JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
-          JOIN pg_catalog.pg_am m ON m.oid = c.relam
-          JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
-          WHERE i.indrelid = p.relid AND i.indisvalid AND a.attname = $2 AND m.amname IN ('gist', 'spgist', 'brin')
+          JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) i.indexrelid
+          JOIN pg_catalog.pg_am m ON m.oid OPERATOR(pg_catalog.=) c.relam
+          JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) i.indrelid AND a.attnum OPERATOR(pg_catalog.=) i.indkey[0]
+          WHERE i.indrelid OPERATOR(pg_catalog.=) p.relid AND i.indisvalid AND a.attname OPERATOR(pg_catalog.=) $2 AND m.amname OPERATOR(pg_catalog.=) ANY ('{gist,spgist,brin}'::pg_catalog.name[])
         )), false)
         FROM pg_catalog.pg_partition_tree($1) p
         WHERE p.isleaf
@@ -82,36 +85,61 @@ internal static class CatalogSql
     /// without a key reads: rights on single columns do not cover it. A view has none.
     /// </summary>
     public const string UnreadableColumns = """
-        SELECT a.attname::text
+        SELECT a.attname::pg_catalog.text
         FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = $1 AND NOT a.attisdropped AND (a.attnum > 0 OR a.attname = 'ctid')
+        WHERE a.attrelid OPERATOR(pg_catalog.=) $1 AND NOT a.attisdropped AND (a.attnum OPERATOR(pg_catalog.>) 0 OR a.attname OPERATOR(pg_catalog.=) 'ctid')
           AND NOT pg_catalog.has_column_privilege(a.attrelid, a.attnum, 'SELECT')
         ORDER BY a.attnum
         """;
 
-    /// <summary>$1 schema, $2 table, $3 column. NULL without statistics.</summary>
-    public const string EstimatedExtent = """
-        SELECT ST_XMin(e), ST_YMin(e), ST_XMax(e), ST_YMax(e)
-        FROM (SELECT ST_EstimatedExtent($1, $2, $3) AS e) s
+    /// <summary>
+    /// $1 the schema of the geometry type. Whether every role may create objects in it, and up to six roles outside the
+    /// trust boundary that may: the owner of the schema and the members of its role are left out.
+    /// </summary>
+    public const string SchemaWriters = """
+        SELECT EXISTS (SELECT FROM pg_catalog.pg_namespace n
+                       CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(n.nspacl, pg_catalog.acldefault('n', n.nspowner))) a
+                       WHERE n.nspname OPERATOR(pg_catalog.=) $1 AND a.grantee OPERATOR(pg_catalog.=) 0
+                         AND a.privilege_type OPERATOR(pg_catalog.=) 'CREATE'),
+               (SELECT pg_catalog.array_agg(w.name ORDER BY w.name) FROM (
+                  SELECT r.rolname::pg_catalog.text AS name
+                  FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_namespace n
+                  WHERE n.nspname OPERATOR(pg_catalog.=) $1 AND NOT r.rolsuper
+                    AND pg_catalog.has_schema_privilege(r.oid, n.oid, 'CREATE')
+                    AND NOT pg_catalog.pg_has_role(r.oid, n.nspowner, 'USAGE')
+                  ORDER BY r.rolname LIMIT 6) w)
         """;
 
     /// <summary>
-    /// $1 the schema of the geometry type. Whether every role may create objects in it, and up to six roles outside the
-    /// trust boundary that may. Not written yet.
-    /// </summary>
-    public const string SchemaWriters = "";
-
-    /// <summary>
     /// The commands of the one batch that runs <c>ST_EstimatedExtent</c> with the schema of PostGIS in its search path,
-    /// in its own transaction. $1 schema, $2 table, $3 column. Not written yet.
+    /// in its own transaction: PostGIS 3.7 finds its own type through the path there. $1 schema, $2 table, $3 column.
+    /// The third command is the one with values. NULL without statistics.
     /// </summary>
-    public static ImmutableArray<string> EstimatedExtentBatch(TableInfo table) => throw new NotImplementedException();
+    public static ImmutableArray<string> EstimatedExtentBatch(TableInfo table)
+    {
+        var postgis = PostGis(table);
+        return
+        [
+            "BEGIN READ ONLY",
+            $"SET LOCAL search_path = pg_catalog, {postgis}, pg_temp",
+            $"""
+            SELECT {Corners(postgis)}
+            FROM (SELECT {postgis}.ST_EstimatedExtent($1, $2, $3) AS e) s
+            """,
+            "COMMIT",
+        ];
+    }
 
     /// <summary>
-    /// Plans the columns that the layer reads, and names the schema of PostGIS once. It reads no row. Not written yet.
+    /// Plans the columns that the layer reads, and names the schema of PostGIS once, so that a missing right on it or a
+    /// function that fails in a view shows here. It reads no row.
     /// </summary>
-    public static string PlanColumns(TableInfo table, IReadOnlyList<string> columns) =>
-        throw new NotImplementedException();
+    public static string PlanColumns(TableInfo table, IReadOnlyList<string> columns)
+    {
+        var postgis = PostGis(table);
+        var named = string.Concat(columns.Select(column => SqlName.Quote(column) + ", "));
+        return $"EXPLAIN SELECT {named}{postgis}.ST_AsBinary({Geometry(table)}) FROM {table.QuotedName}";
+    }
 
     public static string EstimateRows(TableInfo table) => $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {table.QuotedName}";
 
@@ -123,8 +151,10 @@ internal static class CatalogSql
     {
         var column = SqlName.Quote(table.GeometryColumn.Name);
         return $"""
-            SELECT coalesce(array_agg(DISTINCT srid), ARRAY[]::int4[])
-            FROM (SELECT ST_SRID({column}) AS srid FROM {table.QuotedName} WHERE {column} IS NOT NULL LIMIT 1000) s
+            SELECT COALESCE(pg_catalog.array_agg(DISTINCT srid), ARRAY[]::pg_catalog.int4[])
+            FROM (SELECT {PostGis(table)}.ST_SRID({Geometry(
+                table
+            )}) AS srid FROM {table.QuotedName} WHERE {column} IS NOT NULL LIMIT 1000) s
             """;
     }
 
@@ -134,8 +164,27 @@ internal static class CatalogSql
         + string.Join(" OR ", columns.Select(column => SqlName.Quote(column) + " IS NULL"))
         + ")";
 
-    public static string ExactExtent(TableInfo table) => $"""
-        SELECT ST_XMin(e), ST_YMin(e), ST_XMax(e), ST_YMax(e)
-        FROM (SELECT ST_Extent({SqlName.Quote(table.GeometryColumn.Name)}) AS e FROM {table.QuotedName}) s
-        """;
+    public static string ExactExtent(TableInfo table)
+    {
+        var postgis = PostGis(table);
+        return $"""
+            SELECT {Corners(postgis)}
+            FROM (SELECT {postgis}.ST_Extent({Geometry(table)}) AS e FROM {table.QuotedName}) s
+            """;
+    }
+
+    private static string PostGis(TableInfo table) => SqlName.Quote(table.GeometryColumn.Geometry!.Schema);
+
+    /// <summary>
+    /// Cast to the type of PostGIS itself: for a domain over geometry, a function made for the domain would be chosen.
+    /// </summary>
+    private static string Geometry(TableInfo table) =>
+        $"{SqlName.Quote(table.GeometryColumn.Name)}::{PostGis(table)}.geometry";
+
+    /// <summary>The corners of the box <c>e</c>, made a box3d, the one type that these functions take.</summary>
+    private static string Corners(string postgis) =>
+        string.Join(
+            ", ",
+            new[] { "XMin", "YMin", "XMax", "YMax" }.Select(c => $"{postgis}.ST_{c}(e::{postgis}.box3d)")
+        );
 }

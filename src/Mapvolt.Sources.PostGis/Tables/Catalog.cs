@@ -8,9 +8,15 @@ namespace Mapvolt.Sources.PostGis.Tables;
 
 internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<string> Columns);
 
-/// <summary>Reads the catalogs of PostgreSQL. Names of the document travel only as parameters here.</summary>
+/// <summary>
+/// Reads the catalogs of PostgreSQL. Names of the document travel only as parameters here. Each statement runs in a
+/// transaction of its own that begins READ ONLY, sent with it in one batch, so a function of a view cannot write.
+/// </summary>
 internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
 {
+    /// <summary>The last statement failed and left its transaction open, so the next batch ends it first.</summary>
+    private bool _aborted;
+
     public async Task<TableInfo> FindTableAsync(LayerDefinition layer)
     {
         if (!SqlName.TryParseTable(layer.Table, out var schema, out var name))
@@ -26,25 +32,33 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         char kind;
         double rows;
         bool hasChildren;
-        await using (var reader = await QueryAsync(CatalogSql.Table, name, schema).ConfigureAwait(false))
+        var found = await RunAsync(
+                CatalogSql.Table,
+                async reader =>
+                    await reader.ReadAsync(ct).ConfigureAwait(false)
+                        ? (
+                            reader.GetFieldValue<uint>(0),
+                            reader.GetString(1),
+                            reader.GetString(2)[0],
+                            reader.GetDouble(3),
+                            reader.GetBoolean(4)
+                        )
+                        : ((uint, string, char, double, bool)?)null,
+                name,
+                schema
+            )
+            .ConfigureAwait(false);
+        if (found is null)
         {
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                throw Refuse(
-                    layer,
-                    $"there is no table or view {layer.Table}"
-                        + (schema is null ? " in the search path. Write schema.table" : "")
-                        + ". Check the spelling; capital letters count"
-                );
-            }
-
-            oid = reader.GetFieldValue<uint>(0);
-            foundSchema = reader.GetString(1);
-            kind = reader.GetString(2)[0];
-            rows = reader.GetDouble(3);
-            hasChildren = reader.GetBoolean(4);
+            throw Refuse(
+                layer,
+                $"there is no table or view {layer.Table}"
+                    + (schema is null ? " in the search path. Write schema.table" : "")
+                    + ". Check the spelling; capital letters count"
+            );
         }
 
+        (oid, foundSchema, kind, rows, hasChildren) = found.Value;
         var columns = await ColumnsAsync(oid).ConfigureAwait(false);
         return new TableInfo(
             oid,
@@ -70,16 +84,27 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
     {
         var found = ImmutableArray.CreateBuilder<IndexInfo>();
         var nullable = new List<bool>();
-        await using var reader = await QueryAsync(CatalogSql.Indexes, table.Oid).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            found.Add(
-                new IndexInfo(reader.GetBoolean(0), reader.GetBoolean(1), [.. reader.GetFieldValue<string[]>(3)])
-            );
-            nullable.Add(!reader.GetBoolean(2));
-        }
+        await RunAsync(
+                CatalogSql.Indexes,
+                async reader =>
+                {
+                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        found.Add(
+                            new IndexInfo(
+                                reader.GetBoolean(0),
+                                reader.GetBoolean(1),
+                                [.. reader.GetFieldValue<string[]>(3)]
+                            )
+                        );
+                        nullable.Add(!reader.GetBoolean(2));
+                    }
 
-        await reader.DisposeAsync().ConfigureAwait(false);
+                    return true;
+                },
+                table.Oid
+            )
+            .ConfigureAwait(false);
         for (var i = 0; i < found.Count; i++)
         {
             if (found[i].IsUnique && nullable[i])
@@ -136,19 +161,33 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
     public async Task<HashSet<string>> UnreadableColumnsAsync(TableInfo table)
     {
         var found = new HashSet<string>(StringComparer.Ordinal);
-        await using var reader = await QueryAsync(CatalogSql.UnreadableColumns, table.Oid).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            found.Add(reader.GetString(0));
-        }
+        await RunAsync(
+                CatalogSql.UnreadableColumns,
+                async reader =>
+                {
+                    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    {
+                        found.Add(reader.GetString(0));
+                    }
 
+                    return true;
+                },
+                table.Oid
+            )
+            .ConfigureAwait(false);
         return found;
     }
 
+    /// <summary>Null without statistics. PostGIS 3.7 refuses a column whose type is a domain over geometry.</summary>
     public Task<Box?> EstimatedExtentAsync(TableInfo table) =>
-        BoxAsync(CatalogSql.EstimatedExtent, table.Schema, table.Name, table.GeometryColumn.Name);
+        RunAsync(
+            CatalogSql.EstimatedExtentBatch(table),
+            2,
+            ReadBoxAsync,
+            [table.Schema, table.Name, table.GeometryColumn.Name]
+        );
 
-    public Task<Box?> ExactExtentAsync(TableInfo table) => BoxAsync(CatalogSql.ExactExtent(table));
+    public Task<Box?> ExactExtentAsync(TableInfo table) => RunAsync(CatalogSql.ExactExtent(table), ReadBoxAsync);
 
     public static MapvoltException Refuse(
         LayerDefinition layer,
@@ -175,33 +214,33 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         );
     }
 
-    private async Task<ImmutableArray<ColumnInfo>> ColumnsAsync(uint oid)
-    {
-        var found = ImmutableArray.CreateBuilder<ColumnInfo>();
-        await using var reader = await QueryAsync(CatalogSql.Columns, oid).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var type = reader.GetString(2);
-            var (columnClass, attribute) = Classify(type, reader.GetString(3)[0], reader.GetBoolean(9));
-            GeometryType? geometry = null;
-            if (columnClass == ColumnClass.Geometry)
+    /// <summary>The columns. The type modifier of each geometry column is decoded here, by no function of PostGIS.</summary>
+    private Task<ImmutableArray<ColumnInfo>> ColumnsAsync(uint oid) =>
+        RunAsync(
+            CatalogSql.Columns,
+            async reader =>
             {
-                var name = reader.GetString(4).ToUpperInvariant().TrimEnd('M').TrimEnd('Z');
-                // Without a type modifier a column takes everything, also Z and M.
-                var free = reader.GetInt32(7) < 0;
-                geometry = new GeometryType(name, reader.GetInt32(5), free || reader.GetInt32(6) > 2);
-            }
-
-            found.Add(
-                new ColumnInfo(reader.GetString(0), columnClass, attribute, type, reader.GetBoolean(1), geometry)
+                var found = ImmutableArray.CreateBuilder<ColumnInfo>();
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
-                    IsNondeterministic = reader.GetBoolean(8),
-                }
-            );
-        }
+                    var (name, type, inCatalog) = (reader.GetString(0), reader.GetString(2), reader.GetBoolean(6));
+                    var (columnClass, attribute) = Classify(type, reader.GetString(3)[0], inCatalog);
+                    var geometry =
+                        columnClass == ColumnClass.Geometry ? Decoded(reader.GetInt32(4), reader.GetString(7)) : null;
 
-        return found.ToImmutable();
-    }
+                    found.Add(
+                        new ColumnInfo(name, columnClass, attribute, type, reader.GetBoolean(1), geometry)
+                        {
+                            IsNondeterministic = reader.GetBoolean(5),
+                            InCatalog = inCatalog,
+                        }
+                    );
+                }
+
+                return found.ToImmutable();
+            },
+            oid
+        );
 
     /// <summary>
     /// Says how a column of this type is read. A role that is not a superuser can make an enum, a composite or a range
@@ -277,6 +316,17 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         string schema
     ) => throw new NotImplementedException();
 
+    /// <summary>The declared type, for any modifier. Without one a column takes everything, also Z and M.</summary>
+    private static GeometryType Decoded(int typmod, string schema) =>
+        new(
+            GeometryTypmod.Kind(typmod).ToUpperInvariant(),
+            GeometryTypmod.Srid(typmod),
+            GeometryTypmod.Dims(typmod) is null or > 2
+        )
+        {
+            Schema = schema,
+        };
+
     private static ColumnInfo ChooseGeometry(LayerDefinition layer, string table, ImmutableArray<ColumnInfo> columns)
     {
         var geometries = columns.Where(c => c.Class == ColumnClass.Geometry).ToArray();
@@ -331,44 +381,75 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         );
     }
 
-    private async Task<Box?> BoxAsync(string sql, params object?[] values)
-    {
-        await using var reader = await QueryAsync(sql, values).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
+    private async Task<Box?> ReadBoxAsync(NpgsqlDataReader reader) =>
+        await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
             ? new Box(reader.GetDouble(0), reader.GetDouble(1), reader.GetDouble(2), reader.GetDouble(3))
             : null;
-    }
 
-    private async Task<T?> ScalarAsync<T>(string sql, params object?[] values)
-    {
-        await using var reader = await QueryAsync(sql, values).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
-            ? reader.GetFieldValue<T>(0)
-            : default;
-    }
+    private Task<T?> ScalarAsync<T>(string sql, params object?[] values) =>
+        RunAsync(
+            sql,
+            async reader =>
+                await reader.ReadAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0)
+                    ? reader.GetFieldValue<T>(0)
+                    : default,
+            values
+        );
 
-    private async Task<NpgsqlDataReader> QueryAsync(string sql, params object?[] values)
+    private Task<T> RunAsync<T>(string sql, Func<NpgsqlDataReader, Task<T>> read, params object?[] values) =>
+        RunAsync(["BEGIN READ ONLY", sql, "COMMIT"], 1, read, values);
+
+    /// <summary>
+    /// One round trip: the commands, of which <paramref name="statement"/> takes the values and gives the rows. After a
+    /// failure the transaction stays aborted, so the next batch begins with ROLLBACK. Without a failure there is none,
+    /// and PostgreSQL has nothing to warn about.
+    /// </summary>
+    private async Task<T> RunAsync<T>(
+        ImmutableArray<string> commands,
+        int statement,
+        Func<NpgsqlDataReader, Task<T>> read,
+        object?[] values
+    )
     {
-        await using var command = new NpgsqlCommand(sql, connection);
-        foreach (var value in values)
+        await using var batch = new NpgsqlBatch(connection);
+        if (_aborted)
         {
-            command.Parameters.Add(
-                value switch
-                {
-                    uint oid => new NpgsqlParameter<uint>
-                    {
-                        TypedValue = oid,
-                        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Oid,
-                    },
-                    _ => new NpgsqlParameter
-                    {
-                        Value = value is null ? DBNull.Value : Convert.ToString(value, CultureInfo.InvariantCulture),
-                        NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text,
-                    },
-                }
-            );
+            batch.BatchCommands.Add(new NpgsqlBatchCommand("ROLLBACK"));
         }
 
-        return await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        for (var i = 0; i < commands.Length; i++)
+        {
+            var command = new NpgsqlBatchCommand(commands[i]);
+            if (i == statement)
+            {
+                foreach (var value in values)
+                {
+                    command.Parameters.Add(Parameter(value));
+                }
+            }
+
+            batch.BatchCommands.Add(command);
+        }
+
+        _aborted = true;
+        T result;
+        await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            result = await read(reader).ConfigureAwait(false);
+        }
+
+        _aborted = false; // the reader ran the rest of the batch, COMMIT included
+        return result;
     }
+
+    private static NpgsqlParameter Parameter(object? value) =>
+        value switch
+        {
+            uint oid => new NpgsqlParameter<uint> { TypedValue = oid, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Oid },
+            _ => new NpgsqlParameter
+            {
+                Value = value is null ? DBNull.Value : Convert.ToString(value, CultureInfo.InvariantCulture),
+                NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text,
+            },
+        };
 }
