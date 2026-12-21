@@ -1,9 +1,9 @@
-SELECT ST_AsBinary("geom"),
+SELECT "postgis".ST_AsBinary("geom"::"postgis".geometry),
        0,
-       "id"::text
+       "id"::pg_catalog.text
 FROM "osm"."roads" AS t
-WHERE ("tunnel" = $1)
-  AND (("class"::text ILIKE $2 OR NOT ("lanes" IS NULL) OR ("geom" && ST_MakeEnvelope($3, $4, $5, $6, 3857) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($3, $4, $5, $6, 3857)))) OR ("lanes" = ANY ($7) AND NOT (("class" = $8 OR false)))))
+WHERE ("tunnel" OPERATOR(pg_catalog.=) $1)
+  AND (("class"::pg_catalog.text OPERATOR(pg_catalog.~~*) $2 OR NOT ("lanes" IS NULL) OR ("geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($3, $4, $5, $6, 3857) AND "geom"::"postgis".geometry OPERATOR("postgis".@) "postgis".ST_MakeEnvelope('-1e38'::pg_catalog.float8, '-1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, 3857) AND "postgis".ST_Intersects("geom"::"postgis".geometry, "postgis".ST_Envelope("postgis".ST_MakeEnvelope($3, $4, $5, $6, 3857)))) OR ("lanes" OPERATOR(pg_catalog.=) ANY ($7) AND NOT (("class" OPERATOR(pg_catalog.=) $8 OR false)))))
 ORDER BY t."id"
 LIMIT $9 OFFSET $10
 

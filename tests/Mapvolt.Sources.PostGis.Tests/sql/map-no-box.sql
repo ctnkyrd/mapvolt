@@ -1,4 +1,4 @@
-SELECT ST_AsTWKB("geom", $1),
+SELECT "postgis".ST_AsTWKB("geom"::"postgis".geometry, $1, NULL::pg_catalog.int4, NULL::pg_catalog.int4, NULL::pg_catalog.bool, NULL::pg_catalog.bool),
        0,
        "id"
 FROM "osm"."roads" AS t

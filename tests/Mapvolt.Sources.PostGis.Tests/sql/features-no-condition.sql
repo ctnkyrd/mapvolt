@@ -1,7 +1,7 @@
-SELECT ST_AsBinary("geom"),
+SELECT "postgis".ST_AsBinary("geom"::"postgis".geometry),
        0,
-       "id"::text,
-       "class"::text
+       "id"::pg_catalog.text,
+       "class"::pg_catalog.text
 FROM "osm"."roads" AS t
 WHERE true
 ORDER BY t."id"
