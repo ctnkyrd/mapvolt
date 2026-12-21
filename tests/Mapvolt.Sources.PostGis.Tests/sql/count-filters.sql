@@ -1,8 +1,8 @@
-SELECT count(*)::text
+SELECT pg_catalog.count(*)::pg_catalog.text
 FROM "osm"."roads" AS t
-WHERE ("tunnel" = $1)
-  AND (("lanes" >= $2 AND "lanes" < $3))
-  AND ("geom" && ST_MakeEnvelope($4, $5, $6, $7, 3857) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($4, $5, $6, $7, 3857))))
+WHERE ("tunnel" OPERATOR(pg_catalog.=) $1)
+  AND (("lanes" OPERATOR(pg_catalog.>=) $2 AND "lanes" OPERATOR(pg_catalog.<) $3))
+  AND ("geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($4, $5, $6, $7, 3857) AND "geom"::"postgis".geometry OPERATOR("postgis".@) "postgis".ST_MakeEnvelope('-1e38'::pg_catalog.float8, '-1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, 3857) AND "postgis".ST_Intersects("geom"::"postgis".geometry, "postgis".ST_Envelope("postgis".ST_MakeEnvelope($4, $5, $6, $7, 3857))))
 
 -- $1 Boolean: False
 -- $2 Bigint: 2

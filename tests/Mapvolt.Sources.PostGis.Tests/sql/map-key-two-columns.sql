@@ -1,8 +1,8 @@
-SELECT ST_AsTWKB("geom", $1),
+SELECT "postgis".ST_AsTWKB("geom"::"postgis".geometry, $1, NULL::pg_catalog.int4, NULL::pg_catalog.int4, NULL::pg_catalog.bool, NULL::pg_catalog.bool),
        0,
-       ROW("class", "lanes")::text
+       ROW("class", "lanes")::pg_catalog.text
 FROM "osm"."roads" AS t
-WHERE "geom" && ST_MakeEnvelope($2, $3, $4, $5)
+WHERE "geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($2, $3, $4, $5, 0)
 
 -- $1 Integer: 1
 -- $2 Double: 3225000

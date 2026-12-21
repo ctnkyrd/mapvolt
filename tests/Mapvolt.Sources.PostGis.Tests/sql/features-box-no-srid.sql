@@ -1,9 +1,9 @@
-SELECT ST_AsBinary("geom"),
+SELECT "postgis".ST_AsBinary("geom"::"postgis".geometry),
        0,
-       "id"::text
+       "id"::pg_catalog.text
 FROM "osm"."roads" AS t
-WHERE (NOT (("geom" && ST_MakeEnvelope($1, $2, $3, $4, 0) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 0) AND ST_Intersects(ST_SetSRID("geom", 0), ST_Envelope(ST_MakeEnvelope($1, $2, $3, $4, 0))))))
-  AND ("geom" && ST_MakeEnvelope($5, $6, $7, $8, 0) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 0) AND ST_Intersects(ST_SetSRID("geom", 0), ST_Envelope(ST_MakeEnvelope($5, $6, $7, $8, 0))))
+WHERE (NOT (("geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($1, $2, $3, $4, 0) AND "geom"::"postgis".geometry OPERATOR("postgis".@) "postgis".ST_MakeEnvelope('-1e38'::pg_catalog.float8, '-1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, 0) AND "postgis".ST_Intersects("postgis".ST_SetSRID("geom"::"postgis".geometry, 0), "postgis".ST_Envelope("postgis".ST_MakeEnvelope($1, $2, $3, $4, 0))))))
+  AND ("geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($5, $6, $7, $8, 0) AND "geom"::"postgis".geometry OPERATOR("postgis".@) "postgis".ST_MakeEnvelope('-1e38'::pg_catalog.float8, '-1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, 0) AND "postgis".ST_Intersects("postgis".ST_SetSRID("geom"::"postgis".geometry, 0), "postgis".ST_Envelope("postgis".ST_MakeEnvelope($5, $6, $7, $8, 0))))
 ORDER BY t."id"
 LIMIT $9 OFFSET $10
 
