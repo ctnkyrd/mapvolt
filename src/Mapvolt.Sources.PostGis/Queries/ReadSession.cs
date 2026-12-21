@@ -208,7 +208,12 @@ internal sealed class ReadSession(
         var statements = await build(_connection.Connection, _driver.Token).ConfigureAwait(false);
         if (statements.Any(s => s is not null))
         {
+            // One read only transaction for the whole batch: a function of a published view may switch off the read
+            // only default of the session, but not a transaction that began READ ONLY. Neither command gives a result,
+            // so the results and the queries stay in step. An early end cancels, the transaction is then aborted, and
+            // the driver rolls it back when the connection goes back to the pool.
             _batch = _connection.Connection.CreateBatch();
+            _batch.BatchCommands.Add(new NpgsqlBatchCommand("BEGIN READ ONLY"));
             foreach (var statement in statements)
             {
                 if (statement is null)
@@ -225,8 +230,11 @@ internal sealed class ReadSession(
                 _batch.BatchCommands.Add(command);
             }
 
+            _batch.BatchCommands.Add(new NpgsqlBatchCommand("COMMIT"));
+
             // PostgreSQL runs the statements of the batch one after another: an error of a later statement comes at
             // NextResultAsync, after all rows of the earlier ones. So the statement being opened is the one refused.
+            // These count queries, not commands of the batch, so BEGIN does not move them.
             _opening = Array.FindIndex(statements, s => s is not null);
             _reader = await _batch
                 .ExecuteReaderAsync(CommandBehavior.SequentialAccess, _driver.Token)
