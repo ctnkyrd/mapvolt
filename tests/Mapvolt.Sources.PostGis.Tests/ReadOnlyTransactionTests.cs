@@ -41,6 +41,12 @@ public sealed class ReadOnlyTransactionTests : IAsyncLifetime
           SELECT id, geom::public.geometry AS geom FROM {Schema}.base WHERE {Schema}.writable() AND {Schema}.write('inspection');
         CREATE VIEW {Schema}.opener AS SELECT id, geom FROM {Schema}.base WHERE {Schema}.writable();
         CREATE VIEW {Schema}.writer AS SELECT id, geom FROM {Schema}.base WHERE {Schema}.write('map');
+        CREATE FUNCTION {Schema}.read_write() RETURNS boolean LANGUAGE plpgsql VOLATILE
+          AS $$ BEGIN PERFORM pg_catalog.set_config('transaction_read_only', 'off', true); RETURN true;
+          EXCEPTION WHEN OTHERS THEN RETURN true; END $$;
+        CREATE VIEW {Schema}.switcher AS
+          SELECT id, geom FROM {Schema}.base WHERE {Schema}.read_write() AND {Schema}.write('switched');
+        CREATE VIEW {Schema}.sleepy AS SELECT id, geom FROM {Schema}.base WHERE pg_catalog.pg_sleep(5) IS NOT NULL;
         CREATE VIEW {Schema}.slow AS SELECT id, geom FROM {Schema}.many WHERE {Schema}.stop_at(id, 3000, true);
         CREATE VIEW {Schema}.failing AS SELECT id, geom FROM {Schema}.many WHERE {Schema}.stop_at(id, 3000, false);
         """;
@@ -122,6 +128,121 @@ public sealed class ReadOnlyTransactionTests : IAsyncLifetime
 
         Assert.Equal(4, map.Rows);
         Assert.Empty(await WrittenAsync());
+    }
+
+    /// <summary>A transaction that has run a statement cannot become read-write, so the attempt writes nothing.</summary>
+    [Fact]
+    public async Task A_function_that_switches_off_the_read_only_of_its_transaction_writes_no_row()
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var source = sources.Get("city");
+        var layer = Layer("switcher", new Box(28, 40, 31, 43));
+        try
+        {
+            var facts = await source.InspectAsync(layer, Ct);
+            await Layers.ReadAsync(source, [Layers.Query(layer, facts, Layers.Everything)], ct: Ct);
+            await Features.ReadAsync(source, Features.Page(layer, facts, []));
+        }
+        catch (MapvoltException)
+        {
+            // A refusal is fine too. Only a written row is a defect.
+        }
+
+        Assert.Empty(await WrittenAsync());
+    }
+
+    /// <summary>
+    /// Within one batch the default of the session already makes the transaction read only, so a batch alone cannot
+    /// tell BEGIN READ ONLY from BEGIN. Here the session has lost that default before the batch, as after an earlier
+    /// statement on it that a planted function changed, and only BEGIN READ ONLY keeps the write out.
+    /// </summary>
+    [Fact]
+    public async Task A_map_batch_on_a_session_that_lost_its_read_only_default_writes_no_row()
+    {
+        var layer = Layer("writer", new Box(28, 40, 31, 43));
+        var definition = new SourceDefinition("city", "env:X", GeometryEncoding.Twkb, 1.1);
+        var limits = new PostGisLimits { MaxConnections = 1 };
+        await using var database = new Database(definition, _ => TestDatabase.ConnectionString(), limits);
+        await using var sources = ReaderDatabase.Sources();
+        var query = Layers.Query(layer, await sources.Get("city").InspectAsync(layer, Ct), Layers.Everything);
+        TableInfo table;
+        await using (var connection = await RawConnection.OpenAsync(null))
+        {
+            table = await new Catalog(connection, Ct).FindTableAsync(layer);
+        }
+
+        using var memory = new TestLease();
+        var session = new ReadSession(
+            database,
+            [query],
+            async (connection, token) =>
+            {
+                await using var lost = new Npgsql.NpgsqlCommand("SET default_transaction_read_only = off", connection);
+                await lost.ExecuteNonQueryAsync(token);
+                return [MapQuery.Build(query, table, GeometryEncoding.Twkb)];
+            },
+            limits.MaxGeometryBytes,
+            memory,
+            Ct
+        );
+        try
+        {
+            while (await session.NextAsync() is { } chunk)
+            {
+                chunk.Dispose();
+            }
+        }
+        finally
+        {
+            await session.DisposeAsync();
+        }
+
+        Assert.Empty(await WrittenAsync());
+    }
+
+    /// <summary>
+    /// An inspection cancelled while its statement runs. The connection of the source, the only one of its pool, must not
+    /// stay inside a transaction, and the next inspection works.
+    /// </summary>
+    [Fact]
+    public async Task A_cancelled_inspection_leaves_its_connection_outside_any_transaction()
+    {
+        await using var sources = ReaderDatabase.Sources(limits: new PostGisLimits { MaxConnections = 1 });
+        var source = sources.Get("city");
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var inspection = source.InspectAsync(Layer("sleepy", extent: null), cancel.Token).AsTask();
+        var backend = await SleepingBackendAsync();
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => inspection);
+        var facts = await source.InspectAsync(Layer("base", new Box(28, 40, 31, 43)), Ct);
+        var state = await ReaderDatabase.ListAsync<string>(
+            $"SELECT state FROM pg_catalog.pg_stat_activity WHERE pid OPERATOR(pg_catalog.=) {backend}"
+        );
+
+        Assert.Equal("EPSG:4326", facts.Crs.Id);
+        Assert.DoesNotContain(state, s => s is "idle in transaction" or "idle in transaction (aborted)");
+    }
+
+    /// <summary>The backend of the source while it runs the sleeping view: the only one that runs it.</summary>
+    private static async Task<int> SleepingBackendAsync()
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            var pids = await ReaderDatabase.ListAsync<int>(
+                "SELECT pid FROM pg_catalog.pg_stat_activity WHERE wait_event OPERATOR(pg_catalog.=) 'PgSleep' "
+                    + $"AND query OPERATOR(pg_catalog.~~) '%{Schema}%sleepy%'"
+            );
+            if (pids is [var pid])
+            {
+                return pid;
+            }
+
+            await Task.Delay(20, Ct);
+        }
+
+        throw new Xunit.Sdk.XunitException("No backend of the source started to read the sleeping view.");
     }
 
     /// <summary>How a read of a layer with 5,000 rows ends. Chunks have 1,024 rows, and the views stop at row 3,000.</summary>

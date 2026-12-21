@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Mapvolt.Core;
+using Mapvolt.Sources.PostGis.Tables;
 using Mapvolt.Testing;
 using Npgsql;
 
@@ -19,7 +20,7 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     // Created with the search path that the bodies expect, which the server never uses for reading.
-    private const string Setup = $"""
+    private const string Setup = $""""
         DROP SCHEMA IF EXISTS {Schema} CASCADE;
         CREATE SCHEMA {Schema};
         SET search_path = {Schema}, public;
@@ -41,6 +42,7 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
         CREATE VIEW from_rows AS SELECT id, geom::geometry(Point, 4326) AS geom FROM bare_rows();
         CREATE VIEW from_gone AS SELECT id, geom::geometry(Point, 4326) AS geom FROM gone_rows();
         CREATE VIEW keyed AS SELECT bare_key(p.id) AS code, p.geom FROM points p;
+        CREATE VIEW "V ""w""" AS SELECT p.id, p.geom, bare_label(p.id) AS label FROM points p;
         CREATE VIEW labelled AS SELECT p.id, p.geom, outer_label(p.id) AS label FROM points p;
         CREATE VIEW nested AS SELECT * FROM labelled;
         CREATE TYPE mood AS ENUM ('happy', 'sad');
@@ -51,7 +53,7 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
         CREATE VIEW moody AS SELECT p.id, p.geom, mood_of(p.id) AS mood FROM points p;
         CREATE VIEW moody_run AS SELECT p.id, p.geom, mood_run(p.id) AS mood FROM points p;
         DROP TABLE gone;
-        """;
+        """";
 
     /// <summary>The search path that the functions were written for. A source must ignore it.</summary>
     private static string Connection =>
@@ -154,6 +156,37 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
 
         Assert.Equal(Refused("street", $"{Schema}.keyed", $"\"{Schema}\".\"keyed\""), error.Message);
         Assert.Equal("42883", Cause(error).SqlState);
+    }
+
+    /// <summary>
+    /// The order check alone, without the plan of the columns before it, on the key of the same view. The function inside
+    /// the key is missing, not an order of its type, so the error of PostgreSQL comes out and does not read as "no order".
+    /// </summary>
+    [Fact]
+    public async Task The_order_check_of_a_key_lets_an_error_inside_its_function_through()
+    {
+        var layer = Layer($"{Schema}.keyed", "code");
+        await using var connection = await RawConnection.OpenAsync("pg_catalog, pg_temp");
+        var catalog = new Catalog(connection, Ct);
+        var table = await catalog.FindTableAsync(layer);
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => catalog.HasOrderAsync(table, ["code"]));
+
+        Assert.Equal(("42883", 0), (error.SqlState, error.Position));
+        Assert.True(error.InternalPosition > 0, $"{error.InternalPosition}");
+    }
+
+    /// <summary>A name with a quote in it is doubled in the SQL of the refusal, so that psql takes it as written.</summary>
+    [Fact]
+    public async Task The_function_refusal_quotes_odd_names_so_that_psql_takes_them()
+    {
+        await using var sources = ReaderDatabase.Sources(connection: Connection);
+
+        var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
+            await sources.Get("city").InspectAsync(Layer($"{Schema}.\"V \"\"w\"\"\"", "id"), Ct)
+        );
+
+        Assert.Equal(Refused("street", $"{Schema}.V \"w\"", $"\"{Schema}\".\"V \"\"w\"\"\""), error.Message);
     }
 
     /// <summary>
