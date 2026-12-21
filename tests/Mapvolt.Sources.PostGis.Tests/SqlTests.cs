@@ -29,7 +29,9 @@ public sealed class SqlTests
         TableKind kind = TableKind.Table,
         string geometry = "LINESTRING",
         bool mayHaveZ = false,
-        bool hasChildren = false
+        bool hasChildren = false,
+        string postgis = "postgis",
+        bool enumState = false
     )
     {
         ColumnInfo Column(string name, ColumnClass columnClass, string type) =>
@@ -40,7 +42,7 @@ public sealed class SqlTests
             AttributeType.Bytes,
             "geometry",
             false,
-            new GeometryType(geometry, 3857, mayHaveZ)
+            new GeometryType(geometry, 3857, mayHaveZ) { Schema = postgis }
         );
         ImmutableArray<ColumnInfo> columns =
         [
@@ -50,7 +52,16 @@ public sealed class SqlTests
             Column("width", ColumnClass.Real, "float4"),
             Column("tunnel", ColumnClass.Boolean, "bool"),
             Column("built", ColumnClass.Date, "date"),
-            Column("state", ColumnClass.TextByCast, "road_state"),
+            enumState
+                ? Column("state", ColumnClass.TextByCast, "road_state") with
+                {
+                    InCatalog = false,
+                    IsEnum = true,
+                }
+                : Column("state", ColumnClass.TextByCast, "road_state") with
+                {
+                    InCatalog = false,
+                },
             Column("a \"b\"", ColumnClass.Text, "text"),
             geom,
         ];
@@ -109,12 +120,12 @@ public sealed class SqlTests
 
     public static readonly TheoryData<string> Names = [.. All().Select(form => form.Name)];
 
-    private static IEnumerable<(string Name, string Sql)> All()
+    /// <summary>The text of a form is made only when its test runs, so a form that cannot be built fails alone.</summary>
+    private static IEnumerable<(string Name, Func<string> Sql)> All()
     {
-        yield return ("map-no-condition", Map(Table()));
-        yield return ("map-no-box", Map(Table(), withBox: false));
-        yield return (
-            "map-rules-with-rest",
+        yield return ("map-no-condition", () => Map(Table()));
+        yield return ("map-no-box", () => Map(Table(), withBox: false));
+        yield return ("map-rules-with-rest", () =>
             Map(
                 Table(),
                 conditions: [_motorway, _main, new Compare("class", CompareOperator.Equal, "footway")],
@@ -122,12 +133,10 @@ public sealed class SqlTests
                 filter: new Compare("tunnel", CompareOperator.Equal, false)
             )
         );
-        yield return (
-            "map-rules-without-rest",
+        yield return ("map-rules-without-rest", () =>
             Map(Table(), conditions: [_motorway, _wide, _noClass], style: Layers.Style(Layers.Rule(1), Layers.Rule(2)))
         );
-        yield return (
-            "map-filter-types",
+        yield return ("map-filter-types", () =>
             Map(
                 Table(),
                 filter: new AllOf([
@@ -139,38 +148,43 @@ public sealed class SqlTests
                 ])
             )
         );
-        yield return ("map-wkb", Map(Table(), transfer: GeometryEncoding.Wkb));
-        yield return ("map-wkb-more-than-7-digits", Map(Table(), tolerance: 1e-9));
-        yield return ("map-z", Map(Table(mayHaveZ: true)));
-        yield return ("map-any-type", Map(Table(geometry: "GEOMETRY")));
-        yield return (
-            "map-any-type-z",
+        yield return ("map-wkb", () => Map(Table(), transfer: GeometryEncoding.Wkb));
+        yield return ("map-wkb-more-than-7-digits", () => Map(Table(), tolerance: 1e-9));
+        yield return ("map-z", () => Map(Table(mayHaveZ: true)));
+        yield return ("map-any-type", () => Map(Table(geometry: "GEOMETRY")));
+        yield return ("map-any-type-z", () =>
             Map(Table(geometry: "GEOMETRY", mayHaveZ: true), transfer: GeometryEncoding.Wkb)
         );
-        yield return ("map-key-text", Map(Table(), key: ["class"]));
-        yield return ("map-key-other-type", Map(Table(), key: ["built"]));
-        yield return ("map-key-two-columns", Map(Table(), key: ["class", "lanes"]));
-        yield return ("map-no-key-table", Map(Table(), key: []));
-        yield return ("map-no-key-partitions", Map(Table(TableKind.Partitioned, hasChildren: true), key: []));
-        yield return ("map-no-key-view", Map(Table(TableKind.View), key: []));
+        yield return ("map-key-text", () => Map(Table(), key: ["class"]));
+        yield return ("map-key-other-type", () => Map(Table(), key: ["built"]));
+        yield return ("map-key-two-columns", () => Map(Table(), key: ["class", "lanes"]));
+        yield return ("map-key-enum", () => Map(Table(enumState: true), key: ["state"]));
+        yield return ("map-no-key-table", () => Map(Table(), key: []));
+        yield return ("map-no-key-partitions", () => Map(Table(TableKind.Partitioned, hasChildren: true), key: []));
+        yield return ("map-no-key-view", () => Map(Table(TableKind.View), key: []));
+        yield return ("map-postgis-schema-quoted", () => Map(Table(postgis: "Post \"GIS\"")));
 
-        yield return ("catalog-table", CatalogSql.Table);
-        yield return ("catalog-columns", CatalogSql.Columns);
-        yield return ("catalog-indexes", CatalogSql.Indexes);
-        yield return ("catalog-partition-indexes", CatalogSql.PartitionsWithSpatialIndex);
-        yield return ("catalog-key-without-null", CatalogSql.HasNull(Table(), ["id", "class"]));
-        yield return ("catalog-key-order", CatalogSql.KeyOrder(Table(), ["id", "class"]));
-        yield return ("catalog-rows", CatalogSql.EstimateRows(Table()));
-        yield return ("catalog-srids", CatalogSql.SampleSrids(Table()));
-        yield return ("catalog-unreadable-columns", CatalogSql.UnreadableColumns);
-        yield return ("connection-settings", Database.SettingsCheck);
-        yield return ("catalog-extent-estimated", CatalogSql.EstimatedExtent);
-        yield return ("catalog-extent-exact", CatalogSql.ExactExtent(Table()));
+        yield return ("catalog-table", () => CatalogSql.Table);
+        yield return ("catalog-columns", () => CatalogSql.Columns);
+        yield return ("catalog-indexes", () => CatalogSql.Indexes);
+        yield return ("catalog-partition-indexes", () => CatalogSql.PartitionsWithSpatialIndex);
+        yield return ("catalog-key-without-null", () => CatalogSql.HasNull(Table(), ["id", "class"]));
+        yield return ("catalog-key-order", () => CatalogSql.KeyOrder(Table(), ["id", "class"]));
+        yield return ("catalog-rows", () => CatalogSql.EstimateRows(Table()));
+        yield return ("catalog-srids", () => CatalogSql.SampleSrids(Table()));
+        yield return ("catalog-unreadable-columns", () => CatalogSql.UnreadableColumns);
+        yield return ("connection-settings", () => Database.SettingsCheck);
+        yield return ("catalog-extent-estimated", () => string.Join(";\n", CatalogSql.EstimatedExtentBatch(Table())));
+        yield return ("catalog-schema-writers", () => CatalogSql.SchemaWriters);
+        yield return ("catalog-plan-columns", () =>
+            CatalogSql.PlanColumns(Table(), ["id", "class", "state", "a \"b\""])
+        );
+        yield return ("catalog-extent-exact", () => CatalogSql.ExactExtent(Table()));
     }
 
     [Theory]
     [MemberData(nameof(Names))]
-    public void Sql_is_as_stored(string name) => AssertIsStored(name, All().Single(form => form.Name == name).Sql);
+    public void Sql_is_as_stored(string name) => AssertIsStored(name, All().Single(form => form.Name == name).Sql());
 
     internal static void AssertIsStored(string name, string sql)
     {
