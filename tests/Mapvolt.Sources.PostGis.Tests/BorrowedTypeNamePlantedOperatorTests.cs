@@ -9,7 +9,11 @@ namespace Mapvolt.Sources.PostGis.Tests;
 /// pg_catalog has none with these types, so PostgreSQL would choose it for a bare <c>=</c> between these types, from any
 /// place in the path. The question whether a type is PostgreSQL's own must not depend on it: section 10 of the
 /// specification, under Types. Here the planted operator says yes to every schema, and the schema that holds it is the
-/// last one in the path. Three schemas of this class only, so that no other class ever sees the planted operator.
+/// last one in the <c>Search Path</c> of the connection text. The source ignores a <c>Search Path</c> in its text, so these
+/// tests show that such a path, even one that names a planted schema, changes nothing. That no statement of the source
+/// can reach a planted object through any search path is shown statement by statement in
+/// <see cref="HostileSearchPathTests"/>. Three schemas of this class only, so that no other class ever sees the planted
+/// operator.
 /// </summary>
 public sealed class BorrowedTypeNamePlantedOperatorTests : IAsyncLifetime
 {
