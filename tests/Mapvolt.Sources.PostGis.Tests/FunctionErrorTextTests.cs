@@ -104,6 +104,48 @@ public sealed class FunctionErrorTextTests : IAsyncDisposable
         Assert.Equal($"{LogText} PostgreSQL's context: {where[..200]}", advice);
     }
 
+    /// <summary>The line of context after the advice, as the log gets it.</summary>
+    private string Context(string where) =>
+        Advice(Read(InFunction("42P01", where)))[$"{LogText} PostgreSQL's context: ".Length..];
+
+    [Fact]
+    public void A_line_of_exactly_200_characters_is_kept_whole()
+    {
+        var line = new string('a', 200);
+
+        Assert.Equal(line, Context("inner\n" + line));
+    }
+
+    [Fact]
+    public void A_line_of_201_characters_is_cut_to_200()
+    {
+        Assert.Equal(new string('a', 200), Context(new string('a', 201)));
+    }
+
+    /// <summary>The pair ends at the limit, so it stays whole.</summary>
+    [Fact]
+    public void A_pair_of_surrogates_that_ends_at_the_limit_is_kept()
+    {
+        Assert.Equal(new string('a', 198) + "\U0001F600", Context(new string('a', 198) + "\U0001F600b"));
+    }
+
+    /// <summary>The limit falls inside the pair, so the whole pair goes.</summary>
+    [Fact]
+    public void A_pair_of_surrogates_across_the_limit_is_dropped_whole()
+    {
+        Assert.Equal(new string('a', 199), Context(new string('a', 199) + "\U0001F600"));
+    }
+
+    /// <summary>Lines of only spaces and tabs at the end are not the outermost frame.</summary>
+    [Fact]
+    public void Lines_of_spaces_at_the_end_are_skipped()
+    {
+        Assert.Equal(
+            "PL/pgSQL function f() line 1 at RETURN",
+            Context("SQL statement \"x\"\nPL/pgSQL function f() line 1 at RETURN\n \t\n")
+        );
+    }
+
     /// <summary>A name in quotes can hold any character. A log line must stay one line.</summary>
     [Fact]
     public void Control_characters_in_the_line_of_context_become_spaces()
