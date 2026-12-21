@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Mapvolt.Core;
 using Npgsql;
 
@@ -135,7 +136,7 @@ internal sealed class Database : IAsyncDisposable
     {
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
         var postgres = error as PostgresException;
-        var inFunction = purpose is not null && postgres is not null && IsInFunction(postgres);
+        var inFunction = postgres is not null && IsInFunction(postgres);
         var text = postgres is null
             ? $"{where}: the database does not answer. Try again later."
             : postgres.SqlState switch
@@ -158,8 +159,11 @@ internal sealed class Database : IAsyncDisposable
                 // A function can only be missing at a read when a column has another type now.
                 PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
                 PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
-                PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject => PostGisMissing(where),
-                PostgresErrorCodes.InvalidSchemaName when purpose is null => PostGisMissing(where),
+                PostgresErrorCodes.UndefinedFunction => PostGisMissing(where),
+                PostgresErrorCodes.UndefinedObject when postgres.Position > 0 => PostGisMissing(where),
+                PostgresErrorCodes.InvalidSchemaName when purpose is null && postgres.Position > 0 => PostGisMissing(
+                    where
+                ),
                 PostgresErrorCodes.InvalidPassword
                 or PostgresErrorCodes.InvalidAuthorizationSpecification
                 or PostgresErrorCodes.InvalidCatalogName
@@ -185,18 +189,36 @@ internal sealed class Database : IAsyncDisposable
 
     /// <summary>
     /// A name that the database does not find inside a function that our statement called: no place in our statement,
-    /// one in the body. Behind a foreign table both are 0. The name may be a table, a column, a function or a type.
+    /// one in the body. Behind a foreign table both are 0 and the context holds the remote command. For 42P01 and
+    /// 42704 that error is not told apart from a function that PL/pgSQL could not compile. The name may be a table, a
+    /// column, a function or a type. A name that PL/pgSQL resolves when it compiles a function has no place in the
+    /// body: it counts if the error has a line of context.
     /// </summary>
     internal static bool IsInFunction(PostgresException error) =>
         error
             is {
                 SqlState: PostgresErrorCodes.UndefinedTable
                     or PostgresErrorCodes.UndefinedColumn
+                    or PostgresErrorCodes.UndefinedObject
                     or PostgresErrorCodes.UndefinedFunction
-                    or PostgresErrorCodes.UndefinedObject,
+                    or PostgresErrorCodes.InvalidSchemaName,
                 Position: 0,
                 InternalPosition: > 0,
-            };
+            }
+        || error
+            is {
+                SqlState: PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedObject,
+                Position: 0,
+                InternalPosition: 0,
+            }
+            && ContextLines(error).Length > 0;
+
+    /// <summary>The lines of PostgreSQL's context that are not blank.</summary>
+    private static string[] ContextLines(PostgresException error) =>
+        (error.Where ?? "")
+            .Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToArray();
 
     /// <summary>
     /// The advice for the log, with the last line of PostgreSQL's context: the outermost frame, the function that our
@@ -204,29 +226,60 @@ internal sealed class Database : IAsyncDisposable
     /// </summary>
     private static string FunctionAdvice(PostgresException error)
     {
-        const string Advice =
+        const string InBody =
             "The database does not find a name in a function that a table or view of this layer calls. Most likely the "
             + "name has no schema: Mapvolt reads with the search path pg_catalog. Write the schema of each name in that "
             + "function, or give the function its own search path: ALTER FUNCTION ... SET search_path = ...";
-        var line = (error.Where ?? "")
-            .Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
-            .LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
-        if (line is null)
+        const string Outside =
+            "The database does not find a table or type, and the error does not come from a query that Mapvolt wrote. It "
+            + "comes from something that a table or view of this layer uses, such as a function or a foreign table. "
+            + "PostgreSQL's context, at the end of this line, shows which. If it shows a command for a remote server, the "
+            + "remote table of a foreign table is missing or has changed: check it on the remote server. If it names a "
+            + "function, the name most likely has no schema: Mapvolt reads with the search path pg_catalog. Write the "
+            + "schema of each name in that function, or give the function its own search path: ALTER FUNCTION ... SET "
+            + "search_path = ...";
+        var advice = error.InternalPosition > 0 ? InBody : Outside;
+        var lines = ContextLines(error);
+        // Without a place in a function body, the error can come from a foreign table. With more than one line, a
+        // later line can come from a text value in the command that a foreign table sent to its remote server, so
+        // only a single line is shown.
+        if (lines.Length == 0 || (error.InternalPosition == 0 && lines.Length > 1))
         {
-            return Advice;
+            return advice;
         }
 
-        // Control characters, NEL included, would break the line of the log. A pair of surrogates stays whole.
+        var line = lines[^1];
+        // A pair of surrogates stays whole, so the cut drops a pair that crosses the limit.
         var length = Math.Min(line.Length, ContextLength);
         length -= length < line.Length && char.IsHighSurrogate(line[length - 1]) ? 1 : 0;
+        // A viewer of the log can show a line break, or reorder the text, for these characters: control characters,
+        // NEL included, line and paragraph separators and format characters. Each UTF-16 code unit of one becomes
+        // a space, so the length stays.
         var cleaned = string.Create(length, line, static (span, text) =>
         {
-            for (var i = 0; i < span.Length; i++)
+            var i = 0;
+            foreach (var rune in text.AsSpan(0, span.Length).EnumerateRunes())
             {
-                span[i] = char.IsControl(text[i]) ? ' ' : text[i];
+                var size = rune.Utf16SequenceLength;
+                if (
+                    Rune.GetUnicodeCategory(rune)
+                    is UnicodeCategory.Control
+                        or UnicodeCategory.LineSeparator
+                        or UnicodeCategory.ParagraphSeparator
+                        or UnicodeCategory.Format
+                )
+                {
+                    span.Slice(i, size).Fill(' ');
+                }
+                else
+                {
+                    text.AsSpan(i, size).CopyTo(span[i..]);
+                }
+
+                i += size;
             }
         });
-        return $"{Advice} PostgreSQL's context: {cleaned}";
+        return $"{advice} PostgreSQL's context: {cleaned}";
     }
 
     /// <summary>
@@ -239,7 +292,8 @@ internal sealed class Database : IAsyncDisposable
             {
                 SqlState: PostgresErrorCodes.UndefinedTable
                     or PostgresErrorCodes.UndefinedColumn
-                    or PostgresErrorCodes.UndefinedFunction,
+                    or PostgresErrorCodes.UndefinedFunction
+                    or PostgresErrorCodes.InvalidSchemaName,
                 Position: > 0,
             };
 
