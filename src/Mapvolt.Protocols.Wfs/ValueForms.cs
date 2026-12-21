@@ -171,7 +171,8 @@ internal static class ValueForms
 
     /// <summary>
     /// One JSON value of valid UTF-8 and at most <see cref="MaxJsonDepth"/> levels, with nothing else but white space
-    /// around it. The reader stops at the first level that is too deep, so no exception and no object come of it.
+    /// around it, and no number of more than <see cref="MaxDecimalDigits"/> digits before the point. The reader stops at
+    /// the first level that is too deep, so no exception and no object come of it.
     /// </summary>
     private static bool IsJson(ReadOnlySpan<byte> text)
     {
@@ -191,6 +192,10 @@ internal static class ValueForms
                 {
                     return false;
                 }
+                if (reader.TokenType == JsonTokenType.Number && DigitsBeforePoint(reader.ValueSpan) > MaxDecimalDigits)
+                {
+                    return false;
+                }
             }
         }
         catch (JsonException)
@@ -198,5 +203,13 @@ internal static class ValueForms
             return false;
         }
         return reader.BytesConsumed == text.Length;
+    }
+
+    /// <summary>The digits of a JSON number before its point or exponent, without its sign.</summary>
+    private static int DigitsBeforePoint(ReadOnlySpan<byte> number)
+    {
+        var start = number.Length > 0 && number[0] == (byte)'-' ? 1 : 0;
+        var end = number[start..].IndexOfAny((byte)'.', (byte)'e', (byte)'E');
+        return end < 0 ? number.Length - start : end;
     }
 }

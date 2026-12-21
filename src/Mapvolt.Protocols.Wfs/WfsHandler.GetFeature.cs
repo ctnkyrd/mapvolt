@@ -118,6 +118,12 @@ internal sealed partial class WfsHandler
         ReadOnlySpan<int> misfits
     )
     {
+        if (!ReferenceEquals(snapshots.Current, snapshot))
+        {
+            // A page of a configuration that was replaced while it ran: its counts would start the notes of the old
+            // configuration again and push those of the new one out.
+            return;
+        }
         for (var i = 0; i < misfits.Length; i++)
         {
             if (misfits[i] == 0)
