@@ -49,9 +49,30 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
         SET check_function_bodies = off;
         CREATE FUNCTION mood_of(int) RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'happy'::mood::text $$;
         CREATE FUNCTION mood_run(int) RETURNS text LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN 'happy'::mood::text; END $$;
+        CREATE FUNCTION by_rowtype(int) RETURNS text LANGUAGE plpgsql STABLE
+          AS $$ DECLARE r lookup%ROWTYPE; BEGIN RETURN 'x'; END $$;
+        CREATE FUNCTION by_column_type(int) RETURNS text LANGUAGE plpgsql STABLE
+          AS $$ DECLARE v lookup.name%TYPE; BEGIN RETURN 'x'; END $$;
+        CREATE FUNCTION by_declared_type(int) RETURNS text LANGUAGE plpgsql STABLE
+          AS $$ DECLARE v mood; BEGIN RETURN 'x'; END $$;
+        CREATE FUNCTION by_regclass(int) RETURNS text LANGUAGE plpgsql STABLE
+          AS $$ DECLARE n text := 'lookup'; BEGIN RETURN n::pg_catalog.regclass::pg_catalog.text; END $$;
+        CREATE FUNCTION geom_of(int, geometry) RETURNS geometry LANGUAGE plpgsql STABLE
+          AS $$ DECLARE r lookup%ROWTYPE; BEGIN RETURN $2; END $$;
+        CREATE FUNCTION in_missing_schema(int) RETURNS text LANGUAGE sql STABLE
+          AS $$ SELECT name FROM no_such_schema.lookup WHERE id = $1 $$;
+        CREATE FUNCTION type_in_missing_schema(int) RETURNS text LANGUAGE sql STABLE
+          AS $$ SELECT 'happy'::no_such_schema.mood::text $$;
         RESET check_function_bodies;
         CREATE VIEW moody AS SELECT p.id, p.geom, mood_of(p.id) AS mood FROM points p;
         CREATE VIEW moody_run AS SELECT p.id, p.geom, mood_run(p.id) AS mood FROM points p;
+        CREATE VIEW rowtyped AS SELECT p.id, p.geom, by_rowtype(p.id) AS label FROM points p;
+        CREATE VIEW column_typed AS SELECT p.id, p.geom, by_column_type(p.id) AS label FROM points p;
+        CREATE VIEW declared AS SELECT p.id, p.geom, by_declared_type(p.id) AS label FROM points p;
+        CREATE VIEW regclassed AS SELECT p.id, p.geom, by_regclass(p.id) AS label FROM points p;
+        CREATE VIEW rowtyped_geom AS SELECT p.id, geom_of(p.id, p.geom) AS geom FROM points p;
+        CREATE VIEW schema_gone AS SELECT p.id, p.geom, in_missing_schema(p.id) AS label FROM points p;
+        CREATE VIEW type_schema_gone AS SELECT p.id, p.geom, type_in_missing_schema(p.id) AS label FROM points p;
         DROP TABLE gone;
         """";
 
@@ -69,6 +90,20 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
         "The database does not find a name in a function that a table or view of this layer calls. Most likely the "
         + "name has no schema: Mapvolt reads with the search path pg_catalog. Write the schema of each name in that "
         + "function, or give the function its own search path: ALTER FUNCTION ... SET search_path = ...";
+
+    /// <summary>
+    /// The advice of the log for a name that the database does not find outside our statement, when PostgreSQL gives no
+    /// place in a function body: a name that PL/pgSQL resolves while it compiles a function, one that a function looks up
+    /// at run time, or a table on the remote server of a foreign table.
+    /// </summary>
+    internal const string OutsideLogText =
+        "The database does not find a table or type, and the error does not come from a query that Mapvolt wrote. It "
+        + "comes from something that a table or view of this layer uses, such as a function or a foreign table. "
+        + "PostgreSQL's context, at the end of this line, shows which. If it shows a command for a remote server, the "
+        + "remote table of a foreign table is missing or has changed: check it on the remote server. If it names a "
+        + "function, the name most likely has no schema: Mapvolt reads with the search path pg_catalog. Write the "
+        + "schema of each name in that function, or give the function its own search path: ALTER FUNCTION ... SET "
+        + "search_path = ...";
 
     /// <summary>The refusal of the inspection, with <c>{t}</c> as schema.name and <c>{q}</c> as SQL, both parts quoted.</summary>
     internal static string Refused(string layer, string table, string quoted) =>
@@ -268,6 +303,67 @@ public sealed class FunctionRefusalTests : IAsyncLifetime
             $"^{Regex.Escape(LogText)} PostgreSQL's context: PL/pgSQL function ({Schema}\\.)?mood_run\\(integer\\) line 1 at RETURN$",
             advice.Message
         );
+    }
+
+    /// <summary>
+    /// PL/pgSQL resolves the names of a DECLARE section when it compiles the function, at its first call, so the
+    /// inspection passes and the read is refused. For a table, a row type, a column type, and a name that the function
+    /// looks up at run time, PostgreSQL gives no place in the body. For a bare type it does.
+    /// </summary>
+    [Theory]
+    [InlineData("rowtyped", true, "compilation of PL/pgSQL function \"by_rowtype\" near line 1")]
+    [InlineData("column_typed", true, "compilation of PL/pgSQL function \"by_column_type\" near line 1")]
+    [InlineData("regclassed", true, $"PL/pgSQL function {Schema}.by_regclass(integer) line 1 at RETURN")]
+    [InlineData("declared", false, "compilation of PL/pgSQL function \"by_declared_type\" near line 1")]
+    public async Task A_name_that_a_plpgsql_function_resolves_without_schema_refuses_the_read_with_advice(
+        string view,
+        bool outside,
+        string context
+    )
+    {
+        await using var sources = ReaderDatabase.Sources(connection: Connection);
+        var source = sources.Get("city");
+        var layer = Layer($"{Schema}.{view}", "id");
+        var facts = await source.InspectAsync(layer, Ct);
+
+        var (_, error) = await ReadRefusedTests.RefusedAsync(source, Features.Page(layer, facts, ["label"]));
+
+        Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
+        Assert.Equal($"Source city, layer street: {ClientText}", error.Message);
+        Assert.Null(error.StaleLayer);
+        var advice = Assert.IsType<FunctionFailedException>(error.InnerException);
+        Assert.Equal($"{(outside ? OutsideLogText : LogText)} PostgreSQL's context: {context}", advice.Message);
+    }
+
+    /// <summary>The geometry is computed by such a function, and the column has no SRID, so the inspection reads rows.</summary>
+    [Fact]
+    public async Task A_geometry_from_a_plpgsql_function_with_a_name_without_schema_is_refused_at_the_inspection()
+    {
+        await using var sources = ReaderDatabase.Sources(connection: Connection);
+        var layer = Layers.Layer($"{Schema}.rowtyped_geom", key: ["id"]) with { Name = "street" };
+
+        var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
+            await sources.Get("city").InspectAsync(layer, Ct)
+        );
+
+        Assert.Equal(ErrorKind.InvalidParameter, error.Kind);
+        Assert.Equal(Refused("street", $"{Schema}.rowtyped_geom", $"\"{Schema}\".\"rowtyped_geom\""), error.Message);
+    }
+
+    /// <summary>A schema missing inside a function of the view, for a table or for a type, is not about PostGIS.</summary>
+    [Theory]
+    [InlineData("schema_gone", "42P01")]
+    [InlineData("type_schema_gone", "3F000")]
+    public async Task A_schema_missing_inside_a_function_does_not_blame_postgis(string view, string sqlState)
+    {
+        await using var sources = ReaderDatabase.Sources(connection: Connection);
+
+        var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
+            await sources.Get("city").InspectAsync(Layer($"{Schema}.{view}", "id"), Ct)
+        );
+
+        Assert.Equal(Refused("street", $"{Schema}.{view}", $"\"{Schema}\".\"{view}\""), error.Message);
+        Assert.Equal(sqlState, Cause(error).SqlState);
     }
 
     private static PostgresException Cause(Exception error)
