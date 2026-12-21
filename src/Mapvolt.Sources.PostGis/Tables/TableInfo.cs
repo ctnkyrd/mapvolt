@@ -41,16 +41,29 @@ internal sealed record ColumnInfo(
     AttributeType Attribute,
     string TypeName,
     bool NotNull,
-    GeometryType? Geometry
+    GeometryType? Geometry,
+    // The declared type is a domain. Class and type name are those of the type it is made of.
+    bool IsDomain = false,
+    // The type, after its domains, is an enum.
+    bool IsEnum = false
 )
 {
     /// <summary>Texts that differ can be equal in its collation. PostgreSQL has no LIKE for them.</summary>
     public bool IsNondeterministic { get; init; }
+
+    /// <summary>
+    /// The type, after its domains, is one of PostgreSQL's own in <c>pg_catalog</c>. Only such a column is cast to
+    /// text; any other is made text by the output function of its type. The inspection always sets it.
+    /// </summary>
+    public bool InCatalog { get; init; } = true;
 }
 
 /// <summary>The declared type of a geometry column. <c>Name</c> is upper case without Z and M.</summary>
 internal sealed record GeometryType(string Name, int Srid, bool MayHaveZOrM)
 {
+    /// <summary>The schema of the geometry type, which holds the PostGIS that this column uses. Empty until read.</summary>
+    public string Schema { get; init; } = "";
+
     /// <summary>The id of the CRS of the declared SRID, made once. Zero gives "EPSG:0", which nothing compares.</summary>
     public string CrsId { get; } = CrsIdOf(Srid);
 

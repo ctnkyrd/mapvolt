@@ -265,6 +265,18 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         return (typeKind == 'e' ? ColumnClass.TextByCast : ColumnClass.Other, AttributeType.Text);
     }
 
+    /// <summary>
+    /// The declared type of a geometry column, decoded from its type modifier. A modifier that this server cannot read
+    /// is refused. <paramref name="table"/> is schema.name, <paramref name="schema"/> that of the geometry type.
+    /// </summary>
+    internal static GeometryType Geometry(
+        LayerDefinition layer,
+        string table,
+        string column,
+        int typmod,
+        string schema
+    ) => throw new NotImplementedException();
+
     private static ColumnInfo ChooseGeometry(LayerDefinition layer, string table, ImmutableArray<ColumnInfo> columns)
     {
         var geometries = columns.Where(c => c.Class == ColumnClass.Geometry).ToArray();

@@ -99,6 +99,17 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         );
     }
 
+    /// <summary>
+    /// The warning about roles outside the trust boundary that may create objects in the schema that holds PostGIS, or
+    /// null when there is none. <paramref name="roles"/> is the list of the query, up to six names. Not written yet.
+    /// </summary>
+    internal static string? SchemaWritersWarning(
+        string layer,
+        string schema,
+        bool everyRole,
+        IReadOnlyList<string>? roles
+    ) => throw new NotImplementedException();
+
     private static void CheckColumns(LayerDefinition layer, TableInfo table)
     {
         foreach (var name in layer.Properties ?? [])
