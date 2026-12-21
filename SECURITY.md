@@ -17,5 +17,25 @@ you are named in the fix if you like.
   otherwise. Open other addresses only on a network you trust.
 - Access keys restrict layers to named clients (see the README). Mapvolt ends no TLS: where the network is not
   trusted, put a proxy with TLS in front, or keys travel readable.
-- Give the server a database role that can only read what it serves.
+- Give the server a database role that can only read what it serves, never a superuser. A published view can call
+  functions, and so can a row-level security policy on a table that a view reads. That code runs with the rights of
+  the server's role, so a role that can only read limits what it can do.
+- Some roles can make the server run their code, so you must trust them. They are the owners of the database; of the
+  schema that holds PostGIS and of PostGIS's own functions, operators and types; of every published table and view and
+  of the schema that holds it; and of everything that a published view or such a policy uses: tables, views,
+  functions, operators, types and casts. An owner of a type can add a cast, for example, that a view then runs. The
+  owner of a schema can rename a published table and put a view of their own under its name. The members of these
+  roles count too. So does any role that can make itself a member: a superuser, a role with ADMIN OPTION on one of
+  them, and, on PostgreSQL 15 and older, a role with CREATEROLE. In most installations these are you and your
+  colleagues. Give these rights only to people you trust. No other role can make the server run its code through the
+  queries that the server writes itself.
+- A role that may create objects in the schema that holds PostGIS can make a layer fail. It adds a function with the
+  name of a PostGIS function and one more argument that has a default. PostgreSQL then cannot choose between the two
+  and refuses the call. The server never runs the added function. Before PostgreSQL 15 every role could create objects
+  in the schema `public`, and a database upgraded from 14 or older keeps that right. In psql, `\dn+ public` shows who
+  may create objects there. To close it, run `REVOKE CREATE ON SCHEMA public FROM PUBLIC;` as the owner of the schema
+  or a superuser. Check first that no application creates tables in `public`: it would stop working. To undo it, run
+  `GRANT CREATE ON SCHEMA public TO PUBLIC;`. If PostGIS is in another schema, use that name. The server warns about
+  such roles when it inspects a layer. On a managed database service the warning may list the administrator role of
+  the service. That role is trusted, and the warning stays.
 - A password in the configuration document is refused. It belongs in an environment variable or a file.

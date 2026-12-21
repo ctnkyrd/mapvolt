@@ -223,7 +223,7 @@ public sealed class InspectTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task A_bare_name_is_found_in_the_search_path_and_strange_names_are_quoted()
+    public async Task A_name_with_its_schema_and_strange_names_are_quoted()
     {
         TestDatabase.ConnectionString();
         await ReaderDatabase.RunAsync(
@@ -234,7 +234,7 @@ public sealed class InspectTests(ITestOutputHelper output)
             """
         );
         var layer = Layers.Layer(
-            "\"Yol \"\"A\"\".B; DROP TABLE roads\"",
+            "reader_tests.\"Yol \"\"A\"\".B; DROP TABLE roads\"",
             filter: new Compare("x' OR 1=1 --", CompareOperator.Equal, "ğüşiöçİ';--")
         );
         await using var sources = ReaderDatabase.Sources(

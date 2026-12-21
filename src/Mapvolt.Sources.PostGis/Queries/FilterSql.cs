@@ -128,8 +128,13 @@ internal static partial class FilterSql
             );
         }
 
-        sql.Add(SqlName.Quote(column.Name))
-            .Add(like.MatchCase ? "::text LIKE " : "::text ILIKE ")
+        // ~~ and ~~* are LIKE and ILIKE, written with the schema of the operator.
+        sql.Add(
+                column.Class == ColumnClass.TextByCast
+                    ? MapQuery.AsText(column)
+                    : $"{SqlName.Quote(column.Name)}::pg_catalog.text"
+            )
+            .Add(like.MatchCase ? " OPERATOR(pg_catalog.~~) " : " OPERATOR(pg_catalog.~~*) ")
             .Value(ToText(column, like.Pattern, asked), NpgsqlDbType.Text);
     }
 
@@ -148,12 +153,12 @@ internal static partial class FilterSql
             .Add(
                 compare.Operator switch
                 {
-                    CompareOperator.Equal => " = ",
-                    CompareOperator.NotEqual => " <> ",
-                    CompareOperator.Greater => " > ",
-                    CompareOperator.GreaterOrEqual => " >= ",
-                    CompareOperator.Less => " < ",
-                    CompareOperator.LessOrEqual => " <= ",
+                    CompareOperator.Equal => " OPERATOR(pg_catalog.=) ",
+                    CompareOperator.NotEqual => " OPERATOR(pg_catalog.<>) ",
+                    CompareOperator.Greater => " OPERATOR(pg_catalog.>) ",
+                    CompareOperator.GreaterOrEqual => " OPERATOR(pg_catalog.>=) ",
+                    CompareOperator.Less => " OPERATOR(pg_catalog.<) ",
+                    CompareOperator.LessOrEqual => " OPERATOR(pg_catalog.<=) ",
                     _ => throw Wrong("the comparison is unknown"),
                 }
             )
@@ -163,11 +168,11 @@ internal static partial class FilterSql
     private static void AppendAnyOf(SqlText sql, AnyOf any, ColumnInfo column, bool asked)
     {
         var (type, values) = Convert(column, [.. any.Values], asked);
-        sql.Add(Left(column)).Add(" = ANY (").Value(values, NpgsqlDbType.Array | type).Add(")");
+        sql.Add(Left(column)).Add(" OPERATOR(pg_catalog.=) ANY (").Value(values, NpgsqlDbType.Array | type).Add(")");
     }
 
     private static string Left(ColumnInfo column) =>
-        SqlName.Quote(column.Name) + (column.Class == ColumnClass.TextByCast ? "::text" : "");
+        column.Class == ColumnClass.TextByCast ? MapQuery.AsText(column) : SqlName.Quote(column.Name);
 
     private static ColumnInfo Column(TableInfo table, string name, bool asked)
     {

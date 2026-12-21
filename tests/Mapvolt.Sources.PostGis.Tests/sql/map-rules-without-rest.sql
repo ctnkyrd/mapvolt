@@ -1,9 +1,9 @@
-SELECT ST_AsTWKB("geom", $1),
-       CASE WHEN ("lanes" >= $2 AND "lanes" < $3 AND "width" <> $4) THEN 0 WHEN "class" IS NULL THEN 1 END,
+SELECT "postgis".ST_AsTWKB("geom"::"postgis".geometry, $1, NULL::pg_catalog.int4, NULL::pg_catalog.int4, NULL::pg_catalog.bool, NULL::pg_catalog.bool),
+       CASE WHEN ("lanes" OPERATOR(pg_catalog.>=) $2 AND "lanes" OPERATOR(pg_catalog.<) $3 AND "width" OPERATOR(pg_catalog.<>) $4) THEN 0 WHEN "class" IS NULL THEN 1 END,
        "id"
 FROM "osm"."roads" AS t
-WHERE "geom" && ST_MakeEnvelope($5, $6, $7, $8)
-  AND (("lanes" >= $9 AND "lanes" < $10 AND "width" <> $11) OR "class" IS NULL)
+WHERE "geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($5, $6, $7, $8, 0)
+  AND (("lanes" OPERATOR(pg_catalog.>=) $9 AND "lanes" OPERATOR(pg_catalog.<) $10 AND "width" OPERATOR(pg_catalog.<>) $11) OR "class" IS NULL)
 
 -- $1 Integer: 1
 -- $2 Bigint: 2

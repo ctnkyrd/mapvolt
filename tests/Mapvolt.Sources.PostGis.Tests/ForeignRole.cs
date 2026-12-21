@@ -31,6 +31,7 @@ internal sealed class ForeignRole : IAsyncDisposable
             ALTER ROLE {Name} SET IntervalStyle = 'postgres_verbose';
             ALTER ROLE {Name} SET extra_float_digits = 0;
             ALTER ROLE {Name} SET TimeZone = '{timeZone}';
+            ALTER ROLE {Name} SET search_path = public, pg_catalog;
             GRANT USAGE ON SCHEMA reader_tests TO {Name};
             GRANT SELECT ON ALL TABLES IN SCHEMA reader_tests TO {Name};
             """

@@ -1,9 +1,9 @@
-SELECT ST_AsTWKB("geom", $1),
+SELECT "postgis".ST_AsTWKB("geom"::"postgis".geometry, $1, NULL::pg_catalog.int4, NULL::pg_catalog.int4, NULL::pg_catalog.bool, NULL::pg_catalog.bool),
        0,
        "id"
 FROM "osm"."roads" AS t
-WHERE "geom" && ST_MakeEnvelope($2, $3, $4, $5)
-  AND (("lanes" >= $6 AND "lanes" < $7 AND "width" <> $8) AND "built" <= $9 AND "state"::text = $10 AND "a ""b""" > $11 AND "lanes" = ANY ($12))
+WHERE "geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($2, $3, $4, $5, 0)
+  AND (("lanes" OPERATOR(pg_catalog.>=) $6 AND "lanes" OPERATOR(pg_catalog.<) $7 AND "width" OPERATOR(pg_catalog.<>) $8) AND "built" OPERATOR(pg_catalog.<=) $9 AND CASE WHEN "state" IS NULL THEN NULL ELSE pg_catalog.format('%s', "state") END OPERATOR(pg_catalog.=) $10 AND "a ""b""" OPERATOR(pg_catalog.>) $11 AND "lanes" OPERATOR(pg_catalog.=) ANY ($12))
 
 -- $1 Integer: 1
 -- $2 Double: 3225000

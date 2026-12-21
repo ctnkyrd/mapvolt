@@ -89,6 +89,15 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
             // Only once the table is known. Before that, the same code is about the connection or the catalogs.
             throw Catalog.RefuseUnreadable(layer, table, error);
         }
+        catch (PostgresException error)
+            when (table is not null
+                && Database.IsInFunction(error)
+                && (error.InternalPosition > 0 || table.Kind != TableKind.Foreign)
+            )
+        {
+            // A function of the view fails with the search path of the server. Any statement can show it first.
+            throw Catalog.RefuseFunction(layer, table, error);
+        }
     }
 
     public async IAsyncEnumerable<RawChunk> ReadAsync(

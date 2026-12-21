@@ -1,11 +1,11 @@
-SELECT ST_AsBinary("geom"),
+SELECT "postgis".ST_AsBinary("geom"::"postgis".geometry),
        0,
-       "id"::text,
-       "id"::text,
-       "class"::text,
-       "lanes"::text
+       "id"::pg_catalog.text,
+       "id"::pg_catalog.text,
+       "class"::pg_catalog.text,
+       "lanes"::pg_catalog.text
 FROM "osm"."roads" AS t
-WHERE ("geom" && ST_MakeEnvelope($1, $2, $3, $4, 3857) AND "geom" @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, 3857) AND ST_Intersects("geom", ST_Envelope(ST_MakeEnvelope($1, $2, $3, $4, 3857))))
+WHERE ("geom"::"postgis".geometry OPERATOR("postgis".&&) "postgis".ST_MakeEnvelope($1, $2, $3, $4, 3857) AND "geom"::"postgis".geometry OPERATOR("postgis".@) "postgis".ST_MakeEnvelope('-1e38'::pg_catalog.float8, '-1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, '1e38'::pg_catalog.float8, 3857) AND "postgis".ST_Intersects("geom"::"postgis".geometry, "postgis".ST_Envelope("postgis".ST_MakeEnvelope($1, $2, $3, $4, 3857))))
 ORDER BY t."id"
 LIMIT $5 OFFSET $6
 

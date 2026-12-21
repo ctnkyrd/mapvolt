@@ -436,7 +436,10 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
         var page = await host.GetAsync(GetFeature("labelled"));
 
         Assert.True(page.Status == 503, $"GetFeature after the table of the function was dropped: {page}");
-        Assert.Matches($"^{Regex.Escape(Changed("labelled"))} Request id: [^ ]+$", ExceptionText(page.Text));
+        const string Failed =
+            "Source city, layer labelled: a function that the table or view calls failed in the database. "
+            + "Ask the operator to check the log.";
+        Assert.Matches($"^{Regex.Escape(Failed)} Request id: [^ ]+$", ExceptionText(page.Text));
         var cause = Cause(Assert.Single(Lines(host, mark, Wfs, LogLevel.Warning)));
         Assert.Equal(("42P01", 0), (cause.SqlState, cause.Position));
         await AssertHealthAsync(host, """{"status":"degraded","sources":["city"]}""");

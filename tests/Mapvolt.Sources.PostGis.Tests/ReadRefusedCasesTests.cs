@@ -29,7 +29,13 @@ public sealed class ReadRefusedCasesTests
 
         Assert.Empty(chunks);
         Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
-        var postgres = Assert.IsType<PostgresException>(error.InnerException);
+        var inner = error.InnerException;
+        while (inner is not (PostgresException or null))
+        {
+            inner = inner.InnerException; // the error of PostgreSQL can be wrapped in advice for the log
+        }
+
+        var postgres = Assert.IsType<PostgresException>(inner);
         Assert.Equal((sqlState, 0), (postgres.SqlState, postgres.Position));
         Assert.Null(error.StaleLayer);
     }
@@ -102,29 +108,39 @@ public sealed class ReadRefusedCasesTests
     /// A foreign table of postgres_fdw that reads a table of this database through a second connection. The extension,
     /// its server, the user mapping and the foreign table live in a schema of their own, which is dropped at the end.
     /// </summary>
+    private static async Task CreateForeignAsync()
+    {
+        var builder = new NpgsqlConnectionStringBuilder(TestDatabase.ConnectionString());
+        await ReaderDatabase.RunAsync(
+            ForeignObjects
+                + $"""
+                CREATE SCHEMA refused_foreign;
+                CREATE EXTENSION postgres_fdw SCHEMA refused_foreign;
+                CREATE SERVER refused_loop FOREIGN DATA WRAPPER postgres_fdw
+                  OPTIONS (host '127.0.0.1', port '5432', dbname '{builder.Database}');
+                CREATE USER MAPPING FOR CURRENT_USER SERVER refused_loop OPTIONS (user '{builder.Username}');
+                CREATE TABLE reader_tests.refused_remote (id int PRIMARY KEY, geom geometry(Point, 4326), note text);
+                INSERT INTO reader_tests.refused_remote VALUES
+                  (1, 'SRID=4326;POINT(29 41)', 'a'), (2, 'SRID=4326;POINT(30 42)', 'b');
+                CREATE FOREIGN TABLE refused_foreign.remote (id int, geom geometry(Point, 4326), note text)
+                  SERVER refused_loop OPTIONS (schema_name 'reader_tests', table_name 'refused_remote');
+                """
+        );
+    }
+
+    /// <summary>
+    /// The read has a request filter on id, as a page of a client has. A missing table gives no place in our statement
+    /// and some context, so the log gets the advice for a name outside our statement. A missing column does not: the
+    /// error of PostgreSQL itself is inside.
+    /// </summary>
     [Theory]
     [InlineData("column", "42703")]
     [InlineData("table", "42P01")]
     public async Task A_remote_change_behind_a_foreign_table_is_not_stale(string what, string sqlState)
     {
-        var builder = new NpgsqlConnectionStringBuilder(TestDatabase.ConnectionString());
         try
         {
-            await ReaderDatabase.RunAsync(
-                ForeignObjects
-                    + $"""
-                    CREATE SCHEMA refused_foreign;
-                    CREATE EXTENSION postgres_fdw SCHEMA refused_foreign;
-                    CREATE SERVER refused_loop FOREIGN DATA WRAPPER postgres_fdw
-                      OPTIONS (host '127.0.0.1', port '5432', dbname '{builder.Database}');
-                    CREATE USER MAPPING FOR CURRENT_USER SERVER refused_loop OPTIONS (user '{builder.Username}');
-                    CREATE TABLE reader_tests.refused_remote (id int PRIMARY KEY, geom geometry(Point, 4326), note text);
-                    INSERT INTO reader_tests.refused_remote VALUES
-                      (1, 'SRID=4326;POINT(29 41)', 'a'), (2, 'SRID=4326;POINT(30 42)', 'b');
-                    CREATE FOREIGN TABLE refused_foreign.remote (id int, geom geometry(Point, 4326), note text)
-                      SERVER refused_loop OPTIONS (schema_name 'reader_tests', table_name 'refused_remote');
-                    """
-            );
+            await CreateForeignAsync();
             await using var sources = ReaderDatabase.Sources();
             var source = sources.Get("city");
             var layer = Layer("remote", "refused_foreign.remote");
@@ -137,7 +153,57 @@ public sealed class ReadRefusedCasesTests
                     : "DROP TABLE reader_tests.refused_remote"
             );
 
-            await AssertNotStaleAsync(source, Page(layer, facts), sqlState);
+            var page = Features.Page(layer, facts, ["note"], filter: new Compare("id", CompareOperator.Equal, 424242));
+            await AssertNotStaleAsync(source, page, sqlState);
+            var (_, error) = await RefusedAsync(source, page);
+            if (what == "column")
+            {
+                Assert.IsType<PostgresException>(error.InnerException);
+            }
+            else
+            {
+                var postgres = (PostgresException)error.InnerException!.GetBaseException();
+                Assert.True(
+                    error.InnerException is FunctionFailedException,
+                    $"SqlState={postgres.SqlState} Position={postgres.Position} "
+                        + $"InternalPosition={postgres.InternalPosition} InternalQuery=[{postgres.InternalQuery}] "
+                        + $"Where=[{postgres.Where}]"
+                );
+                var advice = (FunctionFailedException)error.InnerException;
+                Assert.StartsWith(
+                    "The database does not find a table or type, and the error does not come from a query that "
+                        + "Mapvolt wrote.",
+                    advice.Message,
+                    StringComparison.Ordinal
+                );
+            }
+        }
+        finally
+        {
+            await ReaderDatabase.RunAsync(ForeignObjects);
+        }
+    }
+
+    /// <summary>
+    /// Without an extent the inspection reads rows of the foreign table, and so reaches the remote server. A remote
+    /// table that is gone makes the source unavailable for the layer. It is not a function that fails.
+    /// </summary>
+    [Fact]
+    public async Task An_inspection_of_a_foreign_table_whose_remote_table_is_gone_is_not_a_function_refusal()
+    {
+        try
+        {
+            await CreateForeignAsync();
+            await ReaderDatabase.RunAsync("DROP TABLE reader_tests.refused_remote");
+            await using var sources = ReaderDatabase.Sources();
+
+            var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
+                await sources.Get("city").InspectAsync(Layers.Layer("refused_foreign.remote", key: ["id"]), Ct)
+            );
+
+            Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
+            Assert.DoesNotContain("calls a function that fails", error.Message, StringComparison.Ordinal);
+            Assert.Equal("42P01", Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
         }
         finally
         {

@@ -20,7 +20,7 @@ public sealed class FeatureSqlTests
     {
         ColumnInfo Column(string name, ColumnClass columnClass, AttributeType attribute, string type) =>
             new(name, columnClass, attribute, type, true, null);
-        var type = new GeometryType(geometry, srid, mayHaveZ);
+        var type = new GeometryType(geometry, srid, mayHaveZ) { Schema = "postgis" };
         var geom = new ColumnInfo("geom", ColumnClass.Geometry, AttributeType.Bytes, "geometry", false, type);
         ImmutableArray<ColumnInfo> columns =
         [
@@ -31,7 +31,10 @@ public sealed class FeatureSqlTests
             Column("length", ColumnClass.Double, AttributeType.Double, "float8"),
             Column("cost", ColumnClass.Decimal, AttributeType.Decimal, "numeric"),
             Column("tunnel", ColumnClass.Boolean, AttributeType.Boolean, "bool"),
-            Column("state", ColumnClass.TextByCast, AttributeType.Text, "road_state"),
+            Column("state", ColumnClass.TextByCast, AttributeType.Text, "road_state") with
+            {
+                InCatalog = false,
+            },
             Column("built", ColumnClass.Date, AttributeType.Date, "date"),
             Column("opens", ColumnClass.Time, AttributeType.Time, "time"),
             Column("counted", ColumnClass.Timestamp, AttributeType.LocalDateTime, "timestamp"),
@@ -150,7 +153,11 @@ public sealed class FeatureSqlTests
             RowFilter Nested(int levels) =>
                 Enumerable.Range(0, levels).Aggregate(Is("lanes", 2L), (RowFilter f, int _) => around(f));
 
-            Assert.Contains("\"lanes\" = $1", Sql(QueryPurpose.Count, asked: Nested(32)), StringComparison.Ordinal);
+            Assert.Contains(
+                "\"lanes\" OPERATOR(pg_catalog.=) $1",
+                Sql(QueryPurpose.Count, asked: Nested(32)),
+                StringComparison.Ordinal
+            );
             AssertRefused(() => Sql(QueryPurpose.Count, asked: Nested(33)));
             AssertRefused(() => Sql(QueryPurpose.Count, asked: Nested(100_000)));
         }

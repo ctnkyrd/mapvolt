@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Mapvolt.Core;
 using Npgsql;
 
@@ -9,14 +10,18 @@ internal sealed class Database : IAsyncDisposable
 {
     private const string GssKey = "GSS Encryption Mode";
 
+    /// <summary>The longest line of PostgreSQL's context that goes into the log.</summary>
+    private const int ContextLength = 200;
+
     /// <summary>
     /// The names of the start options that do not hold. <c>$1</c> is the deadline in ms as text. <c>jit</c> and
-    /// <c>random_page_cost</c> are left out: they change speed, never a limit or a value.
+    /// <c>random_page_cost</c> are left out: they change speed, never a limit or a value. The search path is compared
+    /// whole; of the others only the first part counts.
     /// </summary>
     internal const string SettingsCheck = """
-        SELECT string_agg(s.name, ', ' ORDER BY s.name) FROM pg_settings s
-        JOIN (VALUES ('statement_timeout', $1), ('default_transaction_read_only', 'on'), ('DateStyle', 'ISO'), ('IntervalStyle', 'iso_8601'), ('extra_float_digits', '1')) AS w (name, value) ON w.name = s.name
-        WHERE split_part(s.setting, ',', 1) <> w.value
+        SELECT pg_catalog.string_agg(s.name, ', ' ORDER BY s.name) FROM pg_catalog.pg_settings s
+        JOIN (VALUES ('statement_timeout', $1), ('default_transaction_read_only', 'on'), ('DateStyle', 'ISO'), ('IntervalStyle', 'iso_8601'), ('extra_float_digits', '1'), ('search_path', 'pg_catalog,pg_temp')) AS w (name, value) ON w.name OPERATOR(pg_catalog.=) s.name
+        WHERE CASE WHEN w.name OPERATOR(pg_catalog.=) 'search_path' THEN s.setting ELSE pg_catalog.split_part(s.setting, ',', 1) END OPERATOR(pg_catalog.<>) w.value
         """;
 
     private readonly NpgsqlDataSource _connections;
@@ -75,6 +80,9 @@ internal sealed class Database : IAsyncDisposable
             // also wins over PGCLIENTENCODING.
             ClientEncoding = "UTF8",
             Encoding = "UTF8",
+            // A search path of the text would win over the start option. The reset between leases undoes a SET.
+            SearchPath = null,
+            NoResetOnClose = false,
         };
         if (!builder.Keys.Cast<string>().Contains(GssKey, StringComparer.OrdinalIgnoreCase))
         {
@@ -127,7 +135,9 @@ internal sealed class Database : IAsyncDisposable
     )
     {
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
-        var text = error is not PostgresException postgres
+        var postgres = error as PostgresException;
+        var inFunction = postgres is not null && IsInFunction(postgres);
+        var text = postgres is null
             ? $"{where}: the database does not answer. Try again later."
             : postgres.SqlState switch
             {
@@ -137,16 +147,23 @@ internal sealed class Database : IAsyncDisposable
                 ),
                 // PgBouncer with its default settings refuses the start options.
                 PostgresErrorCodes.ProtocolViolation => Pooler(where),
+                // Every statement names the schema of PostGIS, so a right missing there refuses the read as well.
                 PostgresErrorCodes.InsufficientPrivilege =>
-                    $"{where}: the database does not let this server read the table. Ask the operator to grant SELECT.",
+                    $"{where}: the database does not let this server read the table. Ask the operator to grant SELECT "
+                        + "on it, USAGE on its schema and USAGE on the schema that holds PostGIS.",
                 PostgresErrorCodes.ProgramLimitExceeded => $"{where}: a row is larger than PostgreSQL can send, which "
                     + $"is about 1 GB. {AdviceForSize(purpose)}",
+                _ when inFunction =>
+                    $"{where}: a function that the table or view calls failed in the database. Ask the operator to "
+                        + "check the log.",
                 // A function can only be missing at a read when a column has another type now.
                 PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
                 PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
-                PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.UndefinedObject =>
-                    $"{where}: the functions of PostGIS were not found. Ask the operator to install PostGIS and to "
-                        + "put its schema into the search path of the database user.",
+                PostgresErrorCodes.UndefinedFunction => PostGisMissing(where),
+                PostgresErrorCodes.UndefinedObject when postgres.Position > 0 => PostGisMissing(where),
+                PostgresErrorCodes.InvalidSchemaName when purpose is null && postgres.Position > 0 => PostGisMissing(
+                    where
+                ),
                 PostgresErrorCodes.InvalidPassword
                 or PostgresErrorCodes.InvalidAuthorizationSpecification
                 or PostgresErrorCodes.InvalidCatalogName
@@ -157,16 +174,112 @@ internal sealed class Database : IAsyncDisposable
                     $"{where}: the database does not accept the connection. Try again later, or ask the operator.",
                 _ => $"{where}: the database reported an error. The operator finds it in the log.",
             };
-        var kind = (error as PostgresException)?.SqlState switch
+        var kind = postgres?.SqlState switch
         {
             PostgresErrorCodes.QueryCanceled => ErrorKind.Busy,
             PostgresErrorCodes.ProgramLimitExceeded => ErrorKind.LimitReached,
             _ => ErrorKind.SourceUnavailable,
         };
-        return new MapvoltException(kind, text, error)
+        var cause = inFunction ? new FunctionFailedException(FunctionAdvice(postgres!), postgres!) : error;
+        return new MapvoltException(kind, text, cause)
         {
             StaleLayer = layerIsKnown && purpose is not null && NamesStale(error) ? layer : null,
         };
+    }
+
+    /// <summary>
+    /// A name that the database does not find inside a function that our statement called: no place in our statement,
+    /// one in the body. Behind a foreign table both are 0 and the context holds the remote command. For 42P01 and
+    /// 42704 that error is not told apart from a function that PL/pgSQL could not compile. The name may be a table, a
+    /// column, a function or a type. A name that PL/pgSQL resolves when it compiles a function has no place in the
+    /// body: it counts if the error has a line of context.
+    /// </summary>
+    internal static bool IsInFunction(PostgresException error) =>
+        error
+            is {
+                SqlState: PostgresErrorCodes.UndefinedTable
+                    or PostgresErrorCodes.UndefinedColumn
+                    or PostgresErrorCodes.UndefinedObject
+                    or PostgresErrorCodes.UndefinedFunction
+                    or PostgresErrorCodes.InvalidSchemaName,
+                Position: 0,
+                InternalPosition: > 0,
+            }
+        || error
+            is {
+                SqlState: PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedObject,
+                Position: 0,
+                InternalPosition: 0,
+            }
+            && ContextLines(error).Length > 0;
+
+    /// <summary>The lines of PostgreSQL's context that are not blank.</summary>
+    private static string[] ContextLines(PostgresException error) =>
+        (error.Where ?? "")
+            .Split(["\r\n", "\r", "\n"], StringSplitOptions.None)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToArray();
+
+    /// <summary>
+    /// The advice for the log, with the last line of PostgreSQL's context: the outermost frame, the function that our
+    /// statement called. Inner frames can quote a body, which can hold a secret, so they are left out.
+    /// </summary>
+    private static string FunctionAdvice(PostgresException error)
+    {
+        const string InBody =
+            "The database does not find a name in a function that a table or view of this layer calls. Most likely the "
+            + "name has no schema: Mapvolt reads with the search path pg_catalog. Write the schema of each name in that "
+            + "function, or give the function its own search path: ALTER FUNCTION ... SET search_path = ...";
+        const string Outside =
+            "The database does not find a table or type, and the error does not come from a query that Mapvolt wrote. It "
+            + "comes from something that a table or view of this layer uses, such as a function or a foreign table. "
+            + "PostgreSQL's context, at the end of this line, shows which. If it shows a command for a remote server, the "
+            + "remote table of a foreign table is missing or has changed: check it on the remote server. If it names a "
+            + "function, the name most likely has no schema: Mapvolt reads with the search path pg_catalog. Write the "
+            + "schema of each name in that function, or give the function its own search path: ALTER FUNCTION ... SET "
+            + "search_path = ...";
+        var advice = error.InternalPosition > 0 ? InBody : Outside;
+        var lines = ContextLines(error);
+        // Without a place in a function body, the error can come from a foreign table. With more than one line, a
+        // later line can come from a text value in the command that a foreign table sent to its remote server, so
+        // only a single line is shown.
+        if (lines.Length == 0 || (error.InternalPosition == 0 && lines.Length > 1))
+        {
+            return advice;
+        }
+
+        var line = lines[^1];
+        // A pair of surrogates stays whole, so the cut drops a pair that crosses the limit.
+        var length = Math.Min(line.Length, ContextLength);
+        length -= length < line.Length && char.IsHighSurrogate(line[length - 1]) ? 1 : 0;
+        // A viewer of the log can show a line break, or reorder the text, for these characters: control characters,
+        // NEL included, line and paragraph separators and format characters. Each UTF-16 code unit of one becomes
+        // a space, so the length stays.
+        var cleaned = string.Create(length, line, static (span, text) =>
+        {
+            var i = 0;
+            foreach (var rune in text.AsSpan(0, span.Length).EnumerateRunes())
+            {
+                var size = rune.Utf16SequenceLength;
+                if (
+                    Rune.GetUnicodeCategory(rune)
+                    is UnicodeCategory.Control
+                        or UnicodeCategory.LineSeparator
+                        or UnicodeCategory.ParagraphSeparator
+                        or UnicodeCategory.Format
+                )
+                {
+                    span.Slice(i, size).Fill(' ');
+                }
+                else
+                {
+                    text.AsSpan(i, size).CopyTo(span[i..]);
+                }
+
+                i += size;
+            }
+        });
+        return $"{advice} PostgreSQL's context: {cleaned}";
     }
 
     /// <summary>
@@ -179,7 +292,8 @@ internal sealed class Database : IAsyncDisposable
             {
                 SqlState: PostgresErrorCodes.UndefinedTable
                     or PostgresErrorCodes.UndefinedColumn
-                    or PostgresErrorCodes.UndefinedFunction,
+                    or PostgresErrorCodes.UndefinedFunction
+                    or PostgresErrorCodes.InvalidSchemaName,
                 Position: > 0,
             };
 
@@ -199,6 +313,10 @@ internal sealed class Database : IAsyncDisposable
     /// </summary>
     public MapvoltException TableChanged(string layer, Exception? cause) =>
         new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause) { StaleLayer = layer };
+
+    private static string PostGisMissing(string where) =>
+        $"{where}: the functions of PostGIS were not found in the schema of the geometry type of the table. Check that "
+        + "PostGIS is installed completely and up to date there (for an extension: ALTER EXTENSION postgis UPDATE).";
 
     private static string Pooler(string where) =>
         $"{where}: the database did not accept the settings of this server, such as its time limit. This happens "
@@ -265,13 +383,14 @@ internal sealed class Database : IAsyncDisposable
         };
 
     /// <summary>
-    /// The last three fix the text of dates, intervals and numbers, which a user or a database can change. The time zone
-    /// is not ours: a view like "valid today" depends on it, so our SQL names UTC where it needs it.
+    /// Three fix the text of dates, intervals and numbers, which a user or a database can change. The time zone is not
+    /// ours: a view like "valid today" depends on it, so our SQL names UTC where it needs it. The search path comes last,
+    /// so that it wins over one in the operator's options: every statement names the schema of each object it uses.
     /// </summary>
     private static string StartOptions(SourceDefinition definition, PostGisLimits limits) =>
         string.Create(
             CultureInfo.InvariantCulture,
-            $"-c random_page_cost={definition.RandomPageCost} -c statement_timeout={(long)limits.Deadline.TotalMilliseconds} -c default_transaction_read_only=on -c jit=off -c DateStyle=ISO -c IntervalStyle=iso_8601 -c extra_float_digits=1"
+            $"-c random_page_cost={definition.RandomPageCost} -c statement_timeout={(long)limits.Deadline.TotalMilliseconds} -c default_transaction_read_only=on -c jit=off -c DateStyle=ISO -c IntervalStyle=iso_8601 -c extra_float_digits=1 -c search_path=pg_catalog,pg_temp"
         );
 
     private static MapvoltException Wrong(SourceDefinition definition, string what)

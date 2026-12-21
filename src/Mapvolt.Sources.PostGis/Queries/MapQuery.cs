@@ -68,17 +68,21 @@ internal sealed record MapQuery(
 
         var facts = query.Layer.Facts;
         var digits = transfer == GeometryEncoding.Twkb ? Digits(query.Tolerance, facts.Crs.AreaOfUse) : null;
+        var ps = PostGis(table.GeometryColumn);
         var sql = new SqlText();
         sql.Add("SELECT ");
         if (digits is { } number)
         {
-            sql.Add("ST_AsTWKB(");
+            // All six arguments, so that no function of the same name with fewer can be chosen instead.
+            sql.Add(ps).Add(".ST_AsTWKB(");
             AppendGeometry(sql, table.GeometryColumn, query.Tolerance, facts.Crs);
-            sql.Add(", ").Value(number, NpgsqlDbType.Integer).Add(")");
+            sql.Add(", ")
+                .Value(number, NpgsqlDbType.Integer)
+                .Add(", NULL::pg_catalog.int4, NULL::pg_catalog.int4, NULL::pg_catalog.bool, NULL::pg_catalog.bool)");
         }
         else
         {
-            sql.Add("ST_AsBinary(");
+            sql.Add(ps).Add(".ST_AsBinary(");
             AppendGeometry(sql, table.GeometryColumn, query.Tolerance, facts.Crs);
             sql.Add(")");
         }
@@ -174,6 +178,19 @@ internal sealed record MapQuery(
     }
 
     /// <summary>
+    /// The quoted schema of the geometry type, which holds the PostGIS of this column. Every call of PostGIS names it,
+    /// so that no function of the same name elsewhere in the search path runs.
+    /// </summary>
+    public static string PostGis(ColumnInfo geometry) => SqlName.Quote(geometry.Geometry!.Schema);
+
+    /// <summary>
+    /// The column as the geometry type itself. A domain over it could have functions and operators of its own that
+    /// would match better than those of PostGIS.
+    /// </summary>
+    public static string Geometry(ColumnInfo geometry) =>
+        $"{SqlName.Quote(geometry.Name)}::{PostGis(geometry)}.geometry";
+
+    /// <summary>
     /// The column itself if its type allows nothing else. Otherwise curves are made straight, collections are
     /// sorted by kind, and surfaces give NULL: one of them would make ST_AsTWKB fail the whole query. A collection that
     /// would lose a part, which is a triangle or a TIN, counts as a surface.
@@ -181,9 +198,10 @@ internal sealed record MapQuery(
     public static void AppendGeometry(SqlText sql, ColumnInfo column, double tolerance, Crs crs)
     {
         var type = column.Geometry!;
-        var name = SqlName.Quote(column.Name);
+        var ps = PostGis(column);
+        var name = Geometry(column);
         // First of all: ST_CollectionExtract gives its empty results without Z, and ST_Collect refuses the mixture.
-        var flat = type.MayHaveZOrM ? $"ST_Force2D({name})" : name;
+        var flat = type.MayHaveZOrM ? $"{ps}.ST_Force2D({name})" : name;
         if (type.IsSimple)
         {
             sql.Add(flat);
@@ -195,22 +213,36 @@ internal sealed record MapQuery(
                 tolerance > 0 ? tolerance
                 : crs.IsGeographic ? 1e-8
                 : 1e-3;
-            var straight = $"ST_CurveToLine({flat}, {sql.Parameter(deviation, NpgsqlDbType.Double)}, 1, 1)";
+            var straight = $"{ps}.ST_CurveToLine({flat}, {sql.Parameter(deviation, NpgsqlDbType.Double)}, 1, 1)";
+            // OPERATOR forms share one precedence, so the sum has its parentheses.
             sql.Add(
-                $"""
-                CASE WHEN ST_GeometryType({name}) IN ('ST_Point', 'ST_LineString', 'ST_Polygon', 'ST_MultiPoint', 'ST_MultiLineString', 'ST_MultiPolygon')
-                                 THEN {flat}
-                                 WHEN ST_GeometryType({name}) IN ('ST_CircularString', 'ST_CompoundCurve', 'ST_CurvePolygon', 'ST_MultiCurve', 'ST_MultiSurface')
-                                 THEN {straight}
-                                 WHEN ST_GeometryType({name}) = 'ST_GeometryCollection'
-                                  AND ST_NPoints({straight}) = ST_NPoints(ST_CollectionExtract({straight}, 1)) + ST_NPoints(ST_CollectionExtract({straight}, 2)) + ST_NPoints(ST_CollectionExtract({straight}, 3))
-                                 THEN ST_Collect(ARRAY[
-                                   ST_CollectionExtract({straight}, 1),
-                                   ST_CollectionExtract({straight}, 2),
-                                   ST_CollectionExtract({straight}, 3)]) END
+                $$"""
+                CASE WHEN {{ps}}.ST_GeometryType({{name}}) OPERATOR(pg_catalog.=) ANY ('{ST_Point,ST_LineString,ST_Polygon,ST_MultiPoint,ST_MultiLineString,ST_MultiPolygon}'::pg_catalog.text[])
+                                 THEN {{flat}}
+                                 WHEN {{ps}}.ST_GeometryType({{name}}) OPERATOR(pg_catalog.=) ANY ('{ST_CircularString,ST_CompoundCurve,ST_CurvePolygon,ST_MultiCurve,ST_MultiSurface}'::pg_catalog.text[])
+                                 THEN {{straight}}
+                                 WHEN {{ps}}.ST_GeometryType({{name}}) OPERATOR(pg_catalog.=) 'ST_GeometryCollection'
+                                  AND {{ps}}.ST_NPoints({{straight}}) OPERATOR(pg_catalog.=) (({{ps}}.ST_NPoints({{ps}}.ST_CollectionExtract({{straight}}, 1)) OPERATOR(pg_catalog.+) {{ps}}.ST_NPoints({{ps}}.ST_CollectionExtract({{straight}}, 2))) OPERATOR(pg_catalog.+) {{ps}}.ST_NPoints({{ps}}.ST_CollectionExtract({{straight}}, 3)))
+                                 THEN {{ps}}.ST_Collect(ARRAY[
+                                   {{ps}}.ST_CollectionExtract({{straight}}, 1),
+                                   {{ps}}.ST_CollectionExtract({{straight}}, 2),
+                                   {{ps}}.ST_CollectionExtract({{straight}}, 3)]) END
                 """
             );
         }
+    }
+
+    /// <summary>
+    /// The value of a column as text. A cast to text could run a function of the owner of the type, so only a type of
+    /// PostgreSQL's own is cast. Any other is written by the output function of its type. format gives '' for NULL, so
+    /// NULL is kept apart, also for NOT.
+    /// </summary>
+    public static string AsText(ColumnInfo column)
+    {
+        var name = SqlName.Quote(column.Name);
+        return column.InCatalog
+            ? $"{name}::pg_catalog.text"
+            : $"CASE WHEN {name} IS NULL THEN NULL ELSE pg_catalog.format('%s', {name}) END";
     }
 
     private static void AppendRule(
@@ -264,21 +296,20 @@ internal sealed record MapQuery(
         sql.Add(",\n       ");
         if (facts.Key is [var only] && table.Find(only) is { } column)
         {
-            sql.Add(SqlName.Quote(only));
-            if (column.Class == ColumnClass.Integer)
-            {
-                return SortKey.Integer;
-            }
-
-            if (column.Class != ColumnClass.Text)
-            {
-                sql.Add("::text");
-            }
-
-            return SortKey.Text;
+            sql.Add(
+                column.Class is ColumnClass.Integer or ColumnClass.Text ? SqlName.Quote(only)
+                // The output function of enums, called with no cast and no format, which cost much on large maps. It
+                // takes no domain, so a domain over an enum keeps the form of every other type. Both are strict, so
+                // NULL stays NULL.
+                : column is { IsEnum: true, IsDomain: false }
+                    ? $"pg_catalog.textin(pg_catalog.enum_out({SqlName.Quote(only)}))"
+                : AsText(column)
+            );
+            return column.Class == ColumnClass.Integer ? SortKey.Integer : SortKey.Text;
         }
 
-        sql.Add("ROW(").Add(string.Join(", ", facts.Key.Select(SqlName.Quote))).Add(")::text");
+        // The text of a record comes from the output functions of its parts, so no cast of a part runs.
+        sql.Add("ROW(").Add(string.Join(", ", facts.Key.Select(SqlName.Quote))).Add(")::pg_catalog.text");
         return SortKey.Text;
     }
 
@@ -297,14 +328,13 @@ internal sealed record MapQuery(
         }
 
         var isMap = query.Purpose == QueryPurpose.Map;
-        var geometry = SqlName.Quote(table.GeometryColumn.Name);
         if (isMap && query.Box is { } picture)
         {
-            AppendBox(Next(), geometry, picture);
+            AppendBox(Next(), table.GeometryColumn, picture);
         }
         else if (isMap)
         {
-            Next().Add(geometry).Add(" IS NOT NULL");
+            Next().Add(SqlName.Quote(table.GeometryColumn.Name)).Add(" IS NOT NULL");
         }
 
         foreach (var (filter, asked) in new[] { (query.Layer.Definition.Filter, false), (query.Filter, true) })
@@ -363,17 +393,23 @@ internal sealed record MapQuery(
             );
         }
 
-        var geometry = SqlName.Quote(table.GeometryColumn.Name);
+        var ps = PostGis(table.GeometryColumn);
+        var geometry = Geometry(table.GeometryColumn);
+        // Never negative: the inspection refuses an SRID outside 0 to 999999.
         var srid = table.GeometryColumn.Geometry!.Srid.ToString(CultureInfo.InvariantCulture);
         string x1 = sql.Parameter(box.MinX, NpgsqlDbType.Double),
             y1 = sql.Parameter(box.MinY, NpgsqlDbType.Double),
             x2 = sql.Parameter(box.MaxX, NpgsqlDbType.Double),
             y2 = sql.Parameter(box.MaxY, NpgsqlDbType.Double);
-        var envelope = $"ST_MakeEnvelope({x1}, {y1}, {x2}, {y2}, {srid})";
-        var shape = srid == "0" ? $"ST_SetSRID({geometry}, 0)" : geometry;
+        var envelope = $"{ps}.ST_MakeEnvelope({x1}, {y1}, {x2}, {y2}, {srid})";
+        var shape = srid == "0" ? $"{ps}.ST_SetSRID({geometry}, 0)" : geometry;
+        // A minus in front of a number would be an operator of the search path, so the numbers are typed texts.
+        const string far = "'1e38'::pg_catalog.float8";
+        const string near = "'-1e38'::pg_catalog.float8";
         sql.Add(
-            $"({geometry} && {envelope} AND {geometry} @ ST_MakeEnvelope(-1e38, -1e38, 1e38, 1e38, {srid}) "
-                + $"AND ST_Intersects({shape}, ST_Envelope({envelope})))"
+            $"({geometry} OPERATOR({ps}.&&) {envelope} AND {geometry} OPERATOR({ps}.@) "
+                + $"{ps}.ST_MakeEnvelope({near}, {near}, {far}, {far}, {srid}) "
+                + $"AND {ps}.ST_Intersects({shape}, {ps}.ST_Envelope({envelope})))"
         );
     }
 
@@ -394,9 +430,10 @@ internal sealed record MapQuery(
         }
     }
 
-    private static void AppendBox(SqlText sql, string geometry, Box box) =>
-        sql.Add(geometry)
-            .Add(" && ST_MakeEnvelope(")
+    /// <summary>The SRID 0 of the box is the one of the shorter form: &amp;&amp; does not look at it.</summary>
+    private static void AppendBox(SqlText sql, ColumnInfo geometry, Box box) =>
+        sql.Add(Geometry(geometry))
+            .Add($" OPERATOR({PostGis(geometry)}.&&) {PostGis(geometry)}.ST_MakeEnvelope(")
             .Value(box.MinX, NpgsqlDbType.Double)
             .Add(", ")
             .Value(box.MinY, NpgsqlDbType.Double)
@@ -404,7 +441,7 @@ internal sealed record MapQuery(
             .Value(box.MaxX, NpgsqlDbType.Double)
             .Add(", ")
             .Value(box.MaxY, NpgsqlDbType.Double)
-            .Add(")");
+            .Add(", 0)");
 
     /// <summary>No rule takes everything: a row without a rule is not drawn and not read.</summary>
     private static void AppendAnyRule(

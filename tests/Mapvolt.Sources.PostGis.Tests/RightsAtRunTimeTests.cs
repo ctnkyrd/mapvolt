@@ -14,7 +14,8 @@ namespace Mapvolt.Sources.PostGis.Tests;
 public sealed class RightsAtRunTimeTests : IAsyncLifetime
 {
     private const string Text =
-        "Source city, layer harbour: the database does not let this server read the table. Ask the operator to grant SELECT.";
+        "Source city, layer harbour: the database does not let this server read the table. Ask the operator to grant "
+        + "SELECT on it, USAGE on its schema and USAGE on the schema that holds PostGIS.";
 
     public ValueTask InitializeAsync() => RightsSchema.CreateAsync();
 
