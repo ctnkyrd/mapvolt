@@ -125,6 +125,9 @@ node scripts/run.mjs --only browsers      # same as: npx playwright test
 node scripts/run.mjs --only owslib
 ```
 
+The tests log in as `postgres` because they create and drop tables. A server that others use must not: see
+[SECURITY.md](../../SECURITY.md).
+
 Without `MAPVOLT_HOST_DLL` the server is started with `dotnet run --project src/Mapvolt.Host`. Set
 `MAPVOLT_ARTIFACTS` to give it its own `--artifacts-path`, or build once and set `MAPVOLT_HOST_DLL` to the built
 `mapvolt.dll`. Set `CLIENTS_NODE_MODULES` if the packages are installed elsewhere.
