@@ -173,6 +173,9 @@ internal sealed class Database : IAsyncDisposable
     /// A name in our own statement that the database does not know. Position 0 is an error inside a function, a view
     /// or a foreign server, and no inspection repairs that.
     /// </summary>
+    /// <summary>A name that the database does not find inside a function that our statement called.</summary>
+    internal static bool IsInFunction(PostgresException error) => throw new NotImplementedException();
+
     private static bool NamesStale(Exception error) =>
         error
             is PostgresException

@@ -95,6 +95,24 @@ internal static class CatalogSql
         FROM (SELECT ST_EstimatedExtent($1, $2, $3) AS e) s
         """;
 
+    /// <summary>
+    /// $1 the schema of the geometry type. Whether every role may create objects in it, and up to six roles outside the
+    /// trust boundary that may. Not written yet.
+    /// </summary>
+    public const string SchemaWriters = "";
+
+    /// <summary>
+    /// The commands of the one batch that runs <c>ST_EstimatedExtent</c> with the schema of PostGIS in its search path,
+    /// in its own transaction. $1 schema, $2 table, $3 column. Not written yet.
+    /// </summary>
+    public static ImmutableArray<string> EstimatedExtentBatch(TableInfo table) => throw new NotImplementedException();
+
+    /// <summary>
+    /// Plans the columns that the layer reads, and names the schema of PostGIS once. It reads no row. Not written yet.
+    /// </summary>
+    public static string PlanColumns(TableInfo table, IReadOnlyList<string> columns) =>
+        throw new NotImplementedException();
+
     public static string EstimateRows(TableInfo table) => $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {table.QuotedName}";
 
     /// <summary>Plans the order of a page, which fails if the type of a column has none. It reads no row.</summary>
