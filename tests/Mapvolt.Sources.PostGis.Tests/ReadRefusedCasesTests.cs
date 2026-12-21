@@ -29,7 +29,13 @@ public sealed class ReadRefusedCasesTests
 
         Assert.Empty(chunks);
         Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
-        var postgres = Assert.IsType<PostgresException>(error.InnerException);
+        var inner = error.InnerException;
+        while (inner is not (PostgresException or null))
+        {
+            inner = inner.InnerException; // the error of PostgreSQL can be wrapped in advice for the log
+        }
+
+        var postgres = Assert.IsType<PostgresException>(inner);
         Assert.Equal((sqlState, 0), (postgres.SqlState, postgres.Position));
         Assert.Null(error.StaleLayer);
     }

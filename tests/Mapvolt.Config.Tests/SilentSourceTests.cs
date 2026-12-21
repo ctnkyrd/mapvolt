@@ -343,7 +343,8 @@ public sealed class SilentSourceTests
     {
         // Only the source knows what to do about its silence, so its text must come through.
         const string grant =
-            "Source city, layer lakes: the database does not let this server read the table. Ask the operator to grant SELECT.";
+            "Source city, layer lakes: the database does not let this server read the table. Ask the operator to grant "
+            + "SELECT on it, USAGE on its schema and USAGE on the schema that holds PostGIS.";
         var world = Without(ErrorKind.SourceUnavailable, "city");
         world.Message = _ => grant;
         var known = await Running(Head + Layer("lakes"));

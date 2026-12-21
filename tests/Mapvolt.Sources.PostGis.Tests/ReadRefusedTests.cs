@@ -468,9 +468,14 @@ public sealed class ReadRefusedTests : IAsyncLifetime
         var (chunks, error) = await RefusedAsync(source, Page(layer, facts));
         Assert.Empty(chunks);
         Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
-        Assert.Equal(Changed("labelled"), error.Message);
-        var postgres = Assert.IsType<PostgresException>(error.InnerException);
-        Assert.Equal(("42P01", 0), (postgres.SqlState, postgres.Position));
+        Assert.Equal(
+            "Source city, layer labelled: a function that the table or view calls failed in the database. "
+                + "Ask the operator to check the log.",
+            error.Message
+        );
+        var advice = Assert.IsAssignableFrom<System.Data.Common.DbException>(error.InnerException);
+        var postgres = Assert.IsType<PostgresException>(advice.InnerException);
+        Assert.Equal(("42P01", "42P01", 0), (advice.SqlState, postgres.SqlState, postgres.Position));
         Assert.Null(error.StaleLayer);
         AssertSameFacts(facts, await source.InspectAsync(layer, Ct));
     }
