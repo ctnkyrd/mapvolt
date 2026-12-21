@@ -26,6 +26,7 @@ internal sealed class FakeSnapshots : ISnapshotProvider
 internal sealed class LogLines : ILoggerProvider
 {
     private readonly List<(string Category, LogLevel Level, string Text)> _lines = [];
+    private readonly List<LogEntry> _entries = [];
 
     public (string Category, LogLevel Level, string Text)[] Lines
     {
@@ -34,6 +35,18 @@ internal sealed class LogLines : ILoggerProvider
             lock (_lines)
             {
                 return [.. _lines];
+            }
+        }
+    }
+
+    /// <summary>Each line with the named values of its message, in the order they came.</summary>
+    public LogEntry[] Entries
+    {
+        get
+        {
+            lock (_lines)
+            {
+                return [.. _entries];
             }
         }
     }
@@ -50,6 +63,7 @@ internal sealed class LogLines : ILoggerProvider
         {
             _lines.Clear();
             _lines.TrimExcess();
+            _entries.Clear();
         }
     }
 
@@ -74,8 +88,29 @@ internal sealed class LogLines : ILoggerProvider
         {
             lock (owner._lines)
             {
-                owner._lines.Add((category, logLevel, $"{formatter(state, exception)} {exception}"));
+                var text = $"{formatter(state, exception)} {exception}";
+                owner._lines.Add((category, logLevel, text));
+                KeyValuePair<string, object?>[] fields = state is IEnumerable<KeyValuePair<string, object?>> pairs
+                    ? [.. pairs]
+                    : [];
+                owner._entries.Add(new LogEntry(category, logLevel, text, fields));
             }
         }
     }
+}
+
+/// <summary>A line of the log and the named values of its message, such as {Layer}.</summary>
+internal sealed record LogEntry(
+    string Category,
+    LogLevel Level,
+    string Text,
+    IReadOnlyList<KeyValuePair<string, object?>> Fields
+)
+{
+    /// <summary>The value of a name, whatever its case, as text. Null: the message has no such name.</summary>
+    public string? Field(string name) =>
+        Fields
+            .Where(field => string.Equals(field.Key, name, StringComparison.OrdinalIgnoreCase))
+            .Select(field => Convert.ToString(field.Value, System.Globalization.CultureInfo.InvariantCulture))
+            .FirstOrDefault();
 }
