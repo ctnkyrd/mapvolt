@@ -234,4 +234,34 @@ public sealed class BorrowedTypeNameTests : IAsyncLifetime
         Assert.Equal("a abcd", await asked.IdsAsync());
         Assert.Equal("abcd", await asked.IdsAsync(new Compare("id", CompareOperator.Equal, "abcd")));
     }
+
+    /// <summary>
+    /// citext is made text like an enum, but its type is no enum, so a map key of citext keeps the format form. The
+    /// output function of enums would refuse it.
+    /// </summary>
+    [Fact]
+    public async Task A_map_whose_key_is_citext_keeps_the_text_form_and_reads()
+    {
+        var layer = Layers.Layer(Table, key: ["rc"]);
+        await using var sources = ReaderDatabase.Sources();
+        var facts = await sources.Get("city").InspectAsync(layer, TestContext.Current.CancellationToken);
+        Tables.TableInfo table;
+        await using (var normal = await RawConnection.OpenAsync(null))
+        {
+            table = await new Tables.Catalog(normal, TestContext.Current.CancellationToken).FindTableAsync(layer);
+        }
+
+        var sql = Queries
+            .MapQuery.Build(Layers.Query(layer, facts, Layers.Everything), table, GeometryEncoding.Twkb)!
+            .Sql;
+        var map = await Layers.ReadAsync(layer, box: Layers.Everything);
+
+        Assert.Contains(
+            "CASE WHEN \"rc\" IS NULL THEN NULL ELSE pg_catalog.format('%s', \"rc\") END",
+            sql,
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain("enum_out", sql, StringComparison.Ordinal);
+        Assert.Equal((1, 0), (map.Rows, map.Skipped));
+    }
 }
