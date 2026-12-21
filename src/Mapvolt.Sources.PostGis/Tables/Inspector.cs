@@ -27,6 +27,19 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         // columns are checked after it. EXPLAIN only plans, it reads no row.
         var planned = await catalog.EstimateRowsAsync(table).ConfigureAwait(false);
         CheckRights(layer, table, key, unreadable);
+
+        // Planning shows a function of a view that fails with the search path of the server, and a missing right on the
+        // schema of PostGIS, which every statement names. A column that may not be read has its own text above.
+        await catalog
+            .PlanColumnsAsync(
+                table,
+                [
+                    .. ReadColumns(layer, table, key)
+                        .Where(c => c.Name != table.GeometryColumn.Name && !unreadable.Contains(c.Name))
+                        .Select(c => c.Name),
+                ]
+            )
+            .ConfigureAwait(false);
         var forWfs = layer.Services.HasFlag(LayerServices.Wfs);
         if (forWfs && !key.IsEmpty && !await catalog.HasOrderAsync(table, key).ConfigureAwait(false))
         {
@@ -78,6 +91,13 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             }
         }
 
+        var postGis = table.GeometryColumn.Geometry.Schema;
+        var (everyRole, roles) = await catalog.SchemaWritersAsync(postGis).ConfigureAwait(false);
+        if (SchemaWritersWarning(layer.Name, postGis, everyRole, roles) is { } writers)
+        {
+            warnings.Add(writers);
+        }
+
         // Nothing may be asked after this: the connection can be closed.
         var extent = layer.Extent ?? await FindExtentAsync(catalog, table, crs, rows, warnings).ConfigureAwait(false);
         return new LayerFacts(
@@ -101,14 +121,63 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 
     /// <summary>
     /// The warning about roles outside the trust boundary that may create objects in the schema that holds PostGIS, or
-    /// null when there is none. <paramref name="roles"/> is the list of the query, up to six names. Not written yet.
+    /// null when there is none. <paramref name="roles"/> is the list of the query, up to six names: a sixth only says
+    /// that there are more. The schema is written as SQL, so that the command can be pasted.
     /// </summary>
     internal static string? SchemaWritersWarning(
         string layer,
         string schema,
         bool everyRole,
         IReadOnlyList<string>? roles
-    ) => throw new NotImplementedException();
+    )
+    {
+        const int Shown = 5;
+        var quoted = SqlName.Quote(schema);
+        if (everyRole)
+        {
+            return $"Layer {layer}: every role may create objects in schema {quoted}, which holds PostGIS. One of them "
+                + "could add a function there that stops this layer. Check first that no application creates objects "
+                + $"in this schema. Then run REVOKE CREATE ON SCHEMA {quoted} FROM PUBLIC;";
+        }
+
+        switch (roles)
+        {
+            case null or []:
+                return null;
+            case [var role]:
+                return $"Layer {layer}: the role {role} may create objects in schema {quoted}, which holds PostGIS. "
+                    + "It could add a function there that stops this layer. If you do not trust it, run REVOKE CREATE "
+                    + $"ON SCHEMA {quoted} FROM {SqlName.Quote(role)};";
+            default:
+                var named = string.Join(", ", roles.Take(Shown)) + (roles.Count > Shown ? " and others" : "");
+                return $"Layer {layer}: the roles {named} may create objects in schema {quoted}, which holds PostGIS. "
+                    + "Each of them could add a function there that stops this layer. If you do not trust one of them, "
+                    + $"run REVOKE CREATE ON SCHEMA {quoted} FROM that role.";
+        }
+    }
+
+    /// <summary>The columns that the layer reads: the geometry, the key, those of conditions, and those it publishes.</summary>
+    private static IEnumerable<ColumnInfo> ReadColumns(
+        LayerDefinition layer,
+        TableInfo table,
+        ImmutableArray<string> key
+    )
+    {
+        var named = new HashSet<string>(
+            key.Concat(ColumnsOf(layer.Filter))
+                .Concat(
+                    (layer.StyleConditions.IsDefault ? [] : layer.StyleConditions).SelectMany(c =>
+                        ColumnsOf(c.Condition)
+                    )
+                )
+                .Concat(layer.Properties ?? []),
+            StringComparer.Ordinal
+        );
+        return table.Columns.Where(c =>
+            named.Contains(c.Name)
+            || (layer.Properties is null && c.Class is not (ColumnClass.Geometry or ColumnClass.Geography))
+        );
+    }
 
     private static void CheckColumns(LayerDefinition layer, TableInfo table)
     {
@@ -333,12 +402,18 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
     {
         // PostGIS takes the estimate from a GiST index if the table has one. The index of a partitioned table has no
         // file, so the statement can fail, and the driver closes the connection after it. There the estimate is last.
-        var found =
-            table.Kind == TableKind.Partitioned
-                ? await ExactAsync(catalog, table, rows).ConfigureAwait(false)
-                    ?? await EstimateOfPartitionedAsync(catalog, table, crs).ConfigureAwait(false)
-                : await EstimateAsync(catalog, table, crs).ConfigureAwait(false)
-                    ?? await ExactAsync(catalog, table, rows).ConfigureAwait(false);
+        // After an estimate that failed, nothing is asked.
+        Box? found;
+        if (table.Kind == TableKind.Partitioned)
+        {
+            found = await ExactAsync(catalog, table, rows).ConfigureAwait(false)
+                ?? (await EstimateAsync(catalog, table, crs).ConfigureAwait(false)).Box;
+        }
+        else
+        {
+            var (estimate, failed) = await EstimateAsync(catalog, table, crs).ConfigureAwait(false);
+            found = estimate ?? (failed ? null : await ExactAsync(catalog, table, rows).ConfigureAwait(false));
+        }
 
         if (found is { } box && IsFinite(box))
         {
@@ -352,10 +427,13 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         return null;
     }
 
-    /// <summary>Null for a table with too many rows, without geometries, or too slow to read.</summary>
+    /// <summary>
+    /// Null for a table with too many rows, without geometries, or too slow to read, and once an error closed the
+    /// connection.
+    /// </summary>
     private async Task<Box?> ExactAsync(Catalog catalog, TableInfo table, long rows)
     {
-        if (rows < 0 || rows > limits.ExactExtentRows)
+        if (rows < 0 || rows > limits.ExactExtentRows || !catalog.IsOpen)
         {
             return null;
         }
@@ -371,22 +449,26 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
     }
 
-    /// <summary>Null without statistics.</summary>
-    private static async Task<Box?> EstimateAsync(Catalog catalog, TableInfo table, Crs crs) =>
-        table.Kind is not (TableKind.View or TableKind.Foreign) && table.CountedRows >= 0
-            ? Widen(await catalog.EstimatedExtentAsync(table).ConfigureAwait(false), crs.AreaOfUse)
-            : null;
-
-    /// <summary>Null also if PostGIS looked for the file of the parent's index. Then the connection is closed.</summary>
-    private static async Task<Box?> EstimateOfPartitionedAsync(Catalog catalog, TableInfo table, Crs crs)
+    /// <summary>
+    /// Null without statistics, and for a column whose type is a domain over geometry: PostGIS 3.7 refuses it with
+    /// XX000. Failed: PostGIS raised an error, such as for the missing file of a partitioned table's index. The driver
+    /// closes the connection after such an error, so nothing more can be asked.
+    /// </summary>
+    private static async Task<(Box? Box, bool Failed)> EstimateAsync(Catalog catalog, TableInfo table, Crs crs)
     {
+        if (table.Kind is TableKind.View or TableKind.Foreign || table.CountedRows < 0 || table.GeometryColumn.IsDomain)
+        {
+            return (null, false);
+        }
+
         try
         {
-            return await EstimateAsync(catalog, table, crs).ConfigureAwait(false);
+            return (Widen(await catalog.EstimatedExtentAsync(table).ConfigureAwait(false), crs.AreaOfUse), false);
         }
-        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedFile)
+        catch (PostgresException error)
+            when (error.SqlState is PostgresErrorCodes.UndefinedFile or PostgresErrorCodes.InternalError)
         {
-            return null;
+            return (null, true);
         }
     }
 
