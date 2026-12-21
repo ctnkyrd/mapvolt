@@ -1,7 +1,10 @@
 using System.Buffers;
+using System.Collections.Immutable;
+using System.Globalization;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Protocols.Wfs;
 
@@ -54,7 +57,7 @@ internal sealed partial class WfsHandler
                 await SendAsync(context, type, [hits.WrittenMemory]);
                 return;
             }
-            IFeatureWriter writer = request.IsJson ? new GeoJsonWriter(layout) : new GmlWriter(layout);
+            IPageWriter writer = request.IsJson ? new GeoJsonWriter(layout) : new GmlWriter(layout);
             var page = new FeatureRequest(
                 layer,
                 box,
@@ -65,6 +68,8 @@ internal sealed partial class WfsHandler
                 request.Crs.Crs
             );
             using var answer = await features.ReadAsync(page, writer, limits, ct);
+            // Before the check below: a page that was written and then refused did hold such values.
+            ReportMisfits(snapshot, layer, layout.Columns, writer.Misfits);
             if (request.IsJson && !request.HasPaging && answer.More)
             {
                 throw new WfsException(
@@ -104,6 +109,56 @@ internal sealed partial class WfsHandler
                 );
         }
     }
+
+    /// <summary>One Warning for a layer and column at the 1st, 10th, 100th page and so on. Never a value.</summary>
+    private void ReportMisfits(
+        Snapshot snapshot,
+        CompiledLayer layer,
+        ImmutableArray<AttributeColumn> columns,
+        ReadOnlySpan<int> misfits
+    )
+    {
+        for (var i = 0; i < misfits.Length; i++)
+        {
+            if (misfits[i] == 0)
+            {
+                continue;
+            }
+            var (pages, values, isDue) = _misfits.Get(snapshot).Add(layer.Definition.Name, columns[i].Name, misfits[i]);
+            if (isDue)
+            {
+                ValuesDidNotFit(
+                    layer.Definition.Name,
+                    columns[i].Name,
+                    ValueForms.NameOf(columns[i].Type),
+                    Counted(values, "value"),
+                    Counted(pages, "page"),
+                    ValueForms.MaxDecimalDigits.ToString("N0", CultureInfo.InvariantCulture)
+                );
+            }
+        }
+    }
+
+    /// <summary>"1 value", "3 values".</summary>
+    private static string Counted(long number, string noun) =>
+        $"{number.ToString("N0", CultureInfo.InvariantCulture)} {noun}{(number == 1 ? "" : "s")}";
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "Layer {Layer}, column {Column}: {Values} in {Pages} since the configuration was loaded do not fit the type "
+            + "{Type}, which the last inspection found. Clients got null (GeoJSON) or no element (GML) in their "
+            + "place, or text for a JSON value that is not valid. If the type of the column changed, restart the "
+            + "server to inspect the layer again. A numeric value with more than {Digits} digits before the point "
+            + "never fits."
+    )]
+    private partial void ValuesDidNotFit(
+        string layer,
+        string column,
+        string type,
+        string values,
+        string pages,
+        string digits
+    );
 
     /// <summary>
     /// The box of BBOX, and each box of the filter, in the units of the table. Nothing left of BBOX: the filter
