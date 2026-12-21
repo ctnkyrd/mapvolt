@@ -11,7 +11,7 @@ namespace Mapvolt.Sources.PostGis.Tests;
 /// </summary>
 public sealed class PoolerCheckTests
 {
-    private const string Lost = "default_transaction_read_only, IntervalStyle, statement_timeout";
+    private const string Lost = "default_transaction_read_only, IntervalStyle, search_path, statement_timeout";
 
     private static readonly SourceDefinition _city = new("city", "env:CITY_DB", GeometryEncoding.Twkb, 1.1);
 
