@@ -31,7 +31,7 @@ internal static class FeatureSql
         }
 
         var sql = new SqlText();
-        sql.Add("SELECT ST_AsBinary(");
+        sql.Add("SELECT ").Add(MapQuery.PostGis(table.GeometryColumn)).Add(".ST_AsBinary(");
         MapQuery.AppendGeometry(sql, table.GeometryColumn, tolerance: 0, query.Layer.Facts.Crs);
         sql.Add("),\n       ");
         // Where the geometry of a row with a shape can be NULL, the row says so itself: see AppendGeometry.
@@ -58,7 +58,7 @@ internal static class FeatureSql
     public static MapQuery Count(LayerQuery query, TableInfo table)
     {
         var sql = new SqlText();
-        sql.Add("SELECT count(*)::text\n").Add(table.From(query.Layer.Facts.Key));
+        sql.Add("SELECT pg_catalog.count(*)::pg_catalog.text\n").Add(table.From(query.Layer.Facts.Key));
         MapQuery.AppendConditions(sql, query, table);
         return Build(sql, columns: 1, hasGeometry: false);
     }
@@ -74,16 +74,18 @@ internal static class FeatureSql
     private static string Text(ColumnInfo column)
     {
         var name = SqlName.Quote(column.Name);
+        // The untyped texts take the type of the column, through an operator of pg_catalog.
+        var from = $"CASE WHEN pg_catalog.isfinite({name}) AND {name} OPERATOR(pg_catalog.>=)";
         return column.Attribute switch
         {
-            AttributeType.Date => $"CASE WHEN isfinite({name}) AND {name} >= '0001-01-01' THEN {name}::text END",
+            AttributeType.Date => $"{from} '0001-01-01' THEN {name}::pg_catalog.text END",
             AttributeType.LocalDateTime =>
-                $"CASE WHEN isfinite({name}) AND {name} >= '0001-01-01' THEN replace({name}::text, ' ', 'T') END",
+                $"{from} '0001-01-01' THEN pg_catalog.replace({name}::pg_catalog.text, ' ', 'T') END",
             AttributeType.Instant =>
-                $"CASE WHEN isfinite({name}) AND {name} >= '0001-01-01 00:00:00+00' THEN replace({KeyText(column)}, ' ', 'T') || 'Z' END",
+                $"{from} '0001-01-01 00:00:00+00' THEN pg_catalog.replace({KeyText(column)}, ' ', 'T') OPERATOR(pg_catalog.||) 'Z' END",
             // PostgreSQL breaks the line after 76 characters.
-            AttributeType.Bytes => $"translate(encode({name}, 'base64'), E'\\n', '')",
-            _ => $"{name}::text",
+            AttributeType.Bytes => $"pg_catalog.translate(pg_catalog.encode({name}, 'base64'), E'\\n', '')",
+            _ => MapQuery.AsText(column),
         };
     }
 
@@ -91,7 +93,9 @@ internal static class FeatureSql
     private static string KeyText(ColumnInfo column)
     {
         var name = SqlName.Quote(column.Name);
-        return column.Attribute == AttributeType.Instant ? $"({name} AT TIME ZONE 'UTC')::text" : $"{name}::text";
+        return column.Attribute == AttributeType.Instant
+            ? $"({name} AT TIME ZONE 'UTC')::pg_catalog.text"
+            : MapQuery.AsText(column);
     }
 
     private static ColumnInfo Find(LayerQuery query, TableInfo table, string name) =>
