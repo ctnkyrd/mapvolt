@@ -151,12 +151,12 @@ public static partial class SnapshotCompiler
         LayerFacts? Rejected = null
     );
 
-    /// <summary>The only coordinate system the MVP offers, and so the only one a map can be drawn in.</summary>
-    private const string OfferedCrs = "EPSG:3857";
+    /// <summary>The systems a map can be drawn in, in the order of the Capabilities. The first one is the default.</summary>
+    public static ImmutableArray<string> OfferedCrs { get; } = ["EPSG:3857", "EPSG:4326", "CRS:84"];
 
     /// <summary>
-    /// The entries of <c>server.crs</c> that are offered. Every other entry is a warning, not an error: the MVP draws
-    /// EPSG:3857 only, and the example of section 1.1 must still load.
+    /// The entries of <c>server.crs</c> that are offered. They are offered without the entry as well, so it changes
+    /// nothing. Every other entry is a warning, not an error: the example of section 1.1 must still load.
     /// </summary>
     private static ImmutableArray<string> CheckCrs(DocumentModel model, ErrorList warnings)
     {
@@ -164,7 +164,7 @@ public static partial class SnapshotCompiler
         for (var i = 0; i < model.Server.Crs.Length; i++)
         {
             var id = model.Server.Crs[i];
-            if (id == OfferedCrs)
+            if (OfferedCrs.Contains(id))
             {
                 offered.Add(id);
                 continue;
@@ -174,7 +174,7 @@ public static partial class SnapshotCompiler
             warnings.Add(
                 model.CrsPositions[i],
                 $"server.crs[{i}]",
-                $"server.crs: {id} is not offered. This version draws maps in EPSG:3857 only."
+                $"server.crs: {id} is not offered. This version draws maps in EPSG:3857, EPSG:4326 and CRS:84."
             );
         }
 

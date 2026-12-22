@@ -190,7 +190,7 @@ public static class MapvoltHost
                     0,
                     document.Digest,
                     document.Server,
-                    [projection.Resolve("EPSG:3857")],
+                    [.. SnapshotCompiler.OfferedCrs.Select(projection.Resolve)],
                     [],
                     FrozenDictionary<string, CompiledLayer>.Empty
                 )

@@ -28,7 +28,7 @@ information from [OpenStreetMap](https://www.openstreetmap.org/copyright), made 
 Early development. The [releases](https://github.com/ctnkyrd/mapvolt/releases) are previews, and nothing here is
 ready for production. The first version is small on purpose. What works today:
 
-- WMS 1.3.0 and 1.1.1: GetCapabilities and GetMap as PNG, in EPSG:3857
+- WMS 1.3.0 and 1.1.1: GetCapabilities and GetMap as PNG, in EPSG:3857, EPSG:4326 and, with 1.3.0, CRS:84
 - WFS 2.0.0: GetCapabilities, DescribeFeatureType and GetFeature, by GET, as GML 3.2 and GeoJSON, in pages,
   with `BBOX` and `FILTER`
 - tables and views of PostGIS in EPSG:3857 or EPSG:4326, read only
