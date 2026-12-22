@@ -306,6 +306,9 @@ internal sealed class FakeProjection : IProjection
     /// <summary>Runs before each call for a page.</summary>
     public Action<ICpuSlot>? OnTransform { get; set; }
 
+    /// <summary>Runs before each call for a map, with the system of the table.</summary>
+    public Action<Crs>? OnPixels { get; set; }
+
     /// <summary>The vertices that fail, in the numbers they come in.</summary>
     public Func<double, double, bool>? HasNoPlace { get; set; }
 
@@ -351,7 +354,11 @@ internal sealed class FakeProjection : IProjection
         MapView view,
         float thinning,
         IMemoryLease memory
-    ) => new Pixels(batch, view, from.Id == Metres.Id ? 1 : 100_000, memory);
+    )
+    {
+        OnPixels?.Invoke(from);
+        return new Pixels(batch, view, from.Id == Metres.Id ? 1 : 100_000, memory);
+    }
 
     private sealed class Pixels : PixelBatch
     {
