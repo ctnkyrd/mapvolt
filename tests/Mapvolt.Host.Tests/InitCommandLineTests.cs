@@ -33,6 +33,9 @@ public sealed class InitCommandLineTests
         "--output needs a value, for example --output mapvolt.yaml. Add the value after --output.";
     private const string NoCommand = "This command is not known. Run mapvolt --help to see the commands.";
 
+    private const string HiddenOption =
+        "This option is not known. It is not shown, because it may hold a password. Run mapvolt --help to see the options.";
+
     private const string Help = """
         Usage: mapvolt [serve] [--config <file>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
@@ -87,6 +90,8 @@ public sealed class InitCommandLineTests
     [InlineData(Listen, "--listen|hunter2|init|--source|env:A")]
     [InlineData(DataDir, "init|--source|env:A|--data-dir|hunter2")]
     [InlineData(DataDir, "init|--data-dir=hunter2")]
+    [InlineData(DataDir, "--data-dir|hunter2|init|--source|env:A")]
+    [InlineData(DataDir, "--data-dir=hunter2|init")]
     [InlineData(Unknown, "init|hunter2")]
     [InlineData(Unknown, "init|Host=db;Password=hunter2")]
     [InlineData(Unknown, "init|-Password=hunter2")]
@@ -100,11 +105,49 @@ public sealed class InitCommandLineTests
     [InlineData(SourceValue, "init|--source")]
     [InlineData(SchemaValue, "init|--source|env:A|--schema")]
     [InlineData(OutputValue, "init|--source|env:A|--output")]
+    [InlineData(SchemaValue, "init|--source|env:A|--schema|")]
+    [InlineData(SchemaValue, "init|--schema=|--source|env:A")]
+    [InlineData(OutputValue, "init|--source|env:A|--output|")]
+    [InlineData(OutputValue, "init|--output=|--source|env:A")]
     [InlineData(NoCommand, "hunter2")]
     [InlineData(NoCommand, "Host=db;Password=hunter2")]
     [InlineData(NoCommand, "Init|--source|env:A")]
     public Task A_wrong_use_says_what_to_write_and_repeats_nothing(string text, string args) =>
         RefusesAsync(text, args.Split('|'));
+
+    /// <summary>Without <c>init</c>. The name is shown only if it looks like one of ours, and never what follows it.</summary>
+    [Theory]
+    [InlineData("--frobnicate", "--frobnicate")]
+    [InlineData("--password", "--password=hunter2")]
+    [InlineData("--password", "--password|hunter2")]
+    [InlineData("--password", "--password=hunter2\nmapvolt: b")]
+    [InlineData("--max-old-space", "serve|--max-old-space=Password=hunter2")]
+    [InlineData("--data-dir", "--data-dir=hunter2")]
+    [InlineData("--data-dir", "health|--data-dir|hunter2")]
+    [InlineData(null, "-Password=hunter2")]
+    [InlineData(null, "-password")]
+    [InlineData(null, "serve|-Phunter2")]
+    [InlineData(null, "--Password=hunter2")]
+    [InlineData(null, "--passworD")]
+    [InlineData(null, "--hunter2")]
+    [InlineData(null, "--hunter2=x")]
+    [InlineData(null, "--pass_word=x")]
+    [InlineData(null, "--pass.word=x")]
+    [InlineData(null, "--pass--word=x")]
+    [InlineData(null, "--password-=x")]
+    [InlineData(null, "---password=x")]
+    [InlineData(null, "--parolası=x")]
+    [InlineData(null, "--password\n")] // a dollar sign in a pattern accepts this one
+    [InlineData(null, "--pass\nmapvolt: b=x")]
+    [InlineData(null, "--pass\u200bword=x")]
+    [InlineData(null, "--=hunter2")]
+    [InlineData(null, "--")]
+    [InlineData(null, "-")]
+    public Task An_unknown_option_is_shown_only_if_it_can_hold_no_value(string? shown, string args) =>
+        RefusesAsync(
+            shown is null ? HiddenOption : $"The option '{shown}' is not known. Run mapvolt --help to see the options.",
+            args.Split('|')
+        );
 
     [Theory]
     [InlineData("Host=db;Username=u;Password=hunter2")]
