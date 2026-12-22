@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Mapvolt.Core;
 using static Mapvolt.Protocols.Wfs.Tests.Samples;
 using static Mapvolt.Protocols.Wfs.Tests.SchemaRules;
@@ -114,6 +115,8 @@ public sealed class CrsChoiceTests
                 "CRS:84" => GeometryPages.Crs84,
                 _ => throw new InvalidOperationException($"Asked for {id}."),
             };
+
+        public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) => throw new NotSupportedException();
 
         public PixelBatch ToPixels(ICpuSlot s, GeometryBatch b, Crs f, MapView v, float t, IMemoryLease m) =>
             throw new NotSupportedException();

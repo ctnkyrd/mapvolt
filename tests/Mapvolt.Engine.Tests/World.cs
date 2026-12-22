@@ -311,6 +311,8 @@ internal sealed class FakeProjection : IProjection
 
     public Crs Resolve(string id) => id == Metres.Id ? Metres : Degrees;
 
+    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) => throw new NotSupportedException();
+
     public int Transform(ICpuSlot slot, Crs from, Crs to, Span<double> xy)
     {
         Assert.NotNull(slot);

@@ -34,6 +34,8 @@ internal sealed class FakeProjection : IProjection
             _ => throw new InvalidOperationException($"The WMS asked the projection for '{id}'."),
         };
 
+    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) => throw new NotSupportedException();
+
     public Box? TransformBounds(ICpuSlot slot, Crs from, Crs to, Box box)
     {
         _ = slot.State(() => new State(this));
