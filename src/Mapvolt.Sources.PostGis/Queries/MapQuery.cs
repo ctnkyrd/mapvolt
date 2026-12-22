@@ -67,7 +67,8 @@ internal sealed record MapQuery(
         }
 
         var facts = query.Layer.Facts;
-        var digits = transfer == GeometryEncoding.Twkb ? Digits(query.Tolerance, facts.Crs.AreaOfUse) : null;
+        var digits =
+            transfer == GeometryEncoding.Twkb ? Digits(query.Tolerance, Reach(facts.Crs.AreaOfUse, query.Box)) : null;
         var ps = PostGis(table.GeometryColumn);
         var sql = new SqlText();
         sql.Add("SELECT ");
@@ -108,7 +109,8 @@ internal sealed record MapQuery(
 
     /// <summary>
     /// Decimals for which rounding moves a coordinate by at most the tolerance: half a unit of the last digit.
-    /// Null: more digits than TWKB has, so the request reads WKB.
+    /// Null: more digits than TWKB has, so the request reads WKB. A vertex beyond the box can move by up to 6e-8 of its
+    /// coordinate more.
     /// </summary>
     public static int? Digits(double tolerance, Box area)
     {
@@ -147,6 +149,17 @@ internal sealed record MapQuery(
         );
         return half + (farthest * Math.Abs(((float)Math.Pow(10, digits) * Math.Pow(10, -digits)) - 1));
     }
+
+    /// <summary>Data can lie beyond the area of use of its system, and a map then asks for it there: the box around both.</summary>
+    private static Box Reach(Box area, Box? asked) =>
+        asked is { } box
+            ? new Box(
+                Math.Min(area.MinX, box.MinX),
+                Math.Min(area.MinY, box.MinY),
+                Math.Max(area.MaxX, box.MaxX),
+                Math.Max(area.MaxY, box.MaxY)
+            )
+            : area;
 
     public static bool HasActiveRule(LayerQuery query) => ActiveRules(query.Style, query.ScaleDenominator).Count > 0;
 

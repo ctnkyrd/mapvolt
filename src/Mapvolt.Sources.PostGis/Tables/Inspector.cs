@@ -17,15 +17,23 @@ internal sealed class NoKeyException : Exception;
 /// <summary>Compares a layer of the document with its table and collects the facts for it.</summary>
 internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 {
-    private static readonly int[] _readable = [3857, 4326];
+    private const int LongestAuthority = 40;
+
+    private static readonly Box _degrees = new(-180, -90, 180, 90);
 
     public async Task<LayerFacts> InspectAsync(Catalog catalog, LayerDefinition layer, TableInfo table)
     {
         var warnings = ImmutableArray.CreateBuilder<string>();
         CheckColumns(layer, table);
 
-        var srid = await FindSridAsync(catalog, layer, table).ConfigureAwait(false);
-        var crs = projection.Resolve(GeometryType.CrsIdOf(srid));
+        var (srid, isChosen) = await FindSridAsync(catalog, layer, table).ConfigureAwait(false);
+        var crs = Resolve(layer, table, srid, isChosen);
+        // A number that the document chose is an EPSG code by definition. The two of the web are the same everywhere.
+        if (!isChosen && srid is not (3857 or 4326))
+        {
+            await CheckAuthorityAsync(catalog, layer, table, srid, warnings).ConfigureAwait(false);
+        }
+
         var unreadable = await catalog.UnreadableColumnsAsync(table).ConfigureAwait(false);
         var indexes = await catalog.IndexesAsync(table, unreadable).ConfigureAwait(false);
         await CheckSpatialIndexAsync(catalog, table, indexes, warnings).ConfigureAwait(false);
@@ -297,7 +305,12 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             _ => throw new NotSupportedException($"The columns of a {filter.GetType().Name} are not known."),
         };
 
-    private static async Task<int> FindSridAsync(Catalog catalog, LayerDefinition layer, TableInfo table)
+    /// <returns>The SRID, and whether the document chose it because the table has none.</returns>
+    private static async Task<(int Srid, bool IsChosen)> FindSridAsync(
+        Catalog catalog,
+        LayerDefinition layer,
+        TableInfo table
+    )
     {
         var column = table.GeometryColumn.Name;
         var srid = table.GeometryColumn.Geometry!.Srid;
@@ -319,14 +332,16 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 
         if (srid == 0)
         {
-            srid = layer.Srid
-                ?? throw Catalog.Refuse(
+            return layer.Srid is { } chosen
+                ? (chosen, true)
+                : throw Catalog.Refuse(
                     layer,
                     $"column {column} of {layer.Table} has SRID 0, so its place on the earth is unknown. Set srid for this layer",
                     cause: new SridException(srid)
                 );
         }
-        else if (layer.Srid is { } wanted && wanted != srid)
+
+        if (layer.Srid is { } wanted && wanted != srid)
         {
             throw Catalog.Refuse(
                 layer,
@@ -334,16 +349,108 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             );
         }
 
-        return _readable.Contains(srid)
-            ? srid
-            : throw Catalog.Refuse(
-                layer,
-                $"{layer.Table} has SRID {srid}. This version reads 3857 and 4326 only. Create a view with "
-                    + $"ST_Transform({SqlName.Quote(column)}, 3857) and an index on the same expression, and use the view as table",
-                ErrorKind.UnsupportedOperation,
-                new SridException(srid)
-            );
+        return (srid, false);
     }
+
+    private Crs Resolve(LayerDefinition layer, TableInfo table, int srid, bool isChosen)
+    {
+        try
+        {
+            return projection.Resolve(GeometryType.CrsIdOf(srid));
+        }
+        catch (MapvoltException error) when (error.Kind == ErrorKind.UnknownCrs)
+        {
+            const string Unknown = ", which this server does not support";
+            throw isChosen
+                ? Catalog.Refuse(
+                    layer,
+                    $"srid is {srid}{Unknown}. {table.QuotedName} has SRID 0: create a view with "
+                        + $"ST_Transform(ST_SetSRID({SqlName.Quote(table.GeometryColumn.Name)}, {srid}), 3857) and an "
+                        + "index on the same expression, use the view as table, and remove srid",
+                    ErrorKind.UnsupportedOperation,
+                    new SridException(srid)
+                )
+                : RefuseSrid(layer, table, srid, Unknown);
+        }
+    }
+
+    /// <summary>
+    /// An SRID is a number of this database only. It counts as the EPSG code of the same number if PostGIS says so.
+    /// Another meaning would put the data in a wrong place without an error, so the layer is refused. Where PostGIS says
+    /// nothing, the layer is offered with a warning.
+    /// </summary>
+    private static async Task CheckAuthorityAsync(
+        Catalog catalog,
+        LayerDefinition layer,
+        TableInfo table,
+        int srid,
+        ImmutableArray<string>.Builder warnings
+    )
+    {
+        const string Risk = "If the table means another system, its data is drawn in the wrong place.";
+        var postGis = SqlName.Quote(table.GeometryColumn.Geometry!.Schema);
+        void Warn(string reason, string assumed, string advice) =>
+            warnings.Add(
+                $"{InspectionWarnings.SridNotChecked}{table.QuotedName} is not checked: {reason}. The server takes "
+                    + $"{assumed} as EPSG:{srid}. {Risk} {advice}"
+            );
+
+        SridAuthority? found;
+        try
+        {
+            found = await catalog.SridAuthorityAsync(table, srid).ConfigureAwait(false);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            Warn(
+                "the user of the connection may not read spatial_ref_sys",
+                $"{srid}",
+                $"To have it checked, grant SELECT on {postGis}.spatial_ref_sys to that user and restart the server."
+            );
+            return;
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedTable)
+        {
+            Warn(
+                $"there is no spatial_ref_sys in schema {postGis}",
+                $"{srid}",
+                "Restore spatial_ref_sys and restart the server."
+            );
+            return;
+        }
+
+        if (found is null)
+        {
+            Warn($"spatial_ref_sys has no row for {srid}", "it", "Compare one known place with a base map.");
+            return;
+        }
+
+        var authority = ForeignText.Visible(found.Name ?? "", LongestAuthority).Trim();
+        if (authority.Length == 0 || found.Number is not { } number)
+        {
+            throw RefuseSrid(layer, table, srid, ", and spatial_ref_sys does not give it an EPSG code");
+        }
+
+        if (!string.Equals(authority, "EPSG", StringComparison.OrdinalIgnoreCase))
+        {
+            throw RefuseSrid(layer, table, srid, $", which is \"{authority}:{number}\" and not an EPSG code");
+        }
+
+        if (number != srid)
+        {
+            throw RefuseSrid(layer, table, srid, $", which spatial_ref_sys gives as EPSG:{number}, not as EPSG:{srid}");
+        }
+    }
+
+    private static MapvoltException RefuseSrid(LayerDefinition layer, TableInfo table, int srid, string reason) =>
+        Catalog.Refuse(
+            layer,
+            $"{table.QuotedName} has SRID {srid}{reason}. Create a view with "
+                + $"ST_Transform({SqlName.Quote(table.GeometryColumn.Name)}, 3857) and an index on the same expression, "
+                + "and use the view as table",
+            ErrorKind.UnsupportedOperation,
+            new SridException(srid)
+        );
 
     private static async Task CheckSpatialIndexAsync(
         Catalog catalog,
@@ -486,7 +593,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 
         try
         {
-            return (Widen(await catalog.EstimatedExtentAsync(table).ConfigureAwait(false), crs.AreaOfUse), false);
+            return (Widen(await catalog.EstimatedExtentAsync(table).ConfigureAwait(false), crs), false);
         }
         catch (PostgresException error)
             when (error.SqlState is PostgresErrorCodes.UndefinedFile or PostgresErrorCodes.InternalError)
@@ -495,8 +602,11 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
     }
 
-    /// <summary>Statistics come from a sample and miss the outermost features: 5% of the size are added on each side, but not beyond the world.</summary>
-    private static Box? Widen(Box? estimated, Box area)
+    /// <summary>
+    /// Statistics come from a sample and miss the outermost features: 5% of the size are added on each side. In degrees
+    /// this ends at the ends of the world. The area of use of a system is no limit: tables hold data beyond it.
+    /// </summary>
+    private static Box? Widen(Box? estimated, Crs crs)
     {
         if (estimated is not { } box || !IsFinite(box))
         {
@@ -505,12 +615,15 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 
         double x = (box.MaxX - box.MinX) * 0.05,
             y = (box.MaxY - box.MinY) * 0.05;
-        return new Box(
-            Math.Min(box.MinX, Math.Max(box.MinX - x, area.MinX)),
-            Math.Min(box.MinY, Math.Max(box.MinY - y, area.MinY)),
-            Math.Max(box.MaxX, Math.Min(box.MaxX + x, area.MaxX)),
-            Math.Max(box.MaxY, Math.Min(box.MaxY + y, area.MaxY))
-        );
+        var wide = new Box(box.MinX - x, box.MinY - y, box.MaxX + x, box.MaxY + y);
+        return crs.IsGeographic
+            ? new Box(
+                Math.Min(box.MinX, Math.Max(wide.MinX, _degrees.MinX)),
+                Math.Min(box.MinY, Math.Max(wide.MinY, _degrees.MinY)),
+                Math.Max(box.MaxX, Math.Min(wide.MaxX, _degrees.MaxX)),
+                Math.Max(box.MaxY, Math.Min(wide.MaxY, _degrees.MaxY))
+            )
+            : wide;
     }
 
     private static bool IsFinite(Box box) =>

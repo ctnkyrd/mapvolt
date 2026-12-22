@@ -258,38 +258,7 @@ internal sealed class Database : IAsyncDisposable
             return advice;
         }
 
-        var line = lines[^1];
-        // A pair of surrogates stays whole, so the cut drops a pair that crosses the limit.
-        var length = Math.Min(line.Length, ContextLength);
-        length -= length < line.Length && char.IsHighSurrogate(line[length - 1]) ? 1 : 0;
-        // A viewer of the log can show a line break, or reorder the text, for these characters: control characters,
-        // NEL included, line and paragraph separators and format characters. Each UTF-16 code unit of one becomes
-        // a space, so the length stays.
-        var cleaned = string.Create(length, line, static (span, text) =>
-        {
-            var i = 0;
-            foreach (var rune in text.AsSpan(0, span.Length).EnumerateRunes())
-            {
-                var size = rune.Utf16SequenceLength;
-                if (
-                    Rune.GetUnicodeCategory(rune)
-                    is UnicodeCategory.Control
-                        or UnicodeCategory.LineSeparator
-                        or UnicodeCategory.ParagraphSeparator
-                        or UnicodeCategory.Format
-                )
-                {
-                    span.Slice(i, size).Fill(' ');
-                }
-                else
-                {
-                    text.AsSpan(i, size).CopyTo(span[i..]);
-                }
-
-                i += size;
-            }
-        });
-        return $"{advice} PostgreSQL's context: {cleaned}";
+        return $"{advice} PostgreSQL's context: {ForeignText.Visible(lines[^1], ContextLength)}";
     }
 
     /// <summary>
