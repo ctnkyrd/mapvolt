@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    The pinned inputs of our PROJ library. The scripts read this file with sed: one element on each line, without a
+    condition. NOT CONFIRMED: every checksum was read on a web page and never compared with a file. See README.md.
+  -->
+  <PropertyGroup>
+    <MapvoltProjVersion>9.9.1</MapvoltProjVersion>
+    <!-- Goes up with every new build of the same version. A published file is never replaced. -->
+    <MapvoltProjBuild>1</MapvoltProjBuild>
+    <MapvoltProjSha256>26b62002f5ab5c8b0ea77172b7dcff32e01a69b080e473f3a3b8bf2de5e23fc6</MapvoltProjSha256>
+    <!-- The commit of the git tag 9.9.1. -->
+    <MapvoltProjCommit>d1010a905d16ba495afd2c0f2c5af871cf1210e2</MapvoltProjCommit>
+    <MapvoltSqliteVersion>3.55.0</MapvoltSqliteVersion>
+    <MapvoltSqliteFile>2026/sqlite-autoconf-3550000.tar.gz</MapvoltSqliteFile>
+    <!-- Two checksums of the same file from two places: SHA3-256 from SQLite itself, SHA-256 from Homebrew. -->
+    <MapvoltSqliteSha3>21ba795069fe2197759d1622c281c299e1953c6640c327bc5604e2b0a8367a27</MapvoltSqliteSha3>
+    <MapvoltSqliteSha256>1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8</MapvoltSqliteSha256>
+    <!-- manylinux2014, tag 2026.12.19-1: glibc 2.17 and GCC 10. manylinux_2_28 would need a glibc newer than 2.27. -->
+    <MapvoltProjImageX64>quay.io/pypa/manylinux2014_x86_64@sha256:f3ba30ce0e39cd5ace96fe94e47cb9c4218e99eb1bb51610ae7a13554759d6cd</MapvoltProjImageX64>
+    <MapvoltProjImageArm64>quay.io/pypa/manylinux2014_aarch64@sha256:9ca301a3e225feaec0fb59af402586a512dbf89d1c0db74984a7c9b60d20d1a0</MapvoltProjImageArm64>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,160 @@
+# Builds our PROJ library for the four systems. Started by hand, on main only. native/proj/README.md explains the parts.
+# Without "publish" it is a trial: the files stay artifacts of the run. With it the last job waits for the approval of
+# the environment "release" and then publishes the files of this run. The rules of release.yml count here as well:
+# pinned actions of GitHub only, no secrets, a token that can only read outside the publishing job.
+name: Native PROJ
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish: { description: Publish the files after an approval, type: boolean, default: false }
+
+permissions: { contents: read }
+concurrency: { group: native-proj, cancel-in-progress: false }
+defaults: { run: { shell: bash } } # bash with -e and -o pipefail
+
+jobs:
+  prepare:
+    name: Check the run and the sources
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { contents: read, actions: read } # "actions" reads the environment "release"
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      notices: ${{ steps.check.outputs.notices }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          prop() { sed -n "s#^ *<$1>\(.*\)</$1>\$#\1#p" native/proj/Proj.props; }
+          stop() { echo "$*" >&2; exit 1; }
+          tag="native-proj-$(prop MapvoltProjVersion)-$(prop MapvoltProjBuild)"
+          [[ "${tag}" =~ ^native-proj-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || stop "Proj.props gives the tag '${tag}'."
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          if [[ "${PUBLISH}" != "true" ]]; then exit 0; fi
+          # GitHub makes a missing environment by itself, without a reviewer. Any error here stops the run.
+          reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers | length] | add // 0')"
+          [[ "${reviewers}" =~ ^[1-9][0-9]*$ ]] || stop "The environment 'release' has no required reviewer."
+          # The token of the last job can write, so only main and the tags of a release may use the environment.
+          branches="$(gh api "repos/${GITHUB_REPOSITORY}/environments/release/deployment-branch-policies" \
+            --jq '[.branch_policies[].name] | sort | join(" ")')" || stop "The environment 'release' has no branch limit."
+          [[ "${branches}" == "main v*" ]] || stop "The environment 'release' allows '${branches}', not only main and v*."
+          found="$(git ls-remote --tags origin "refs/tags/${tag}")"
+          [[ -z "${found}" ]] || stop "${tag} exists. Raise MapvoltProjBuild in Proj.props."
+          # The library holds code and data of others, so their texts go out with it.
+          texts="packaging/licenses/proj-$(prop MapvoltProjVersion)"
+          for name in COPYING EPSG-Terms-of-Use.txt Apache-2.0.txt SQLite.txt DATA-SOURCES.txt COMPONENTS.txt; do
+            [[ -s "${texts}/${name}" ]] || stop "${texts}/${name} is missing. Nothing is published without it."
+          done
+          for name in NOTICE THIRD-PARTY-NOTICES.md; do
+            if ! grep -q PROJ "${name}" || ! grep -q EPSG "${name}"; then stop "${name} does not name PROJ and EPSG."; fi
+          done
+          mkdir notices
+          tar -czf notices/licenses.tar.gz NOTICE THIRD-PARTY-NOTICES.md "${texts}"
+          echo "notices=$(sha256sum notices/licenses.tar.gz | cut -d' ' -f1)" >> "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish
+        with: { name: result-notices, path: notices/, if-no-files-found: error, retention-days: 7 }
+      - run: native/proj/fetch.sh sources
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: sources, path: sources/, if-no-files-found: error, retention-days: 7 }
+
+  build:
+    name: Build and check (${{ matrix.rid }})
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-24.04, file: libmapvolt_proj.so }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm, file: libmapvolt_proj.so }
+          - { rid: osx-x64, runner: macos-15-intel, file: libmapvolt_proj.dylib }
+          - { rid: osx-arm64, runner: macos-15, file: libmapvolt_proj.dylib }
+    outputs:
+      linux-x64: ${{ steps.sum.outputs.linux-x64 }}
+      linux-arm64: ${{ steps.sum.outputs.linux-arm64 }}
+      osx-x64: ${{ steps.sum.outputs.osx-x64 }}
+      osx-arm64: ${{ steps.sum.outputs.osx-arm64 }}
+    env: { RID: "${{ matrix.rid }}", FILE: "${{ matrix.file }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: sources, path: sources }
+      - run: native/proj/build.sh "${RID}" sources out
+      - run: native/proj/check.sh "${RID}" out
+      - id: sum
+        run: |
+          mkdir result
+          cp "out/${FILE}" "result/${FILE/./-${RID}.}"
+          sum="$(shasum --algorithm 256 "out/${FILE}" | cut -d' ' -f1)"
+          echo "${RID}=${sum}" >> "${GITHUB_OUTPUT}"
+          { echo "- ${RID}: \`${sum}\`, runner ${ImageOS:-} ${ImageVersion:-}"; sed '/^$/d; s/^/  - /' out/tools.txt; } >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "result-${{ matrix.rid }}", path: result/, if-no-files-found: error, retention-days: 7 }
+      # Only a report: whoever uses the library trusts the pinned checksum, not a second build.
+      - name: Build again and compare (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          native/proj/build.sh "${RID}" sources again
+          if cmp "out/${FILE}" "again/${FILE}"; then same="the same bytes"; else same="DIFFERENT bytes"; fi
+          echo "- ${RID}: a second build gives ${same}" >> "${GITHUB_STEP_SUMMARY}"
+
+  # Runs no file of the build and no script of the repository: it compares checksums and calls gh.
+  publish:
+    name: Publish
+    if: github.ref == 'refs/heads/main' && inputs.publish
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release # waits for the owner
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: result-*, path: files, merge-multiple: true }
+      - name: Compare, draft, attach, compare again, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SUMS: |
+            ${{ needs.build.outputs.linux-x64 }}  libmapvolt_proj-linux-x64.so
+            ${{ needs.build.outputs.linux-arm64 }}  libmapvolt_proj-linux-arm64.so
+            ${{ needs.build.outputs.osx-x64 }}  libmapvolt_proj-osx-x64.dylib
+            ${{ needs.build.outputs.osx-arm64 }}  libmapvolt_proj-osx-arm64.dylib
+            ${{ needs.prepare.outputs.notices }}  licenses.tar.gz
+        run: |
+          printf '%s' "${SUMS}" > SHA256SUMS
+          [[ "$(wc -l < SHA256SUMS)" -eq 5 && "$(grep -cE '^[0-9a-f]{64}  [a-z0-9_.-]+$' SHA256SUMS)" -eq 5 ]] ||
+            { echo "A checksum is missing or not 64 hex digits." >&2; exit 1; }
+          (cd files && sha256sum --check --strict ../SHA256SUMS)
+          run="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          mapfile -t files < <(sed 's#^.*  #files/#' SHA256SUMS) # only what was compared
+          # A draft can be left from a run that died. A published release stays as it is.
+          state="$(gh release view "${TAG}" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          [[ "${state}" != "false" ]] || { echo "${TAG} is published already." >&2; exit 1; }
+          if [[ "${state}" == "true" ]]; then gh release delete "${TAG}" --yes; fi
+          gh release create "${TAG}" --draft --prerelease --latest=false --target "${GITHUB_SHA}" --title "${TAG}" \
+            --notes "PROJ library for the build of Mapvolt, not a release of Mapvolt. Built by ${run}." "${files[@]}" SHA256SUMS
+          # What GitHub stored is what was built. Only then the draft becomes public, and nothing is replaced later.
+          gh release download "${TAG}" --dir stored
+          (cd stored && cmp SHA256SUMS ../SHA256SUMS && sha256sum --check --strict SHA256SUMS)
+          gh release edit "${TAG}" --draft=false
+          # Without the setting "immutable releases" somebody could still replace a file. Then it becomes a draft again.
+          for _ in 1 2 3 4 5; do
+            if [[ "$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq .immutable)" == "true" ]]; then exit 0; fi
+            sleep 5
+          done
+          gh release edit "${TAG}" --draft=true
+          echo "The release was not immutable, so it is a draft again. Turn on immutable releases first." >&2
+          exit 1
