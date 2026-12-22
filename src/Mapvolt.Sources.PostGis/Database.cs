@@ -156,7 +156,7 @@ internal sealed class Database : IAsyncDisposable
                 _ when inFunction =>
                     $"{where}: a function that the table or view calls failed in the database. Ask the operator to "
                         + "check the log.",
-                // A function can only be missing at a read when a column has another type now.
+                // At a read, a missing function is first taken as a column that has another type now (see StillMissing).
                 PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
                 PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
                 PostgresErrorCodes.UndefinedFunction => PostGisMissing(where),
@@ -313,6 +313,19 @@ internal sealed class Database : IAsyncDisposable
     /// </summary>
     public MapvoltException TableChanged(string layer, Exception? cause) =>
         new(ErrorKind.SourceUnavailable, Changed($"Source {Name}, layer {layer}"), cause) { StaleLayer = layer };
+
+    /// <summary>
+    /// The database says again that a function or operator is missing, although an inspection found the table
+    /// unchanged. The layer is not stale: another inspection would not repair this.
+    /// </summary>
+    public MapvoltException StillMissing(string layer, Exception? cause) =>
+        new(
+            ErrorKind.SourceUnavailable,
+            $"Source {Name}, layer {layer}: the database says that a function or operator for this layer is missing or "
+                + "not visible to this server. The table has not changed. Trying again does not help until the operator "
+                + "has fixed it. Ask the operator to check the log.",
+            cause
+        );
 
     private static string PostGisMissing(string where) =>
         $"{where}: the functions of PostGIS were not found in the schema of the geometry type of the table. Check that "
