@@ -202,9 +202,9 @@ public static class MapvoltHost
         // The container disposes what it was asked for, in reverse order. So the lock goes after everything that serves.
         _ = app.Services.GetRequiredService<StartChoice>();
         var told = app.Services.GetRequiredService<ILogger<StartChoice>>();
-        foreach (var (level, text) in choice.Lines)
+        foreach (var tell in choice.Lines)
         {
-            told.Log(level, "{Line}", text);
+            tell(told);
         }
         // Our own line about the open addresses, with the words that people and scripts look for. The framework's
         // line is dropped by the logger, because it passes the value filter (see LineLoggerProvider).

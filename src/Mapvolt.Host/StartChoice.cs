@@ -9,7 +9,7 @@ namespace Mapvolt.Host;
 /// the data directory. Without <c>--config</c> it holds the lock of the directory until it is disposed. The directory is
 /// read here and never again, and no other revision than the active one is ever taken.
 /// </summary>
-internal sealed class StartChoice : IDisposable
+internal sealed partial class StartChoice : IDisposable
 {
     private IDisposable? _lock;
 
@@ -24,8 +24,8 @@ internal sealed class StartChoice : IDisposable
 
     public bool IsUnreadable { get; private init; }
 
-    /// <summary>What the log says about the directory, in this order.</summary>
-    public ImmutableArray<(LogLevel Level, string Text)> Lines { get; private init; } = [];
+    /// <summary>What the log says about the directory, in this order. No logger exists yet when they are found.</summary>
+    public ImmutableArray<Action<ILogger>> Lines { get; private init; } = [];
 
     /// <exception cref="StartupRefusedException">
     /// The directory holds revisions and there is <c>--config</c>. Or, without it, the lock is held or does nothing, or
@@ -95,20 +95,18 @@ internal sealed class StartChoice : IDisposable
         }
     }
 
-    /// <summary>Every path is shown with its signs made visible: a folder can have any name.</summary>
+    /// <summary>
+    /// Every path is shown with its signs made visible: a folder can have any name. The log shows the folder as it is, also
+    /// when a database has a name that is in it. A reason is a text of others and is cleaned.
+    /// </summary>
     private static StartChoice Read(RevisionStore store, string directory)
     {
-        var shown = Draft.Visible(directory);
-        var lines = ImmutableArray.CreateBuilder<(LogLevel, string)>();
+        var shown = new OperatorText(Draft.Visible(directory));
+        var lines = ImmutableArray.CreateBuilder<Action<ILogger>>();
 
         StartChoice Unreadable(string reason)
         {
-            lines.Add(
-                (
-                    LogLevel.Error,
-                    $"Revisions: {shown}. The active revision cannot be read: {Draft.Visible(reason)} The server serves no layers and is not ready. It does not choose another revision by itself. Restore the files from a backup, then restart the server."
-                )
-            );
+            lines.Add(log => NotRead(log, shown, Draft.Visible(reason)));
             return new()
             {
                 Document = Empty(),
@@ -123,12 +121,7 @@ internal sealed class StartChoice : IDisposable
             {
                 if (!OperatingSystem.IsWindows() && File.GetUnixFileMode(folder).HasFlag(UnixFileMode.OtherWrite))
                 {
-                    lines.Add(
-                        (
-                            LogLevel.Warning,
-                            $"Revisions: {Draft.Visible(folder)} can be changed by every user of this machine, so anyone could replace a revision. Allow only the user of the server, for example with chmod 700."
-                        )
-                    );
+                    lines.Add(log => OpenToAll(log, new OperatorText(Draft.Visible(folder))));
                 }
             }
 
@@ -141,12 +134,7 @@ internal sealed class StartChoice : IDisposable
             }
             if (active.Number is not { } number)
             {
-                lines.Add(
-                    (
-                        LogLevel.Information,
-                        $"Revisions: {shown}. No revision is active yet, so the server has no layers."
-                    )
-                );
+                lines.Add(log => NoneActive(log, shown));
                 return new() { Document = Empty(), Lines = lines.ToImmutable() };
             }
 
@@ -159,11 +147,15 @@ internal sealed class StartChoice : IDisposable
             var parsed = ConfigurationDocument.Parse(revision.Text);
             if (parsed.Document is not { } document)
             {
-                lines.AddRange(parsed.Errors.Select(e => (LogLevel.Error, Draft.Visible(ConfigFile.Line(label, e)))));
+                lines.AddRange(
+                    parsed.Errors.Select(e =>
+                        (Action<ILogger>)(log => WrongDocument(log, Draft.Visible(ConfigFile.Line(label, e))))
+                    )
+                );
                 var count = DraftWords.Counted(parsed.Errors.Length, "error");
                 return Unreadable($"Revision {number} has {count}, listed above.");
             }
-            lines.Add((LogLevel.Information, $"Revisions: {shown}, active revision {number}."));
+            lines.Add(log => ActiveRevision(log, shown, number));
             return new()
             {
                 Document = document,
@@ -183,6 +175,30 @@ internal sealed class StartChoice : IDisposable
             return Unreadable(error.Message);
         }
     }
+
+    [LoggerMessage(LogLevel.Information, "Revisions: {Folder}, active revision {Revision}.")]
+    private static partial void ActiveRevision(ILogger logger, OperatorText folder, long revision);
+
+    [LoggerMessage(
+        LogLevel.Information,
+        "Revisions: {Folder}. No revision is active yet, so the server has no layers."
+    )]
+    private static partial void NoneActive(ILogger logger, OperatorText folder);
+
+    [LoggerMessage(
+        LogLevel.Warning,
+        "Revisions: {Folder} can be changed by every user of this machine, so anyone could replace a revision. Allow only the user of the server, for example with chmod 700."
+    )]
+    private static partial void OpenToAll(ILogger logger, OperatorText folder);
+
+    [LoggerMessage(
+        LogLevel.Error,
+        "Revisions: {Folder}. The active revision cannot be read: {Reason} The server serves no layers and is not ready. It does not choose another revision by itself. Restore the files from a backup, then restart the server."
+    )]
+    private static partial void NotRead(ILogger logger, OperatorText folder, string reason);
+
+    [LoggerMessage(LogLevel.Error, "{Line}")]
+    private static partial void WrongDocument(ILogger logger, string line);
 
     private static StartupRefusedException Refused(string line) => new([line]);
 
