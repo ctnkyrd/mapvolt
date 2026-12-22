@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using Mapvolt.Sources.PostGis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32.SafeHandles;
 
 namespace Mapvolt.Host;
 
@@ -36,7 +37,7 @@ internal static class Cli
                 await output.WriteLineAsync($"mapvolt {MapvoltHost.Version}");
                 return 0;
             case CommandKind.Init:
-                await using (var standard = Console.OpenStandardOutput())
+                await using (var standard = StandardOutput())
                 {
                     return await InitCommand.RunAsync(
                         line.Init!,
@@ -99,5 +100,25 @@ internal static class Cli
             }
             return outcome.ExitCode;
         }
+    }
+
+    /// <summary>
+    /// Standard output as bytes. The stream of the console drops the error of a closed pipe, so a pipe, a socket or a
+    /// terminal is written to as a file. A file is not: <see cref="FileStream"/> keeps a position of its own there, so
+    /// it would write over what <c>&gt;&gt;</c> keeps, and a later command would write over the draft.
+    /// A descriptor that the caller made non-blocking fails here once its buffer is full, with a message.
+    /// </summary>
+    private static Stream StandardOutput()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var direct = new FileStream(new SafeFileHandle(1, ownsHandle: false), FileAccess.Write, bufferSize: 0);
+            if (!direct.CanSeek)
+            {
+                return direct;
+            }
+        }
+
+        return Console.OpenStandardOutput();
     }
 }
