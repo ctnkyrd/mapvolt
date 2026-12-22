@@ -46,17 +46,19 @@ internal static class Surveys
     /// <param name="ct">Null: the token of the test.</param>
     /// <param name="refusePowerful">False: the test connection is a superuser, which the public method refuses.</param>
     /// <param name="progress">Gets the number of checked tables and that of all listed ones.</param>
+    /// <param name="systems">Null: the server's own projection.</param>
     public static Task<Survey> RunAsync(
         SurveyOptions? options = null,
         string? connection = null,
         CancellationToken? ct = null,
         bool refusePowerful = false,
-        Action<int, int>? progress = null
+        Action<int, int>? progress = null,
+        IProjection? systems = null
     )
     {
         var text = connection ?? TestDatabase.ConnectionString();
         var source = new SourceDefinition("city", "env:CITY_DB", GeometryEncoding.Twkb, 1.1);
-        var projection = new ClosedFormProjection();
+        var projection = systems ?? new ClosedFormProjection();
         var chosen = options ?? new SurveyOptions(Schema);
         var token = ct ?? TestContext.Current.CancellationToken;
         return refusePowerful
