@@ -36,6 +36,7 @@ ready for production. The first version is small on purpose. What works today:
 - a database that is down costs only its own layers, also at the start; they come back without a restart
 - limits for time, rows and memory on every request; what is refused says why and what to change
 - access keys: a layer can be restricted to named clients, who send a key as HTTP Basic or Bearer
+- `mapvolt init`: a first configuration document, drafted from the tables of your database
 
 Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and keys in the address. Connection
 poolers such as PgBouncer are not supported yet.
@@ -82,7 +83,28 @@ container itself: use the address of the database.
 You need a database with PostGIS, and Mapvolt from a release (see [Install](#install)) or the .NET SDK 10.0.302
 or a later 10.0 feature band to run it from the source.
 
-Write `mapvolt.yaml`. One layer is enough, and without `styles` it gets a simple one:
+Let `mapvolt init` write the first document. It reads the tables of the database and only sends reads. The command
+is new: it is in the source now, and comes with the first release after 0.1.0-alpha.3.
+
+```
+export CITY_DB="Host=localhost;Port=5432;Database=city;Username=reader;Password=..."
+mapvolt init --source env:CITY_DB --output mapvolt.yaml
+```
+
+**Read the draft before you serve it.** Every table that the server can publish is a layer in it, and without `clients`
+every layer is public. The other tables stand at its end, each with the reason and what to do. `--schema osm` reads one
+schema only, and `--source file:/path` takes the connection from a file. Use a role with `SELECT` on only what may be
+public: `init` refuses a superuser. It never replaces a file. Write the draft to a folder of your own.
+
+With the image, leave out `--output` and send the draft to a file on the host. If the command fails, do not use the file:
+
+```
+docker run --rm -e CITY_DB <image> init --source env:CITY_DB > mapvolt.yaml
+```
+
+The exit code is 0 for a draft with layers, 2 for a draft without, 1 if there is no complete draft, and 64 for wrong use.
+
+Or write `mapvolt.yaml` yourself. One layer is enough, and without `styles` it gets a simple one:
 
 ```yaml
 version: 1
@@ -106,14 +128,13 @@ layers:
 
 Write every table as `schema.table`, as above. A name without a schema is refused.
 
-Then start the server:
+Then start the server, with `CITY_DB` set as above:
 
 ```
-export CITY_DB="Host=localhost;Port=5432;Database=city;Username=reader;Password=..."
 mapvolt serve --config mapvolt.yaml
 ```
 
-From the source, the second line is `dotnet run --project src/Mapvolt.Host -c Release -- serve --config mapvolt.yaml`.
+From the source, write `dotnet run --project src/Mapvolt.Host -c Release --` in place of `mapvolt`.
 
 The password stays in the environment. The document with a password in it is refused, and the log never
 shows it. Use a database role that can only read what may be public, never a superuser.

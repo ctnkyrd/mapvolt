@@ -39,4 +39,10 @@ you are named in the fix if you like.
   `GRANT CREATE ON SCHEMA public TO PUBLIC;`. If PostGIS is in another schema, use that name. The server warns about
   such roles when it inspects a layer. On a managed database service the warning may list the administrator role of
   the service. That role is trusted, and the warning stays.
+- `mapvolt init` only sends reads, but it inspects every view that its role can read, and a view runs code of its owner
+  with the rights of that role. So it refuses a superuser, a role with `REPLICATION`, and roles that can run programs or
+  read or write files on the database server, also through a membership. It warns about `BYPASSRLS`,
+  `pg_read_all_data` and `pg_maintain`: closed tables and rows could then end up in the draft.
+- A draft makes a public layer of every table that the role can read. Read it before you serve it. `--output` makes a
+  new file that only you can read. A draft on standard output gets the rights that your shell gives the file.
 - A password in the configuration document is refused. It belongs in an environment variable or a file.
