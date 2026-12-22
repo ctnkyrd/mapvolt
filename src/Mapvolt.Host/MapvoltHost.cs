@@ -141,6 +141,16 @@ public static class MapvoltHost
             TimeProvider.System
         ));
 
+        // Before every other hosted service: a start that it refuses has opened nothing, and commands are answered while
+        // the first configuration is compiled. With --config there is no directory and no socket.
+        if (choice.DataDirectory is not null)
+        {
+            builder.Services.AddHostedService(services => new AdminServer(
+                choice,
+                services.GetRequiredService<ILogger<AdminServer>>()
+            ));
+        }
+
         builder.Services.AddHostedService(services => new BusyLog(
             budget.Load.TakeReport,
             services.GetRequiredService<ILogger<BusyLog>>(),

@@ -24,6 +24,9 @@ internal sealed partial class StartChoice : IDisposable
 
     public bool IsUnreadable { get; private init; }
 
+    /// <summary>The data directory as a full path. Null with <c>--config</c>: no command reaches such a server.</summary>
+    public string? DataDirectory { get; private set; }
+
     /// <summary>What the log says about the directory, in this order. No logger exists yet when they are found.</summary>
     public ImmutableArray<Action<ILogger>> Lines { get; private init; } = [];
 
@@ -49,7 +52,7 @@ internal sealed partial class StartChoice : IDisposable
         try
         {
             var choice = Read(store, directory);
-            choice._lock = writer;
+            (choice._lock, choice.DataDirectory) = (writer, directory);
             return choice;
         }
         catch

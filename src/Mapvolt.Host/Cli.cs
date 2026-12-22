@@ -82,6 +82,14 @@ internal static class Cli
             {
                 await app.RunAsync();
             }
+            catch (StartupRefusedException refused) // found only when the server started
+            {
+                foreach (var text in refused.Lines)
+                {
+                    await error.WriteLineAsync(KeyMask.Of($"mapvolt: {text}"));
+                }
+                return 1;
+            }
             catch (OperationCanceledException)
             {
                 // The shutdown time ran out while a request was still running. The server is stopped, as asked.
