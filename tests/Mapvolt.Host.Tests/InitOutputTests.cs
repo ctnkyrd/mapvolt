@@ -1,0 +1,298 @@
+using System.Diagnostics;
+using System.Text;
+using Mapvolt.Config;
+using Mapvolt.Sources.PostGis;
+using static Mapvolt.Host.Tests.DraftWordsRig;
+using static Mapvolt.Sources.PostGis.TableProblemKind;
+
+namespace Mapvolt.Host.Tests;
+
+/// <summary>What a run of <c>init</c> tells, where the draft goes, and the exit code.</summary>
+[Trait("Package", "Draft")]
+public sealed class InitOutputTests : IDisposable
+{
+    private const string Found10 =
+        "Found {n} tables and views with a geometry or geography column. Checking them as the server does at its start. init only sends reads.";
+    private const string ToOutput =
+        "The draft went to standard output. Without clients every layer in it is public, so read it first. Then run "
+        + "mapvolt serve --config with the file that holds it.";
+    private const string Rights =
+        "The user of the connection has rights that a reader does not need (BYPASSRLS, pg_read_all_data or pg_maintain). "
+        + "With BYPASSRLS or pg_read_all_data, closed tables and rows can end up in public layers. A view that somebody "
+        + "else made can also read them during init and pass them on. Better use a user with SELECT on only what may be public.";
+
+    private readonly InitRig _rig = new();
+
+    public void Dispose() => _rig.Dispose();
+
+    private string Wrote =>
+        $"Wrote {_rig.Output}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{_rig.Output}\"";
+
+    private string WroteNothing => $"Wrote {_rig.Output}. It has no layers: read the comments in it for what to do.";
+
+    private static Survey Of(params SurveyedTable[] tables) => new([.. tables], 0, false);
+
+    private static string Found(int n) => Found10.Replace("{n}", $"{n}", StringComparison.Ordinal);
+
+    /// <summary>The bytes of the draft that the words and the writer give for this survey.</summary>
+    private byte[] DraftOf(Survey survey, string? schema = null)
+    {
+        var words = DraftWords.Of(survey, schema, _rig.Reference);
+        return Encoding.UTF8.GetBytes(Draft.Write(_rig.Reference, words.Header, words.Layers, words.LeftOut)!);
+    }
+
+    private async Task TellsAsync(Survey survey, int code, string[] expected, params string[] args)
+    {
+        var run = await _rig.RunAsync(survey, args);
+
+        Assert.Equal(expected.Select(l => $"mapvolt: {l}"), run.Lines);
+        Assert.Equal(code, run.Code);
+    }
+
+    [Fact]
+    public async Task The_draft_goes_to_standard_output_and_every_message_to_the_error_stream()
+    {
+        var survey = Of(
+            Layer("public", "yapı"),
+            Layer("osm", "roads"),
+            LeftOut(OtherSrid, "s", "a"),
+            LeftOut(Other, "s", "b")
+        );
+
+        var run = await _rig.RunAsync(survey);
+
+        Assert.Equal(DraftOf(survey), run.Draft); // UTF-8, without a mark at the start
+        string[] expected =
+        [
+            Found(4),
+            "The draft has 2 layers. 2 tables are left out, with the reason at the end of the draft: 1 in another SRID, 1 for other reasons.",
+            ToOutput,
+        ];
+        Assert.Equal(expected.Select(l => $"mapvolt: {l}"), run.Lines);
+        Assert.Equal(0, run.Code);
+        Assert.Equal(new SurveyOptions(), _rig.Asked); // all schemas, with the limits of the survey
+    }
+
+    [Fact]
+    public async Task With_a_file_nothing_goes_to_standard_output()
+    {
+        var survey = Of(Layer("public", "yapı"), LeftOut(Geography, "s", "a"));
+
+        var run = await _rig.RunAsync(survey, "--output", _rig.Output);
+
+        Assert.Empty(run.Draft);
+        Assert.Equal(DraftOf(survey), await File.ReadAllBytesAsync(_rig.Output, TestContext.Current.CancellationToken));
+        Assert.Equal(
+            "mapvolt: The draft has 1 layer. 1 table is left out, with the reason at the end of the draft: 1 with the type geography.",
+            run.Lines[1]
+        );
+        Assert.Equal($"mapvolt: {Wrote}", run.Lines[2]);
+        Assert.Equal((0, 3), (run.Code, run.Lines.Length));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_rig.Output));
+        }
+    }
+
+    [Fact]
+    public async Task A_draft_without_layers_has_an_exit_code_of_its_own()
+    {
+        var (a, b) = (LeftOut(NoSrid, "s", "a"), LeftOut(NoRight, "s", "b"));
+        const string None =
+            "The draft has no layers: none of the 2 tables with a geometry or geography column became a layer (1 without an SRID, 1 that the user of the connection may not read). The end of the draft says why.";
+        await TellsAsync(Of(a, b), 2, [Found(2), None]);
+        await TellsAsync(Of(a, b), 2, [Found(2), None, WroteNothing], "--output", _rig.Output);
+        await TellsAsync(
+            Of(a),
+            2,
+            [
+                "Found 1 table or view in schema \"s\" with a geometry or geography column. Checking it as the server does at its start. init only sends reads.",
+                "The draft has no layers: the only table with a geometry or geography column did not become a layer (1 without an SRID). The end of the draft says why.",
+            ],
+            "--schema=s"
+        );
+        Assert.Equal(new SurveyOptions("s"), _rig.Asked);
+        await TellsAsync(
+            Of(),
+            2,
+            [
+                "Found no table or view with a geometry or geography column.",
+                $"The draft has no layers: no table or view has a geometry or geography column. Check that {_rig.Reference} names the right database.",
+            ]
+        );
+        await TellsAsync(
+            Of(),
+            2,
+            [
+                "Found no table or view in schema \"s\" with a geometry or geography column.",
+                "The draft has no layers: no table or view in schema \"s\" has a geometry or geography column. Check the name of the schema.",
+            ],
+            "--schema",
+            "s"
+        );
+    }
+
+    [Fact]
+    public async Task What_was_not_checked_in_time_is_the_last_line()
+    {
+        const string Again =
+            "in time, so the draft is not complete. Run mapvolt init again when the database is less busy, into a new file, or";
+        var late = LeftOut(TimedOut, "s", "b");
+        var one = Of(Layer("s", "a"), LeftOut(TimedOut, "s", "b\u200b")); // it stands under names, and counts here
+        await TellsAsync(
+            one with
+            {
+                WideRights = true,
+            },
+            0,
+            [
+                Found(2),
+                Rights,
+                "The draft has 1 layer. 1 table is left out, with the reason at the end of the draft: 1 with a name that needs a look.",
+                Wrote,
+                $"1 table was not checked {Again} with --schema for one schema at a time.",
+            ],
+            "--output",
+            _rig.Output
+        );
+        var many = new Survey([.. Enumerable.Repeat(late, 1000)], 0, false);
+        var run = await _rig.RunAsync(many, "--schema", "s");
+        Assert.Equal($"mapvolt: 1,000 tables were not checked {Again} add them under layers by hand.", run.Lines[^1]);
+        Assert.Equal((2, 3), (run.Code, run.Lines.Length));
+        await TellsAsync(
+            Of(Layer("s", "a")),
+            0,
+            [
+                Found(1).Replace("tables and views", "table or view").Replace("them", "it"),
+                "The draft has 1 layer. No table is left out.",
+                ToOutput,
+            ]
+        );
+    }
+
+    /// <summary>Every 5 s, also while no table is finished: a silent program looks dead.</summary>
+    [Fact]
+    public async Task Progress_is_told_every_5_seconds_until_the_end()
+    {
+        var tables = Enumerable.Range(0, 1500).Select(i => LeftOut(Surface, "s", $"t{i}")).ToArray();
+
+        var run = await _rig.RunAsync(async tell =>
+        {
+            tell(0, 1500);
+            await PassAsync(4.9, "init only sends reads.");
+            await PassAsync(0.1, "mapvolt: 0 of 1,500 checked.");
+            tell(1, 1500);
+            tell(2, 1500);
+            await PassAsync(5, "mapvolt: 2 of 1,500 checked.");
+            await PassAsync(4.9, "mapvolt: 2 of 1,500 checked.");
+            return Of(tables);
+        });
+
+        string[] expected =
+        [
+            Found(1500).Replace("1500", "1,500"),
+            "0 of 1,500 checked.",
+            "2 of 1,500 checked.",
+            "The draft has no layers: none of the 1,500 tables with a geometry or geography column became a layer (1,500 with surfaces). The end of the draft says why.",
+        ];
+        Assert.Equal(expected.Select(l => $"mapvolt: {l}"), run.Lines);
+        var before = _rig.Messages;
+        _rig.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(before, _rig.Messages);
+
+        // The command waits for the clock on another thread, so the test waits for it before and after.
+        async Task PassAsync(double seconds, string last)
+        {
+            await UntilAsync(() => _rig.Clock.Waits.Length > 0, "the command waits for the clock");
+            _rig.Clock.Advance(TimeSpan.FromSeconds(seconds));
+            await UntilAsync(() => _rig.Messages.EndsWith(last + "\n", StringComparison.Ordinal), last);
+        }
+
+        static async Task UntilAsync(Func<bool> holds, string what)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!holds())
+            {
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"20 s and not yet: {what}");
+                await Task.Delay(1, TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
+    /// <summary>A link can lead to any file of the user, also one that does not exist yet.</summary>
+    [Theory]
+    [InlineData("file")]
+    [InlineData("folder")]
+    [InlineData("link")]
+    [InlineData("link to nothing")]
+    public async Task Whatever_has_the_name_of_the_file_stays_as_it_is(string what)
+    {
+        var target = Path.Combine(_rig.Folder, "target");
+        void Plant()
+        {
+            if (what != "link to nothing")
+            {
+                File.WriteAllText(target, "mine");
+            }
+            _ = what switch
+            {
+                "file" => (FileSystemInfo)Copy(),
+                "folder" => Directory.CreateDirectory(_rig.Output),
+                _ => File.CreateSymbolicLink(_rig.Output, target),
+            };
+        }
+        FileInfo Copy() => new FileInfo(target).CopyTo(_rig.Output);
+        var expected =
+            $"mapvolt: {_rig.Output} already exists, and init never replaces a file. Name another one with --output, or move the old one away.";
+
+        // It appears while the survey runs, and is there at the next start.
+        var during = await _rig.RunAsync(
+            tell =>
+            {
+                Assert.False(Path.Exists(_rig.Output)); // no empty file stays if somebody stops the program
+                Plant();
+                tell(0, 1);
+                return Task.FromResult(Of(Layer("s", "a")));
+            },
+            "--output",
+            _rig.Output
+        );
+        var before = await _rig.RunAsync(Of(Layer("s", "a")), "--output", _rig.Output);
+
+        Assert.Equal((1, 0, expected), (during.Code, during.Draft.Length, during.Lines[^1]));
+        Assert.Equal((1, 0, expected), (before.Code, before.Draft.Length, Assert.Single(before.Lines)));
+        Assert.Null(_rig.Asked); // the database was not asked again
+        Assert.Equal(what == "link to nothing" ? null : "mine", File.Exists(target) ? File.ReadAllText(target) : null);
+        Assert.Equal(what == "file", File.Exists(_rig.Output) && new FileInfo(_rig.Output).LinkTarget is null);
+    }
+
+    [Theory]
+    [InlineData("missing/draft.yaml")]
+    [InlineData("connection/draft.yaml")] // a file is no folder
+    public async Task A_file_that_cannot_be_made_is_named(string name)
+    {
+        var file = Path.Combine(_rig.Folder, name);
+
+        var run = await _rig.RunAsync(Of(Layer("s", "a")), "--output", file);
+
+        Assert.Equal((1, 0), (run.Code, run.Draft.Length));
+        Assert.Equal(
+            $"mapvolt: init cannot write {file}. Check that the folder exists and that this user may write there.",
+            run.Lines[^1]
+        );
+        Assert.False(Path.Exists(file));
+    }
+
+    [Fact]
+    public async Task Names_that_a_terminal_would_obey_are_shown_with_numbers()
+    {
+        var file = _rig.Output + "\u001b[2J\u202e";
+
+        var run = await _rig.RunAsync(Of(Layer("s\u202e", "a")), "--schema", "s\u202e", "--output", file);
+
+        Assert.Equal(0, run.Code);
+        Assert.Contains(@"in schema ""s\u202E"" with", run.Lines[0], StringComparison.Ordinal);
+        Assert.StartsWith($@"mapvolt: Wrote {_rig.Output}\u001B[2J\u202E. ", run.Lines[^1], StringComparison.Ordinal);
+        Assert.True(File.Exists(file));
+    }
+}
