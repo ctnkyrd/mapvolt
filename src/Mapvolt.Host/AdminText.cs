@@ -70,14 +70,20 @@ internal static class AdminText
         var width = Math.Min(WidestName, rows.Max(r => r.Name.Length));
         foreach (var (name, source) in rows)
         {
-            var says =
-                Maybe(source, "since") is { } since
-                    ? $"does not answer since {Time(since, "HH:mm:ss")} UTC. It is asked again every {SnapshotLoader.RetryEvery.TotalSeconds} s."
-                : source.GetProperty("doubt").GetBoolean() ? "did not answer a request. The server is asking it now."
-                : "answers";
+            var says = Text(source, "state") switch
+            {
+                "answers" => "answers",
+                "in_doubt" => "did not answer a request. The server is asking it now.",
+                "silent" =>
+                    $"does not answer since {Since(source)} UTC. It is asked again every {SnapshotLoader.RetryEvery.TotalSeconds} s.",
+                "failing" => $"has answered only with errors since {Since(source)} UTC.",
+                _ => throw new JsonException(),
+            };
             text.Append($"  {name.PadRight(width)}  {says}\n");
         }
     }
+
+    private static string Since(JsonElement source) => Time(source.GetProperty("since"), "HH:mm:ss");
 
     private static void Layers(StringBuilder text, JsonElement layers)
     {

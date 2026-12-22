@@ -75,15 +75,21 @@ internal sealed class AdminAnswers(
                 keys = state.Keys?.Problem is { } problem ? Clean(problem) : null,
                 sources = live.Document.Sources.Select(s =>
                 {
-                    var (since, doubt) = state.SourceNow(s.Name);
+                    var (now, since) = state.SourceNow(s.Name);
                     // Only the reference: a connection that stands in the document itself is never sent.
                     var connection = Draft.IsReference(s.Connection) ? KeyMask.Of(s.Connection) : "hidden";
                     return new
                     {
                         name = s.Name,
                         connection,
+                        state = now switch
+                        {
+                            SourceState.Answers => "answers",
+                            SourceState.InDoubt => "in_doubt",
+                            SourceState.Silent => "silent",
+                            _ => "failing",
+                        },
                         since,
-                        doubt,
                     };
                 }),
                 layers = live.Document.Layers.Select(l => new

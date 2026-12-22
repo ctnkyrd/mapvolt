@@ -35,8 +35,8 @@ public sealed class AdminStatusUnitTests
                 sources = names.Select(name => new
                 {
                     name,
+                    state = "answers",
                     since = (string?)null,
-                    doubt = false,
                 }),
                 layers = names.Select(name => new
                 {
@@ -55,40 +55,55 @@ public sealed class AdminStatusUnitTests
     }
 
     [Fact]
-    public void A_source_does_not_answer_since_its_first_failure_until_it_answers()
+    public void A_silent_source_is_silent_from_its_doubt_until_it_answers()
     {
         var state = new ServerState();
-        Assert.Equal((null, false), state.SourceNow("city"));
+        Assert.Equal((SourceState.Answers, null), state.SourceNow("city"));
 
-        state.SourceSilent("city");
-        Assert.Equal((null, true), state.SourceNow("city"));
-
-        state.SourceFailed("city");
-        var first = state.SourceNow("city").Since;
-        state.SourceFailed("city");
-        Assert.NotNull(first);
-        Assert.Equal((first, false), state.SourceNow("city"));
-
-        state.SourceWorked("city");
-        state.SourceAnswered("city");
-        Assert.Equal((null, false), state.SourceNow("city"));
-    }
-
-    /// <summary>A read that only ran out of time counts from the doubt, not from the failed question after it.</summary>
-    [Fact]
-    public void A_refused_source_counts_from_the_doubt()
-    {
-        var state = new ServerState();
         var before = DateTimeOffset.UtcNow;
         state.SourceSilent("city");
         var after = DateTimeOffset.UtcNow;
+        Assert.Equal((SourceState.InDoubt, null), state.SourceNow("city"));
+
         Assert.True(state.BeginQuestion("city"));
         state.SourceFailed("city");
         Assert.True(state.Refuse("city"));
-
-        var (since, doubt) = state.SourceNow("city");
-
-        Assert.False(doubt);
+        var (now, since) = state.SourceNow("city");
+        Assert.Equal(SourceState.Silent, now);
         Assert.InRange(since!.Value, before, after);
+
+        state.SourceWorked("city");
+        state.SourceAnswered("city");
+        Assert.Equal((SourceState.Answers, null), state.SourceNow("city"));
+    }
+
+    /// <summary>An error with an SQLSTATE is an answer, an error without one is none. Only a success ends either.</summary>
+    [Fact]
+    public void A_database_that_sends_errors_is_told_apart_from_a_silent_one()
+    {
+        var state = new ServerState();
+        state.SourceFailed("city");
+        state.SourceAnswered("city");
+        var (now, first) = state.SourceNow("city");
+        Assert.Equal(SourceState.Failing, now);
+        state.SourceFailed("city");
+        state.SourceAnswered("city");
+        Assert.Equal((SourceState.Failing, first), state.SourceNow("city"));
+
+        state.SourceFailed("city");
+        state.SourceSilent("city");
+        Assert.Equal(SourceState.Silent, state.SourceNow("city").State);
+        Assert.Equal(["city"], state.DownSources);
+
+        // It answers the question with an error again: the errors count from here, not from before the silence.
+        var back = DateTimeOffset.UtcNow;
+        state.SourceAnswered("city");
+        var (again, since) = state.SourceNow("city");
+        Assert.Equal(SourceState.Failing, again);
+        Assert.InRange(since!.Value, back, DateTimeOffset.UtcNow);
+
+        state.SourceWorked("city");
+        Assert.Equal((SourceState.Answers, null), state.SourceNow("city"));
+        Assert.Empty(state.DownSources);
     }
 }
