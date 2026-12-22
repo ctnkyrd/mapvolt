@@ -32,6 +32,22 @@ internal static class Texts
             )
         );
 
+    /// <summary>
+    /// The projection gives only the reason. The advice here is about poles, so another cause of this kind needs a
+    /// text of its own. The reason stays the inner error: that gives the map a line in the log and the client an id.
+    /// </summary>
+    public static MapvoltException Incomplete(string layer, Crs map, MapvoltException reason)
+    {
+        var offer =
+            map.Id == "EPSG:3857" ? "" : " A map in EPSG:3857 helps only if the whole shape is that close to the pole.";
+        return new(
+            ErrorKind.InvalidParameter,
+            $"Layer {layer} cannot be drawn completely: {reason.Message}.{offer} Leave this layer out or look at an "
+                + "area away from the pole. Ask the operator to check the log.",
+            reason
+        );
+    }
+
     public static MapvoltException Rows(string layer, long limit) =>
         new(
             ErrorKind.LimitReached,

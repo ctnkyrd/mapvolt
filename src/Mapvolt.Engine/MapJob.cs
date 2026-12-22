@@ -272,17 +272,7 @@ internal sealed class MapJob : IDisposable
             {
                 count = FillItems(layer, chunk, geometry, waiting.NextBatch, items);
                 chunk.Dispose();
-                using (_clock.Measure(Stage.Project))
-                {
-                    pixels = _parts.Projection.ToPixels(
-                        _slot!,
-                        geometry,
-                        _plans[layer].Layer.Layer.Facts.Crs,
-                        _request.View,
-                        MapRules.Thinning,
-                        memory
-                    );
-                }
+                pixels = ToPixels(layer, geometry);
                 if (pixels.Kinds.Length != geometry.FeatureCount)
                 {
                     throw new InvalidOperationException("The projection returned a different number of features.");
@@ -307,6 +297,28 @@ internal sealed class MapJob : IDisposable
             throw Texts.WaitingRows(Name(layer), _rows.Of(layer), _limits.WaitingBytes);
         }
         _complete[layer] = isLast;
+    }
+
+    private PixelBatch ToPixels(int layer, GeometryBatch geometry)
+    {
+        using (_clock.Measure(Stage.Project))
+        {
+            try
+            {
+                return _parts.Projection.ToPixels(
+                    _slot!,
+                    geometry,
+                    _plans[layer].Layer.Layer.Facts.Crs,
+                    _request.View,
+                    MapRules.Thinning,
+                    _memory.Rows
+                );
+            }
+            catch (MapvoltException reason) when (reason.Kind == ErrorKind.InvalidParameter)
+            {
+                throw Texts.Incomplete(Name(layer), _request.View.Crs, reason);
+            }
+        }
     }
 
     /// <summary>
