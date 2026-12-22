@@ -33,7 +33,11 @@ public sealed class Criterion02_StartWhileDownTests(TestDatabase database)
         {
             var error = await server.GetErrorAsync(MapQuery.Of(layers.Split(',')));
             Assert.Equal(HttpStatusCode.ServiceUnavailable, error.Status);
-            Assert.Contains("Source harbour cannot be read at the moment.", error.Text, StringComparison.Ordinal);
+            Assert.Contains(
+                "Layer piers cannot be drawn now, so no map was drawn. Its table in source harbour cannot be read at the moment.",
+                error.Text,
+                StringComparison.Ordinal
+            );
         }
     }
 }

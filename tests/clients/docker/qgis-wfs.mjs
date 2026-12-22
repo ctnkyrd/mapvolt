@@ -108,7 +108,7 @@ try {
   // 52. The database cannot be reached: the layer is invalid and the text of the server is in the message log of QGIS.
   const said = (r.log ?? []).filter((m) => m.tag === "WFS").map((m) => m.message).join("\n");
   check("with the database away QGIS cannot open the layer", r.down_valid === false);
-  check("our text is in the message log of QGIS (tag WFS)", /Layer points cannot be read now, so its columns are not known\. Source seed cannot be read at the moment\. Try again later/.test(said), said);
+  check("our text is in the message log of QGIS (tag WFS)", /Layer points cannot be read now, so its columns are not known\. Its table in source seed cannot be read at the moment\. Try again later/.test(said), said);
   const askedDown = down.requests().filter((q) => /DescribeFeatureType/i.test(q.query)).length;
   console.log(`QGIS asked the schema ${askedDown} times; layer.error() holds ${JSON.stringify(r.down_error)}`);
 } finally {

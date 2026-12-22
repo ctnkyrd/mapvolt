@@ -18,13 +18,13 @@ public sealed class ActiveDocumentTests
     [InlineData("refused", "nothing", DoesNotFit + ", ask again", "layers.lakes")]
     [InlineData("refused", "fits", DoesNotFit + ", ask again", "layers.lakes")]
     [InlineData("source down", "fits", "known facts, ask again", "sources.city")]
-    [InlineData("source down", "nothing", CitySilent + ", ask again", "sources.city")]
+    [InlineData("source down", "nothing", TableSilent + ", ask again", "sources.city")]
     [InlineData("source down", "other columns", DoesNotFit + ", ask again", "sources.city", Column)]
     [InlineData("busy", "fits", "known facts, ask again", "sources.city")]
-    [InlineData("busy", "nothing", CitySilent + ", ask again", "sources.city")]
+    [InlineData("busy", "nothing", TableSilent + ", ask again", "sources.city")]
     [InlineData("busy", "other columns", DoesNotFit + ", ask again", "sources.city", Column)]
     [InlineData("not asked", "fits", "known facts")]
-    [InlineData("not asked", "nothing", CitySilent + ", ask again")]
+    [InlineData("not asked", "nothing", TableSilent + ", ask again")]
     [InlineData("not asked", "other columns", DoesNotFit + ", ask again", Column)]
     public async Task A_layer_is_drawn_on_new_facts_on_known_facts_or_not_at_all(
         string answer,
@@ -111,7 +111,7 @@ public sealed class ActiveDocumentTests
                 }
 
                 return !known.TryGetValue(name, out var facts)
-                        ? $"Source {sourceOf[name]} cannot be read at the moment., ask again"
+                        ? TableSilent.Replace("city", sourceOf[name], StringComparison.Ordinal) + ", ask again"
                     : facts.Columns.All(c => c.Name != "class") ? DoesNotFit + ", ask again"
                     : asked ? "known facts, ask again"
                     : "known facts";

@@ -8,6 +8,7 @@ namespace Mapvolt.Config.Tests;
 public sealed class ActiveDocumentSourceTests
 {
     private const string Down = "Source city, layer lakes: no answer from db.internal:5432. Try again later.";
+    private const string OfTables = $"{Down} 1 more layer has the same error: ponds. The server tries again by itself.";
 
     private static string[] Names(int count) => [.. Enumerable.Range(0, count).Select(i => $"l{i:000}")];
 
@@ -25,16 +26,17 @@ public sealed class ActiveDocumentSourceTests
     )
     {
         var world = Without(kind, "city");
-        world.Message = _ => Down;
+        var isBusy = kind == ErrorKind.Busy;
+        world.Message = l => isBusy ? Down.Replace("lakes", l.Name, StringComparison.Ordinal) : Down;
         var text = Head + Layer("lakes") + Layer("ponds") + Layer("fields", "land");
 
         var result = await world.CompileActive(text, Known(known.Split(' ')));
 
         Assert.Equal(
-            new ConfigurationError(3, 3, "sources.city", $"sources.city: {count} {Down}"),
+            new ConfigurationError(3, 3, "sources.city", $"sources.city: {count} {(isBusy ? OfTables : Down)}"),
             Assert.Single(result.Warnings)
         );
-        Assert.All(result.Snapshot.Unavailable, l => Assert.Equal(CitySilent, l.Reason));
+        Assert.All(result.Snapshot.Unavailable, l => Assert.Equal(TableSilent, l.Reason));
     }
 
     [Fact]

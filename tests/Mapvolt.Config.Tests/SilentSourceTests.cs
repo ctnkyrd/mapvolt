@@ -241,7 +241,7 @@ public sealed class SilentSourceTests
                     3,
                     3,
                     "sources.city",
-                    "sources.city: 3 layers keep what is known about their tables. Source city, layer b: the database does not answer. Try again later."
+                    "sources.city: 3 layers keep what is known about their tables. Source city, layer b: the database does not answer. Try again later. 2 more layers have the same error: c and d."
                 ),
                 new ConfigurationError(
                     4,

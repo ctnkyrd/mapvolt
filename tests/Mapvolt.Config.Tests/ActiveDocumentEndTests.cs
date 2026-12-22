@@ -36,7 +36,7 @@ public sealed class ActiveDocumentEndTests
 
         Assert.Equal("new facts", result.Of("fields"));
         Assert.Equal("known facts, ask again", result.Of("lakes"));
-        Assert.Equal(CitySilent + ", ask again", result.Of("ponds"));
+        Assert.Equal(TableSilent + ", ask again", result.Of("ponds"));
         Assert.Equal(
             new ConfigurationError(
                 3,
