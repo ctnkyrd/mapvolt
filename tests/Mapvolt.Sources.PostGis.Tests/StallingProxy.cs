@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace Mapvolt.Sources.PostGis.Tests;
@@ -25,6 +26,7 @@ internal sealed class StallingProxy : IDisposable
     private int _live;
     private int _peak;
     private int _accepted;
+    private int _systemsAsked;
 
     public StallingProxy(string targetConnection)
     {
@@ -43,6 +45,15 @@ internal sealed class StallingProxy : IDisposable
 
     /// <summary>Connections of the clients that are open now, the cancel requests included.</summary>
     public int Live => Volatile.Read(ref _live);
+
+    /// <summary>
+    /// A schema whose <c>spatial_ref_sys</c> the database reads instead of the one in <c>public</c>. The messages keep
+    /// their length, so the name has six letters.
+    /// </summary>
+    public string? SystemsFrom { get; init; }
+
+    /// <summary>How often a client named <c>spatial_ref_sys</c> in <c>public</c>; counted only with <see cref="SystemsFrom"/>.</summary>
+    public int SystemsAsked => Volatile.Read(ref _systemsAsked);
 
     public int Peak => Volatile.Read(ref _peak);
 
@@ -203,6 +214,16 @@ internal sealed class StallingProxy : IDisposable
                 if (read == 0)
                 {
                     return;
+                }
+
+                if (toServer && SystemsFrom is { Length: 6 } schema)
+                {
+                    var sent = Encoding.Latin1.GetString(buffer, 0, read);
+                    foreach (Match name in Regex.Matches(sent, "public(?=\"?\\.\"?spatial_ref_sys)"))
+                    {
+                        Interlocked.Increment(ref _systemsAsked);
+                        Encoding.Latin1.GetBytes(schema, buffer.AsSpan(name.Index));
+                    }
                 }
 
                 var passed = toServer ? await WaitForClientAsync(buffer, read) : ServerMayPass(read);
