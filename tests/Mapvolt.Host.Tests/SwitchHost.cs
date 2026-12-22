@@ -188,8 +188,7 @@ internal sealed class SwitchHost : IAsyncDisposable
         Assert.True(result.IsValid, string.Join("\n", result.Errors));
         var next = factory.Complete(
             ready,
-            $"revision {revision}",
-            revision,
+            new RevisionFacts(revision, default, null, null, null, ""),
             new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
         );
         return next;

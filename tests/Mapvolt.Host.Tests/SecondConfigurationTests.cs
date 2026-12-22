@@ -174,8 +174,7 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
         Assert.Empty(first.State.DownSources);
         var next = server.Factory.Complete(
             ready,
-            "revision 2",
-            2,
+            new RevisionFacts(2, default, null, null, null, ""),
             new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
         );
         server.All.Switch(next);
@@ -232,8 +231,7 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
         // Without a compile no pool has a connection that a hidden question could use.
         var untouched = server.Factory.Complete(
             server.Factory.Prepare(document),
-            "revision 2",
-            2,
+            new RevisionFacts(2, default, null, null, null, ""),
             new Compiled(first.State.Current!, [], [])
         );
         var ready = server.Factory.Prepare(document);
@@ -249,8 +247,7 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
         {
             var next = server.Factory.Complete(
                 ready,
-                "revision 2",
-                2,
+                new RevisionFacts(2, default, null, null, null, ""),
                 new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
             );
             Assert.Same(ready.State, next.State);
