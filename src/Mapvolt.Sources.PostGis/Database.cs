@@ -145,6 +145,7 @@ internal sealed class Database : IAsyncDisposable
         bool layerIsKnown = false
     )
     {
+        // The compiler of snapshots compares this start with the names it knows, to put equal errors into one line.
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
         var postgres = error as PostgresException;
         var inFunction = postgres is not null && IsInFunction(postgres);
@@ -153,6 +154,10 @@ internal sealed class Database : IAsyncDisposable
             ? $"{where}: the database does not answer. Try again later."
             : postgres.SqlState switch
             {
+                PostgresErrorCodes.QueryCanceled when purpose is null => string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{where}: the query on its table did not end within {_deadline.TotalSeconds:0.###} s (limits.deadline) when the server read it. Check the indexes of the table, or what the view does."
+                ),
                 PostgresErrorCodes.QueryCanceled => string.Create(
                     CultureInfo.InvariantCulture,
                     $"{where}: the query did not end within {_deadline.TotalSeconds:0.###} s. {Advice(purpose)}"
@@ -172,6 +177,8 @@ internal sealed class Database : IAsyncDisposable
                 PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
                 PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
                 _ when noPostGis => PostGisMissing(where),
+                _ when purpose is null && IsOfTable(postgres) =>
+                    $"{where}: the database reported error {postgres.SqlState} when the server read its table. The PostgreSQL log has the message.",
                 PostgresErrorCodes.InvalidPassword
                 or PostgresErrorCodes.InvalidAuthorizationSpecification
                 or PostgresErrorCodes.InvalidCatalogName
