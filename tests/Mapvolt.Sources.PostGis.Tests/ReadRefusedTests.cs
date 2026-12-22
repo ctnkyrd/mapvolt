@@ -71,6 +71,12 @@ public sealed class ReadRefusedTests : IAsyncLifetime
         $"Source city, layer {layer}: the table has changed since the configuration was loaded. "
         + "Ask the operator to check it.";
 
+    /// <summary>The text of a 42883 that came again after an inspection found the table unchanged.</summary>
+    internal static string Missing(string layer) =>
+        $"Source city, layer {layer}: the database says that a function or operator for this layer is missing or not "
+        + "visible to this server. The table has not changed. Trying again does not help until the operator has fixed "
+        + "it. Ask the operator to check the log.";
+
     /// <summary>A map of the layer whose only rule draws the rows that fit the condition.</summary>
     internal static LayerQuery Map(LayerDefinition layer, LayerFacts facts, RowFilter condition) =>
         Layers.Query(layer, facts, Layers.Everything, conditions: [condition], style: Layers.Style(Layers.Rule(0)));
@@ -344,15 +350,19 @@ public sealed class ReadRefusedTests : IAsyncLifetime
         return (source, query, facts, plainQuery);
     }
 
-    /// <summary>The map is refused as before, with the text of a changed table, but does not name the layer.</summary>
+    /// <summary>
+    /// The refusal does not name the layer as stale. Its text says that the table has not changed and names neither the
+    /// operator nor its types; the error of PostgreSQL inside, which is for the log, does.
+    /// </summary>
     private static async Task LatchedAsync(IVectorSource source, LayerQuery query)
     {
         var (chunks, error) = await RefusedAsync(source, query);
 
         Assert.Empty(chunks);
-        Assert.Equal((ErrorKind.SourceUnavailable, Changed(query.Layer.Definition.Name)), (error.Kind, error.Message));
+        Assert.Equal((ErrorKind.SourceUnavailable, Missing(query.Layer.Definition.Name)), (error.Kind, error.Message));
         var postgres = Assert.IsType<PostgresException>(error.InnerException);
         Assert.Equal("42883", postgres.SqlState);
+        Assert.Contains("refused_kind", postgres.MessageText, StringComparison.Ordinal);
         Assert.True(postgres.Position > 0, $"position {postgres.Position}");
         Assert.Null(error.StaleLayer);
     }
@@ -364,6 +374,19 @@ public sealed class ReadRefusedTests : IAsyncLifetime
         var (source, query, _, _) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
 
         await LatchedAsync(source, query);
+    }
+
+    /// <summary>Only a missing function or operator is held. A dropped column is a changed table, and is told so.</summary>
+    [Fact]
+    public async Task A_column_dropped_while_a_42883_is_held_is_stale_with_the_text_of_a_changed_table()
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var (source, query, _, _) = await RefusedAfterAnUnchangedInspectionAsync(sources, readBetween: false);
+        await LatchedAsync(source, query);
+
+        await ReaderDatabase.RunAsync($"ALTER TABLE {Table} DROP COLUMN kind");
+
+        await StaleAsync(source, query, "42703");
     }
 
     /// <summary>A read that works proves only that its own statement works. Only the 60 s end the latch.</summary>

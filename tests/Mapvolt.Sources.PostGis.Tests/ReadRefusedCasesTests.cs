@@ -271,8 +271,11 @@ public sealed class ReadRefusedCasesTests
             await ToEnumAsync();
             var after = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => RefusedAsync(source, query)));
 
-            Assert.All(before, r => Assert.Equal("refused", r.Error.StaleLayer));
+            Assert.All(before, r =>
+                Assert.Equal(("refused", Changed("refused")), (r.Error.StaleLayer, r.Error.Message))
+            );
             Assert.All(after, r => Assert.Equal(("42883", null), (Code(r.Error), r.Error.StaleLayer)));
+            Assert.All(after, r => Assert.Equal(Missing("refused"), r.Error.Message));
         }
         finally
         {
