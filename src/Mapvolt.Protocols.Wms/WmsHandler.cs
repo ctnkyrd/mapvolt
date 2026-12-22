@@ -217,7 +217,7 @@ internal sealed partial class WmsHandler
         }
         else if (known.InnerException is { } cause)
         {
-            RequestFailed(cause, known.Kind, id);
+            RequestFailed(cause, known.Kind, id, known.Message);
         }
 
         var response = context.Response;
@@ -351,8 +351,8 @@ internal sealed partial class WmsHandler
     )]
     private partial void ClientTooSlow(string requestId);
 
-    [LoggerMessage(LogLevel.Warning, "WMS request {RequestId} ended with {Kind}.")]
-    private partial void RequestFailed(Exception exception, ErrorKind kind, string requestId);
+    [LoggerMessage(LogLevel.Warning, "WMS request {RequestId} ended with {Kind}: {Text}")]
+    private partial void RequestFailed(Exception exception, ErrorKind kind, string requestId, string text);
 
     [LoggerMessage(LogLevel.Error, "WMS request {RequestId} failed with an internal error.")]
     private partial void InternalError(Exception exception, string requestId);
