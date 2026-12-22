@@ -27,8 +27,9 @@ you are named in the fix if you like.
   owner of a schema can rename a published table and put a view of their own under its name. The members of these
   roles count too. So does any role that can make itself a member: a superuser, a role with ADMIN OPTION on one of
   them, and, on PostgreSQL 15 and older, a role with CREATEROLE. In most installations these are you and your
-  colleagues. Give these rights only to people you trust. No other role can make the server run its code through the
-  queries that the server writes itself.
+  colleagues. Give these rights only to people you trust. A view of theirs can also be slow or use much memory, and so
+  stop more than its own layer. No other role can make the server run its code through the queries that the server
+  writes itself.
 - A role that may create objects in the schema that holds PostGIS can make a layer fail. It adds a function with the
   name of a PostGIS function and one more argument that has a default. PostgreSQL then cannot choose between the two
   and refuses the call. The server never runs the added function. Before PostgreSQL 15 every role could create objects
