@@ -60,9 +60,9 @@ public sealed class ClosedFormProjection : IProjection
             batch,
             Find(from, view.Crs) switch
             {
-                Operation.ToMercator => AxisFormula.ToMercator,
-                Operation.FromMercator => AxisFormula.FromMercator,
-                _ => AxisFormula.Linear,
+                Operation.ToMercator => PointFormula.ToMercator,
+                Operation.FromMercator => PointFormula.FromMercator,
+                _ => PointFormula.Linear,
             },
             view,
             thinning,
