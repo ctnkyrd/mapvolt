@@ -57,7 +57,8 @@ for (const client of oneEach) {
 
     // The server still answers, and the next map is right.
     expect((await fetch(`${world.mapvolt}/health/ready`)).status).toBe(200);
-    // Cancelled requests are no errors of the server: its log has no line above the level "info".
-    expect(world.serverLog().split("\n").filter((line) => /\s(warn|fail|crit)\s/.test(line))).toEqual([]);
+    // Cancelled requests are no errors of the server: since its start its log has no line above the level "info".
+    const log = world.serverLog().replace(/^.*?The server is ready\./s, ""); // if missing, all of it counts
+    expect(log.split("\n").filter((line) => /\s(warn|fail|crit)\s/.test(line))).toEqual([]);
   });
 }
