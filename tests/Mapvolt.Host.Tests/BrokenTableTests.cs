@@ -65,6 +65,15 @@ public sealed class BrokenTableTests : IAsyncLifetime
         Assert.Equal(_good, round.Snapshot.InOrder.Select(l => l.Definition.Name));
         Assert.Equal(_bad, round.Unchecked); // asked again in the next round
         Assert.Empty(round.Misfits); // the error may pass
+        Assert.Equal(
+            $"sources.city: {Pairs} layers are unavailable. Source city, layer bad1: the database reported error 22012 when "
+                + "the server read its table. The PostgreSQL log has the message. 19 more layers have the same error: "
+                + $"{string.Join(", ", _bad[1..11])} and 9 others. The server tries again by itself.",
+            Assert.Single(round.Warnings, w => w.Path == "sources.city").Message
+        );
+        Assert.All(round.Snapshot.Unavailable, l =>
+            Assert.Equal("Its table in source city cannot be read at the moment.", l.Reason)
+        );
     }
 
     private async Task RunAsync(string sql)

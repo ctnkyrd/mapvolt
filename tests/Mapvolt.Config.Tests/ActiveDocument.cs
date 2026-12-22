@@ -13,7 +13,11 @@ internal static class ActiveDocument
     public static LayerFacts OtherColumns =>
         FakeSource.Facts([new AttributeColumn("secret_column", AttributeType.Int64)]);
 
-    public const string CitySilent = "Source city cannot be read at the moment.";
+    /// <summary>
+    /// For a layer of <c>city</c>. One text for an error of the table, a source that is away and a layer that the round
+    /// did not reach: another text would be another snapshot, and which layers a round reaches is chance.
+    /// </summary>
+    public const string TableSilent = "Its table in source city cannot be read at the moment.";
 
     public static Dictionary<string, LayerFacts> Known(params string[] names) =>
         names.ToDictionary(n => n, _ => SilentSourceWorld.Facts(SilentSourceWorld.RowsBefore));

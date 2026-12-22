@@ -130,8 +130,47 @@ public sealed class LoopRoundTests
         await rig.PassAsync(60 + 5 + 5);
         Assert.Equal([0, 5, 65, 70, 75], rig.AskedAt("lakes")); // three rounds of silence
         var lakes = Assert.Single(rig.State.Current!.Unavailable);
-        Assert.Equal("Source city cannot be read at the moment.", lakes.Reason);
+        Assert.Equal("Its table in source city cannot be read at the moment.", lakes.Reason);
         Assert.Equal(extent.Geographic, lakes.Extent?.Geographic);
+    }
+
+    /// <summary>
+    /// Each question costs a second, so a round of 30 s reaches a few of the 500 layers, and others each time. That is
+    /// no news for a client: the Capabilities are kept as long as the snapshot is the same object.
+    /// </summary>
+    [Theory]
+    [InlineData(ErrorKind.Busy)]
+    [InlineData(ErrorKind.SourceUnavailable)]
+    public async Task Rounds_that_reach_other_layers_each_time_keep_the_snapshot(ErrorKind first)
+    {
+        LoopRig? rig = null;
+        var turn = new Lock();
+        rig = new LoopRig(_ => Slow(first), Many(500));
+        await rig.StartAsync();
+        await rig.RestAsync();
+        var snapshot = rig.State.Current;
+        rig.Answer = _ => Slow(ErrorKind.Busy);
+        for (var round = 1; round <= 5; round++)
+        {
+            var asked = rig.Asked;
+            rig.Clock.Advance(TimeSpan.FromSeconds(5));
+            await UntilAsync(() => rig.Asked >= asked + 30, $"round {round}");
+            await rig.RestAsync();
+            Assert.InRange(rig.Asked - asked, 30, 30 + 2 * 8);
+            Assert.Same(snapshot, rig.State.Current);
+        }
+
+        Task<LayerFacts> Slow(ErrorKind kind)
+        {
+            // One at a time: the clock shows 30 s a moment before the round hears of it. Without the lock the other seven
+            // could ask any number of layers in that moment, which no real clock allows.
+            lock (turn)
+            {
+                rig!.Clock.Advance(TimeSpan.FromSeconds(1));
+            }
+
+            return Fails(kind);
+        }
     }
 
     [Fact]

@@ -57,11 +57,14 @@ public sealed class LoopModelTests
             string[] misfits = [.. says.Where(s => s.Value is "misses" or "dropped").Select(s => s.Key)];
             (string Reason, Box? Box) Off(string l) =>
                 says[l] == "busy"
-                    ? ($"Source {(l == "parks" ? "land" : "city")} cannot be read at the moment.", off[l].Box)
+                    ? (
+                        $"Its table in source {(l == "parks" ? "land" : "city")} cannot be read at the moment.",
+                        off[l].Box
+                    )
                     : (Misfit, off[l].Box ?? (says[l] == "misses" ? box : null));
             var now = says.Keys.Where(l => says[l] != "fits").ToDictionary(l => l, Off);
             string[] news = [.. misfits.Where(l => known.GetValueOrDefault(l) != says[l])];
-            var silent = now.Values.Select(l => l.Reason).Where(r => r != Misfit).Distinct();
+            var silent = says.Where(s => s.Value == "busy").Select(s => s.Key == "parks" ? "land" : "city").Distinct();
             log += string.Concat((isReady ? news : silent).Select(_ => "warn "));
             log +=
                 !isReady && misfits.Length > 0 ? "crit "

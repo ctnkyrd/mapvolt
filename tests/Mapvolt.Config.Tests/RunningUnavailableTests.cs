@@ -55,7 +55,7 @@ public sealed class RunningUnavailableTests
             now == "fits" ? "new facts"
             : !same || (before == "works" && !silent) ? "refused"
             : before == "works" ? "known facts, ask again"
-            : (silent ? CitySilent : DoesNotFit) + ", ask again";
+            : (silent ? TableSilent : DoesNotFit) + ", ask again";
         // Without a running configuration nothing is forgiven, so these are the texts of today.
         var problems = silent || now == "fits" ? [] : (await World((name, now)).Compile(text, null)).Errors;
         var world = World((name, now));
@@ -111,11 +111,13 @@ public sealed class RunningUnavailableTests
         var text = Head + Layer("roads") + Layer("lakes") + Layer("fields", "land") + Layer("ponds");
         var running = await RunningWith(text, ("lakes", "busy"), ("ponds", "dropped"));
         var world = Without(kind, "city");
-        world.Message = _ => down;
+        var isBusy = kind == ErrorKind.Busy;
+        world.Message = l => isBusy ? down.Replace("roads", l.Name, StringComparison.Ordinal) : down;
+        var others = isBusy ? " 2 more layers have the same error: lakes and ponds." : "";
 
         var result = await world.Accepted("# one more line\n" + text, running);
 
-        Assert.Equal(new(4, 3, "sources.city", $"sources.city: {counts} {down}"), result.Warnings[0]);
+        Assert.Equal(new(4, 3, "sources.city", $"sources.city: {counts} {down}{others}"), result.Warnings[0]);
         Assert.Equal(
             [(10, 3, "layers.lakes"), (16, 3, "layers.ponds")],
             result.Warnings.Skip(1).Select(w => (w.Line, w.Column, w.Path))
@@ -137,6 +139,7 @@ public sealed class RunningUnavailableTests
             .Compile(text + Layer("fields", "land", "    key: nope\n"), running);
 
         Assert.InRange(world.Asked.Length, 1, 8); // as many as run side by side
+        Assert.All(accepted.Snapshot!.Unavailable, l => Assert.Equal(TableSilent, l.Reason)); // also of those not asked
         Assert.Equal("layers.fields.key", Assert.Single(refused.Errors).Path);
         Assert.All([accepted, refused], r => Assert.Single(r.Warnings, w => w.Path == "sources.city"));
     }

@@ -29,7 +29,7 @@ public sealed class StatePageTests
         var map = "&LAYERS=parks&STYLES=&CRS=EPSG:3857&BBOX=0,0,256,256&WIDTH=256&HEIGHT=256&FORMAT=image/png";
         var (status, text) = await GetAsync(host, "/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" + map);
         Assert.Equal(503, status);
-        Assert.Contains("Source land cannot be read at the moment.", text, StringComparison.Ordinal);
+        Assert.Contains("Its table in source land cannot be read at the moment.", text, StringComparison.Ordinal);
     }
 
     /// <summary>Here tables do not fit, so no source is named. One name is not allowed today; the page does not rely on that.</summary>
