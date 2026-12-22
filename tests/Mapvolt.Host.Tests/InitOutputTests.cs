@@ -71,6 +71,9 @@ public sealed class InitOutputTests : IDisposable
         Assert.Equal(expected.Select(l => $"mapvolt: {l}"), run.Lines);
         Assert.Equal(0, run.Code);
         Assert.Equal(new SurveyOptions(), _rig.Asked); // all schemas, with the limits of the survey
+        // The survey plans as the server will: with the source that the server reads from this draft.
+        var document = ConfigurationDocument.Parse(Encoding.UTF8.GetString(run.Draft)).Document!;
+        Assert.Equal(Assert.Single(document.Sources), _rig.Source);
     }
 
     /// <summary>Takes so many bytes and then fails, as a full disk behind a shell does.</summary>
@@ -109,6 +112,27 @@ public sealed class InitOutputTests : IDisposable
             var file = Path.Combine(_rig.Folder, error.GetType().Name);
             Assert.Equal(0, (await _rig.RunAsync(survey, "--output", file)).Code); // it does not touch standard output
         }
+    }
+
+    /// <summary>The draft is there, so nothing may say that it is not. The error stream fails once, at a later line.</summary>
+    [Theory]
+    [InlineData("The draft has", 1)]
+    [InlineData("read it first", 2)]
+    public async Task An_error_after_the_draft_does_not_deny_it(string lost, int before)
+    {
+        var survey = Of(Layer("s", "a"));
+        const string After =
+            "mapvolt: init stopped on an unexpected error after it wrote the draft. The error is of the type IOException. "
+            + "Read the draft before you use it. This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues.";
+        _rig.Lost = lost;
+
+        var output = await _rig.RunAsync(survey);
+        var file = await _rig.RunAsync(survey, "--output", _rig.Output);
+
+        Assert.Equal((1, before + 1, After), (output.Code, output.Lines.Length, output.Lines[^1]));
+        Assert.Equal((1, before + 1, After), (file.Code, file.Lines.Length, file.Lines[^1]));
+        Assert.Equal(DraftOf(survey), output.Draft);
+        Assert.Equal(DraftOf(survey), await File.ReadAllBytesAsync(_rig.Output, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -193,10 +217,11 @@ public sealed class InitOutputTests : IDisposable
             "--output",
             _rig.Output
         );
-        var many = new Survey([.. Enumerable.Repeat(late, 1000)], 0, false);
+        var many = new Survey([.. Enumerable.Repeat(late, 1000)], 0, WideRights: true);
         var run = await _rig.RunAsync(many, "--schema", "s");
+        Assert.Equal($"mapvolt: {Rights}", run.Lines[1]);
         Assert.Equal($"mapvolt: 1,000 tables were not checked {Again} add them under layers by hand.", run.Lines[^1]);
-        Assert.Equal((2, 3), (run.Code, run.Lines.Length));
+        Assert.Equal((2, 4), (run.Code, run.Lines.Length));
         await TellsAsync(
             Of(Layer("s", "a")),
             0,
@@ -316,9 +341,45 @@ public sealed class InitOutputTests : IDisposable
         Assert.Equal((1, 0), (run.Code, run.Draft.Length));
         Assert.Equal(
             $"mapvolt: init cannot write {file}. Check that the folder exists and that this user may write there.",
-            run.Lines[^1]
+            Assert.Single(run.Lines)
         );
+        Assert.Null(_rig.Asked); // a survey can take minutes, so the folder is looked for first
         Assert.False(Path.Exists(file));
+    }
+
+    [Fact]
+    public async Task A_folder_that_goes_away_during_the_survey_is_named_as_well()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_rig.Folder, "short"));
+        var file = Path.Combine(folder.FullName, "draft.yaml");
+
+        var run = await _rig.RunAsync(
+            _ =>
+            {
+                folder.Delete();
+                return Task.FromResult(Of(Layer("s", "a")));
+            },
+            "--output",
+            file
+        );
+
+        Assert.Equal((1, 0), (run.Code, run.Draft.Length));
+        Assert.StartsWith($"mapvolt: init cannot write {file}. ", Assert.Single(run.Lines), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_without_a_folder_is_made_where_the_program_runs()
+    {
+        var file = $"mapvolt-init-{Guid.NewGuid():N}.yaml";
+        try
+        {
+            Assert.Equal(0, (await _rig.RunAsync(Of(Layer("s", "a")), "--output", file)).Code);
+            Assert.True(File.Exists(Path.Combine(Environment.CurrentDirectory, file)));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]

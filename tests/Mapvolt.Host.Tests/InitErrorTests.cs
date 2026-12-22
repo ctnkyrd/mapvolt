@@ -23,6 +23,9 @@ public sealed class InitErrorTests : IDisposable
         "init cannot draft this schema: write the layers you need into the document by hand. A layer needs only source "
         + "and table.";
 
+    private const string Bug =
+        "Nothing was written. This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues.";
+
     private readonly InitRig _rig = new();
 
     public void Dispose() => _rig.Dispose();
@@ -257,7 +260,7 @@ public sealed class InitErrorTests : IDisposable
         var wrong = new Survey([Layer("s", "a") with { SridFromRows = -1 }], 0, false);
         await EndsAsync(
             wrong,
-            "The draft that init made is not valid. Nothing was written. This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues."
+            "The draft that init made is not valid. The error is of the type InvalidOperationException. " + Bug
         );
 
         async Task EndsAsync(Survey found, string expected, params string[] args)
@@ -275,12 +278,37 @@ public sealed class InitErrorTests : IDisposable
     [Fact]
     public async Task Only_the_writer_can_say_that_the_draft_is_not_valid()
     {
-        var neither = Layer("s", "a") with { Facts = null };
+        var neither = new Survey([Layer("s", "a") with { Facts = null }], 0, false);
+        var error = Assert.ThrowsAny<Exception>(() => DraftWords.Of(neither, null, _rig.Reference));
 
-        var error = await Record.ExceptionAsync(() => _rig.RunAsync(new Survey([neither], 0, false)));
+        await StopsAsync(Unexpected(error), _ => Task.FromResult(neither));
+    }
 
-        Assert.NotNull(error);
-        Assert.DoesNotContain("not valid", _rig.Messages, StringComparison.Ordinal);
+    private static string Unexpected(Exception error) =>
+        $"init stopped on an unexpected error. The error is of the type {error.GetType().Name}. {Bug}";
+
+    /// <summary>Its message and its trace can hold a value of the connection, so only its type is told.</summary>
+    [Fact]
+    public async Task An_unexpected_error_shows_only_its_type()
+    {
+        const string Found =
+            "Found 3 tables and views with a geometry or geography column. Checking them as the server does at its start. "
+            + "init only sends reads.\nmapvolt: ";
+        Exception[] errors =
+        [
+            new InvalidOperationException("Password=hunter2", new NpgsqlException("hunter2")),
+            new NpgsqlException("hunter2"),
+            new OperationCanceledException("hunter2"),
+        ];
+        foreach (var error in errors)
+        {
+            await StopsAsync(Unexpected(error), _ => throw error);
+            await StopsAsync(Found + Unexpected(error), tell =>
+            {
+                tell(0, 3);
+                return Task.FromException<Survey>(error);
+            });
+        }
     }
 
     /// <summary>These values are words of our own texts and names of tables. Only a text of the driver loses them.</summary>

@@ -94,7 +94,11 @@ public sealed class CommandLineTests
         );
     }
 
+    /// <summary>Whoever mixes up two options pastes a connection here, so a refusal never repeats the value.</summary>
     [Theory]
+    [InlineData("")]
+    [InlineData("Host=db;Password=hunter2")]
+    [InlineData("http://127.0.0.1:8080")]
     [InlineData("8080")]
     [InlineData(":8080")]
     [InlineData("127.0.0.1:")]
@@ -102,14 +106,32 @@ public sealed class CommandLineTests
     [InlineData("127.0.0.1:-1")]
     [InlineData("a b:80")]
     [InlineData("a/b:80")]
-    public void A_listen_address_from_the_environment_is_checked_as_well(string listen)
+    public void A_wrong_listen_address_is_refused_and_not_shown(string listen)
     {
-        var error = Assert.Throws<ArgumentException>(() =>
-            CommandLine.Parse(["serve"], Environment(("MAPVOLT_LISTEN", listen)))
-        );
+        const string Option =
+            "The value of --listen is not host:port with a port from 0 to 65535. It is not shown, because it may hold a "
+            + "password. Write it without http://, for example --listen 127.0.0.1:8080 or --listen 0.0.0.0:8080.";
+        const string Variable =
+            "The value of MAPVOLT_LISTEN is not host:port with a port from 0 to 65535. It is not shown, because it may "
+            + "hold a password. Write it without http://, for example 127.0.0.1:8080 or 0.0.0.0:8080.";
+        foreach (var command in new[] { "serve", "health" })
+        {
+            Refuses(Option, null, command, "--listen", listen);
+            Refuses(Option, "127.0.0.1:1", command, "--listen=" + listen);
+            Refuses(Option, "no address", "--listen", listen, command);
+            if (listen.Length > 0) // an empty variable counts as not set
+            {
+                Refuses(Variable, listen, command);
+            }
+            // The variable is not read when the option is there.
+            Assert.Equal("a:1", CommandLine.Parse([command, "--listen", "a:1"], _ => listen).Listen);
+        }
 
-        Assert.Contains(listen, error.Message, StringComparison.Ordinal);
-        Assert.Contains("MAPVOLT_LISTEN", error.Message, StringComparison.Ordinal);
+        static void Refuses(string text, string? variable, params string[] args)
+        {
+            var environment = variable is null ? None : Environment(("MAPVOLT_LISTEN", variable));
+            Assert.Equal(text, Assert.Throws<ArgumentException>(() => CommandLine.Parse(args, environment)).Message);
+        }
     }
 
     [Theory]

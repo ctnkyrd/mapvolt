@@ -225,6 +225,51 @@ public sealed partial class InitReaderTests : IAsyncLifetime
         await AnswersAsync(server, $"{Schema}_parcels_view", $"{Schema}_tracks_view");
     }
 
+    /// <summary>What a shell can do to standard output and to new files.</summary>
+    [Fact]
+    public async Task The_draft_arrives_whole_or_the_exit_code_says_that_it_does_not()
+    {
+        await SqlAsync(
+            $"CREATE TABLE roads (id int PRIMARY KEY, geom geometry(Point, 3857)); GRANT SELECT ON roads TO {Reader};"
+        );
+        string[] args = ["init", "--source", InitProgram.Reference, "--schema", Schema];
+        var draft = (await RunAsync(args[3..])).Draft;
+
+        // The shell waits for the end of its input, so the reader is gone before the program starts.
+        using var alone = InitProgram.Start(_connection, "read line; ", args);
+        var unread = await InitProgram.EndAsync(alone, read: false);
+        Assert.Equal(1, unread.Code);
+        Assert.Equal(2, unread.Lines.Length);
+        Assert.StartsWith(
+            "mapvolt: The draft could not be written to standard output, so it is missing or incomplete. ",
+            unread.Lines[1],
+            StringComparison.Ordinal
+        );
+
+        // Other programs write to the same file before and after it.
+        var shared = Path.Combine(_folder, "shared.yaml");
+        using var between = InitProgram.Start(
+            _connection,
+            $"exec > '{shared}'; echo '# before'; \"$0\" \"$@\"; code=$?; echo '# after'; exit $code; ",
+            args
+        );
+        Assert.Equal(0, (await InitProgram.EndAsync(between)).Code);
+        Assert.Equal($"# before\n{Encoding.UTF8.GetString(draft)}# after\n", await File.ReadAllTextAsync(shared, Ct));
+
+        // The mode of a new file loses every right here, also those of its owner.
+        using var closed = InitProgram.Start(
+            _connection,
+            "umask 777; exec \"$0\" \"$@\"; ",
+            [.. args, "--output", Output]
+        );
+        Assert.Equal(0, (await InitProgram.EndAsync(closed)).Code);
+        Assert.Equal(draft, await File.ReadAllBytesAsync(Output, Ct));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Output));
+        }
+    }
+
     // The program may not write a byte into a file, as on a full disk. On Linux .NET itself would need a file to start,
     // and does not with this variable.
     private const string Full = "export DOTNET_EnableWriteXorExecute=0; trap '' XFSZ; ulimit -f 0; ";
@@ -255,7 +300,7 @@ public sealed partial class InitReaderTests : IAsyncLifetime
         );
         var full = await InitProgram.EndAsync(process);
         Assert.Equal(
-            $"mapvolt: init cannot write {Output}. Check that the folder exists and that this user may write there.",
+            $"mapvolt: init could not finish writing {Output}. Check the free space on that disk, delete the file if it is still there, and run mapvolt init again.",
             full.Lines[^1]
         );
         Assert.Equal((1, 0), (full.Code, full.Draft.Length));

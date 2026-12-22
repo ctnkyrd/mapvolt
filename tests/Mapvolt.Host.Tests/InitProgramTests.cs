@@ -54,15 +54,23 @@ internal static class InitProgram
         return Process.Start(start)!;
     }
 
-    public static async Task<Run> EndAsync(Process process)
+    /// <param name="process">From <see cref="Start"/>.</param>
+    /// <param name="read">False: nobody reads its standard output, as behind a pipe whose reader has ended.</param>
+    public static async Task<Run> EndAsync(Process process, bool read = true)
     {
         var ct = TestContext.Current.CancellationToken;
         using var draft = new MemoryStream();
+        var output = process.StandardOutput.BaseStream;
+        if (!read)
+        {
+            output.Close();
+            output = Stream.Null;
+        }
         process.StandardInput.Close();
         var error = process.StandardError.ReadToEndAsync(ct);
         try
         {
-            await process.StandardOutput.BaseStream.CopyToAsync(draft, ct).WaitAsync(TimeSpan.FromSeconds(60), ct);
+            await output.CopyToAsync(draft, ct).WaitAsync(TimeSpan.FromSeconds(60), ct);
             await process.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
         }
         finally

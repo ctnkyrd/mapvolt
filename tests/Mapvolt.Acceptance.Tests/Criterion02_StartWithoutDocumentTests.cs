@@ -96,8 +96,12 @@ public sealed class Criterion02_StartWithoutDocumentTests : IAsyncLifetime
     {
         var error = Assert.Throws<ArgumentException>(() => MapvoltHost.Build(["serve", "--listen", listen]));
 
-        Assert.Contains(listen, error.Message, StringComparison.Ordinal);
-        Assert.Contains("--listen", error.Message, StringComparison.Ordinal);
+        // The value is not shown, because a connection with its password may stand in the wrong place.
+        Assert.Equal(
+            "The value of --listen is not host:port with a port from 0 to 65535. It is not shown, because it may hold a "
+                + "password. Write it without http://, for example --listen 127.0.0.1:8080 or --listen 0.0.0.0:8080.",
+            error.Message
+        );
     }
 
     [Fact]
