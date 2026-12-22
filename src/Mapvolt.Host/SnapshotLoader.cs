@@ -94,9 +94,10 @@ internal sealed partial class SnapshotLoader(
                 await SleepAsync(pause, ended, ct);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
-            // The server is stopping.
+            // The server is stopping, or this configuration was replaced. Its connections may close under the round, so
+            // nothing that ends it now is an error.
         }
     }
 
@@ -149,7 +150,7 @@ internal sealed partial class SnapshotLoader(
             _failure = null;
             return pause;
         }
-        catch (Exception error) when (!(error is OperationCanceledException && ct.IsCancellationRequested))
+        catch (Exception error) when (!ct.IsCancellationRequested)
         {
             // A bug of ours, or a state of the database that we did not foresee. The server stays alive with what it
             // has, which everybody sees, instead of leaving in a loop of restarts.
@@ -187,6 +188,9 @@ internal sealed partial class SnapshotLoader(
                 ask,
                 _time
             );
+            await keysRead;
+            // A source may ignore its token. Nothing is said or changed for a configuration that was replaced.
+            ct.ThrowIfCancellationRequested();
 
             if (before is not null)
             {
@@ -194,7 +198,6 @@ internal sealed partial class SnapshotLoader(
             }
             else
             {
-                await keysRead;
                 if (!Start(result))
                 {
                     return null;
