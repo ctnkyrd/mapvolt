@@ -172,6 +172,7 @@ public sealed class SqlTests
         yield return ("catalog-key-order", () => CatalogSql.KeyOrder(Table(), ["id", "class"]));
         yield return ("catalog-rows", () => CatalogSql.EstimateRows(Table()));
         yield return ("catalog-srids", () => CatalogSql.SampleSrids(Table()));
+        yield return ("catalog-srid-authority", () => CatalogSql.SridAuthority(Table()));
         yield return ("catalog-unreadable-columns", () => CatalogSql.UnreadableColumns);
         yield return ("connection-settings", () => Database.SettingsCheck);
         yield return ("catalog-extent-estimated", () => string.Join(";\n", CatalogSql.EstimatedExtentBatch(Table())));

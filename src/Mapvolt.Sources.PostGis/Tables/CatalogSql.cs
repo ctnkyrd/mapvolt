@@ -241,6 +241,16 @@ internal static class CatalogSql
             """;
     }
 
+    /// <summary>
+    /// $1 the SRID. What the number means: PostGIS takes any row, and other programs add their own. At most one row,
+    /// because the SRID is the primary key.
+    /// </summary>
+    public static string SridAuthority(TableInfo table) => $"""
+        SELECT s.auth_name::pg_catalog.text, s.auth_srid::pg_catalog.int4
+        FROM {PostGis(table)}.spatial_ref_sys AS s
+        WHERE s.srid OPERATOR(pg_catalog.=) $1::pg_catalog.int4
+        """;
+
     /// <summary>Fast, because a B-tree finds NULL like any other value.</summary>
     public static string HasNull(TableInfo table, IEnumerable<string> columns) =>
         $"SELECT EXISTS (SELECT FROM {table.QuotedName} WHERE "

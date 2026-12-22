@@ -8,6 +8,9 @@ namespace Mapvolt.Sources.PostGis.Tables;
 
 internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<string> Columns);
 
+/// <summary>Whose system an SRID is, and its number there, as the database has them.</summary>
+internal sealed record SridAuthority(string? Name, int? Number);
+
 /// <summary>What a survey asks first. See <see cref="CatalogSql.DraftCounts"/>.</summary>
 internal sealed record DraftCounts(bool IsPowerful, bool WideRights, bool HasSchema, bool HasPostGis, long Tables);
 
@@ -239,6 +242,20 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
     /// <summary>The different SRIDs among the first 1,000 geometries: for columns whose type does not say it.</summary>
     public async Task<int[]> SampleSridsAsync(TableInfo table) =>
         await ScalarAsync<int[]>(CatalogSql.SampleSrids(table)).ConfigureAwait(false) ?? [];
+
+    /// <summary>Null: PostGIS has no row for this SRID.</summary>
+    public Task<SridAuthority?> SridAuthorityAsync(TableInfo table, int srid) =>
+        RunAsync(
+            CatalogSql.SridAuthority(table),
+            async reader =>
+                await reader.ReadAsync(ct).ConfigureAwait(false)
+                    ? new SridAuthority(
+                        reader.IsDBNull(0) ? null : reader.GetString(0),
+                        reader.IsDBNull(1) ? null : reader.GetInt32(1)
+                    )
+                    : null,
+            srid
+        );
 
     public async Task<bool> AllPartitionsHaveSpatialIndexAsync(TableInfo table) =>
         await ScalarAsync<bool>(CatalogSql.PartitionsWithSpatialIndex, table.Oid, table.GeometryColumn.Name)

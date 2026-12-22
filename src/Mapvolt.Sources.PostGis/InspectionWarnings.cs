@@ -4,6 +4,7 @@ namespace Mapvolt.Sources.PostGis;
 public enum InspectionWarning
 {
     SchemaWriters,
+    SridNotChecked,
     NoSpatialIndex,
     UnreadableColumn,
     KeyNotUnique,
@@ -21,6 +22,7 @@ public static class InspectionWarnings
     internal const string EveryRole = "every role may";
     internal const string OneRole = "the role ";
     internal const string SomeRoles = "the roles ";
+    internal const string SridNotChecked = "The SRID of ";
     internal const string NoSpatialIndex = "No spatial index on ";
     internal const string UnreadableColumn = "the server may not read column ";
     internal const string KeyNotUnique = "No unique index shows that key (";
@@ -35,6 +37,7 @@ public static class InspectionWarnings
         (EveryRole, InspectionWarning.SchemaWriters),
         (OneRole, InspectionWarning.SchemaWriters),
         (SomeRoles, InspectionWarning.SchemaWriters),
+        (SridNotChecked, InspectionWarning.SridNotChecked),
         (NoSpatialIndex, InspectionWarning.NoSpatialIndex),
         (UnreadableColumn, InspectionWarning.UnreadableColumn),
         (KeyNotUnique, InspectionWarning.KeyNotUnique),
