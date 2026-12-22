@@ -68,7 +68,8 @@ internal sealed class SilentRig : IVectorSources, IAsyncDisposable
     public static async Task<SilentRig> StartAsync(
         string document = LoopRig.Document,
         TimeSpan? patience = null,
-        Func<LayerDefinition, CancellationToken, Task<LayerFacts>>? inspect = null
+        Func<LayerDefinition, CancellationToken, Task<LayerFacts>>? inspect = null,
+        IProjection? projection = null
     )
     {
         var parsed = ConfigurationDocument.Parse(document);
@@ -80,7 +81,7 @@ internal sealed class SilentRig : IVectorSources, IAsyncDisposable
             parsed.Document!,
             "m.yaml",
             rig.Observed,
-            _projection,
+            projection ?? _projection,
             rig.State,
             rig.Outcome,
             Secrets.None,
