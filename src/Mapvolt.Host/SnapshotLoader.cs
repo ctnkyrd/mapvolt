@@ -38,7 +38,7 @@ internal sealed partial class SnapshotLoader(
     /// <summary>A table that does not fit waits for a person, so it is asked this many times less often.</summary>
     private const int SlowerForMisfits = 12;
 
-    private const int MostNamesInALine = 10;
+    internal const int MostNamesInALine = 10;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly CancellationTokenSource _stopping = new();
@@ -56,6 +56,8 @@ internal sealed partial class SnapshotLoader(
     // Of the last round. Only the loop uses them.
     private ImmutableArray<string> _unchecked = [];
     private string? _failure;
+
+    private readonly InspectionReport _inspections = new();
 
     // What was said about each layer that does not fit. The silence of its source changes nothing about that.
     private readonly Dictionary<string, string> _misfits = new(StringComparer.Ordinal);
@@ -255,6 +257,7 @@ internal sealed partial class SnapshotLoader(
         var snapshot = result.Snapshot;
         // Before the server is ready: whoever waits for the line that says so has read all of the lines of the load.
         LoadLines(snapshot);
+        ReportInspections(snapshot, _ => true, result.Warnings);
         state.Activate(snapshot);
         var layers = Counted(snapshot.Layers.Count + snapshot.Unavailable.Length, "layer", "layers");
         var off = snapshot.Unavailable.Length == 0 ? "" : $", {snapshot.Unavailable.Length:N0} of them unavailable";
@@ -335,6 +338,9 @@ internal sealed partial class SnapshotLoader(
 
         // Warnings about sources count only the layers of this round, so they are not repeated here.
         ReportMisfits(after, result);
+        // A layer that was not asked, or got no answer, has old facts. Their warnings are no news.
+        var unanswered = result.Unchecked.ToHashSet(StringComparer.Ordinal);
+        ReportInspections(after, name => ask.Contains(name) && !unanswered.Contains(name), []);
         string[] back = [.. before.Unavailable.Select(l => l.Definition.Name).Where(after.Layers.ContainsKey)];
         if (back.Length > 0)
         {
@@ -343,6 +349,19 @@ internal sealed partial class SnapshotLoader(
 
         static IEnumerable<(int, string)> ReasonsOf(Snapshot snapshot) =>
             snapshot.Unavailable.Select(l => (l.Index, l.Reason));
+    }
+
+    /// <summary>The warnings of the tables of these layers that were not said before, see <see cref="InspectionReport"/>.</summary>
+    private void ReportInspections(
+        Snapshot snapshot,
+        Func<string, bool> answered,
+        ImmutableArray<ConfigurationError> written
+    )
+    {
+        foreach (var line in _inspections.Lines(snapshot, answered, written))
+        {
+            Warned(line);
+        }
     }
 
     /// <summary>One line for each error of a layer that did not fail this way before, or one for all if they are many.</summary>
@@ -502,5 +521,5 @@ internal sealed partial class SnapshotLoader(
     )]
     private partial void Refused(string errors);
 
-    private static string Counted(int count, string one, string many) => $"{count:N0} {(count == 1 ? one : many)}";
+    internal static string Counted(int count, string one, string many) => $"{count:N0} {(count == 1 ? one : many)}";
 }
