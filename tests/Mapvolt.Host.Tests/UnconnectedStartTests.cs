@@ -61,7 +61,11 @@ public sealed class UnconnectedStartTests : IClassFixture<WfsDatabase>, IDisposa
             Assert.Equal((200, Degraded), (ready.Status, ready.Text));
             var off = await GetAsync(host.Client, Map("lakes"));
             Assert.Equal(503, off.Status);
-            Assert.Contains("Source city cannot be read at the moment.", off.Text, StringComparison.Ordinal);
+            Assert.Contains(
+                "Its table in source city cannot be read at the moment.",
+                off.Text,
+                StringComparison.Ordinal
+            );
             var drawn = await GetAsync(host.Client, Map("places"));
             Assert.Equal((200, "2"), (drawn.Status, drawn.Revision));
             var page = (await GetAsync(host.Client, "/")).Text;
