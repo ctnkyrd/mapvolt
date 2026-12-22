@@ -155,7 +155,7 @@ public static partial class SnapshotCompiler
             }
         });
 
-    /// <summary>One warning for each source that was silent: how many layers keep their facts, how many are lost.</summary>
+    /// <summary>For each source that was silent: how many layers keep their facts, how many are lost, and why.</summary>
     private static void WarnAboutSources(DocumentModel model, LayerOutcome[] outcomes, Fate[] fates, ErrorList warnings)
     {
         var first = FirstMessages(model.Layers, outcomes);
@@ -170,6 +170,7 @@ public static partial class SnapshotCompiler
             }
         }
 
+        var lines = new List<SourceLines>();
         for (var s = 0; s < model.Sources.Length; s++)
         {
             var name = model.Sources[s].Name;
@@ -178,9 +179,12 @@ public static partial class SnapshotCompiler
             {
                 var message = first.GetValueOrDefault(name)
                     ?? $"Source {name} did not answer within {RoundLimit.TotalSeconds:0} s.";
-                warnings.Add(model.SourcePositions[s], $"sources.{name}", SourceWarning(name, keeps, offs, message));
+                var text = LinesOf(name, keeps, offs, message, model.Layers, outcomes, _ => true, isTriedAgain: true);
+                lines.Add(new SourceLines(model.SourcePositions[s], name, text));
             }
         }
+
+        AddSourceLines(lines, warnings);
     }
 
     /// <summary>Builds the layers that can be drawn and lists the others, all in the order of the document.</summary>
@@ -289,7 +293,11 @@ public static partial class SnapshotCompiler
         public bool IsMisfit => Reason == DoesNotFit;
     }
 
-    private static string CannotBeRead(string source) => $"Source {source} cannot be read at the moment.";
+    /// <summary>
+    /// One text for an error of the table, a source that is away and a layer that the round did not reach. Another text
+    /// would be another snapshot, and which layers a round reaches is chance.
+    /// </summary>
+    private static string CannotBeRead(string source) => $"Its table in source {source} cannot be read at the moment.";
 
     private static Fate Decide(
         LayerModel layer,
