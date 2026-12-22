@@ -147,6 +147,28 @@ public sealed class ClientLossTests
         Assert.Equal(["service roads Map"], Lost(before.Off("roads"), await OfAsync("", ["roads: services: [wfs]"])));
     }
 
+    /// <summary>A layer that names its columns in properties says them also while it is off.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_column_that_properties_no_longer_name_is_lost_while_the_layer_is_off(bool before, bool after)
+    {
+        static async Task<Snapshot> Roads(string body, bool isOff)
+        {
+            var snapshot = await OfAsync("", [$"roads: {body}"]);
+            return isOff ? snapshot.Off("roads") : snapshot;
+        }
+        var was = await Roads("properties: [name, height]", before);
+
+        Assert.Equal(["column roads height"], Lost(was, await Roads("properties: [name]", after)));
+        Assert.Empty(Lost(was, await Roads("properties: [height, name, id]", after)));
+        // Without properties the table says the columns, and nobody knows them while the layer is off.
+        Assert.Empty(Lost(was, await Roads("", after)));
+        string[] known = before ? [] : ["column roads id", "column roads height"];
+        Assert.Equal(known, Lost(await Roads("", before), await Roads("properties: [name]", after)));
+    }
+
     [Fact]
     public async Task Systems_come_first_then_clients_then_the_layers_in_their_old_order()
     {
