@@ -78,9 +78,9 @@ public sealed class SchemaWritersTests : IAsyncLifetime
         + "them could add a function there that stops this layer. Check first that no application creates objects in "
         + $"this schema. Then run REVOKE CREATE ON SCHEMA {SqlName.Quote(schema)} FROM PUBLIC;";
 
-    /// <summary>The role is plain in the sentence and SQL in the command, which ends the text with no period.</summary>
+    /// <summary>The role is written as SQL in the sentence and in the command, which ends the text with no period.</summary>
     private static string RoleText(string role, string schema) =>
-        $"Layer layer: the role {role} may create objects in schema {SqlName.Quote(schema)}, which holds PostGIS. It "
+        $"Layer layer: the role {SqlName.Quote(role)} may create objects in schema {SqlName.Quote(schema)}, which holds PostGIS. It "
         + "could add a function there that stops this layer. If you do not trust it, run REVOKE CREATE ON SCHEMA "
         + $"{SqlName.Quote(schema)} FROM {SqlName.Quote(role)};";
 
@@ -140,10 +140,10 @@ public sealed class SchemaWritersTests : IAsyncLifetime
     /// the plural text, whose command names no role.
     /// </summary>
     [Theory]
-    [InlineData(new[] { "a", "b" }, "a, b")]
-    [InlineData(new[] { "a", "b", "c", "d", "e" }, "a, b, c, d, e")]
-    [InlineData(new[] { "a", "b", "c", "d", "e", "f" }, "a, b, c, d, e and others")]
-    [InlineData(new[] { "App Reader", "b" }, "App Reader, b")]
+    [InlineData(new[] { "a", "b" }, "\"a\", \"b\"")]
+    [InlineData(new[] { "a", "b", "c", "d", "e" }, "\"a\", \"b\", \"c\", \"d\", \"e\"")]
+    [InlineData(new[] { "a", "b", "c", "d", "e", "f" }, "\"a\", \"b\", \"c\", \"d\", \"e\" and others")]
+    [InlineData(new[] { "App \"Reader\"", "b" }, "\"App \"\"Reader\"\"\", \"b\"")]
     public void Named_roles_are_written_up_to_five(string[] roles, string written)
     {
         Assert.Equal(RolesText(written, "gis"), Inspector.SchemaWritersWarning("layer", "gis", false, roles));
@@ -167,7 +167,7 @@ public sealed class SchemaWritersTests : IAsyncLifetime
 
         Assert.Equal(RoleText(role, schema), warning);
         Assert.EndsWith(" run " + command, warning, StringComparison.Ordinal);
-        Assert.Contains($"the role {role} may", warning, StringComparison.Ordinal);
+        Assert.Contains($"the role {SqlName.Quote(role)} may", warning, StringComparison.Ordinal);
     }
 
     /// <summary>When every role may, the list of the query only fills up with names and is not written.</summary>

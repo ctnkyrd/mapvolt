@@ -9,14 +9,15 @@ namespace Mapvolt.Sources.PostGis.Tests;
 /// </summary>
 public sealed class UnreadableColumnTests : IAsyncLifetime
 {
-    private const string Advice = "Grant SELECT on it, or list the wanted columns in `properties`.";
+    private const string Advice =
+        "Grant SELECT on it only if it may be public, or list the wanted columns in `properties`.";
 
     public ValueTask InitializeAsync() => RightsSchema.CreateAsync();
 
     public ValueTask DisposeAsync() => RightsSchema.DropAsync();
 
     private static string Warning(string column) =>
-        $"Layer harbour: the server may not read column {column}, so WFS does not publish it. {Advice}";
+        $"Layer harbour: the server may not read column \"{column}\", so WFS does not publish it. {Advice}";
 
     /// <summary>A second geometry is never published, so it needs no warning. Neither does the place of a row.</summary>
     private static async Task<LayerFacts> InspectAsync(
