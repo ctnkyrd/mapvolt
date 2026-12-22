@@ -198,7 +198,7 @@ public static partial class SnapshotCompiler
             warnings.Add(new Position(warning.Line, warning.Column), warning.Path, warning.Message);
         }
 
-        var published = ImmutableArray.Create(projection.Resolve(OfferedCrs));
+        ImmutableArray<Crs> published = [.. OfferedCrs.Select(projection.Resolve)];
         using var slot = new BorrowedSlot();
         var extents = new LayerExtents(projection, slot, published);
         var colours = new DefaultStyle.Colours();
