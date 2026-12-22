@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Mapvolt.Core;
 
 namespace Mapvolt.Projection;
@@ -47,6 +48,21 @@ public sealed class ClosedFormProjection : IProjection
             "CRS:84" => _crs84,
             _ => throw Unknown(id),
         };
+
+    /// <summary>The formulas serve every pair of the three systems, so the table needs no operation.</summary>
+    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others)
+    {
+        RequireWay(table, _wgs84);
+        foreach (var other in others)
+        {
+            RequireWay(table, other);
+        }
+
+        return table with
+        {
+            Operations = [],
+        };
+    }
 
     public PixelBatch ToPixels(
         ICpuSlot slot,
@@ -143,12 +159,25 @@ public sealed class ClosedFormProjection : IProjection
             _ => throw Unknown(crs.Id),
         };
 
-    private static MapvoltException Unknown(string id)
+    private static void RequireWay(Crs from, Crs to)
     {
-        var shown = id.Length <= 40 ? id : string.Concat(id.AsSpan(0, 40), "...");
-        return new MapvoltException(
-            ErrorKind.UnknownCrs,
-            $"The coordinate system '{shown}' is not available. Use EPSG:3857, EPSG:4326 or CRS:84."
-        );
+        if (!IsKnown(from) || !IsKnown(to))
+        {
+            throw new MapvoltException(
+                ErrorKind.UnknownCrs,
+                $"There is no way from the coordinate system '{Shown(from.Id)}' to '{Shown(to.Id)}'. "
+                    + "Use EPSG:3857, EPSG:4326 or CRS:84."
+            );
+        }
     }
+
+    private static bool IsKnown(Crs crs) => crs.Id is "EPSG:3857" or "EPSG:4326" or "CRS:84";
+
+    private static string Shown(string id) => id.Length <= 40 ? id : string.Concat(id.AsSpan(0, 40), "...");
+
+    private static MapvoltException Unknown(string id) =>
+        new(
+            ErrorKind.UnknownCrs,
+            $"The coordinate system '{Shown(id)}' is not available. Use EPSG:3857, EPSG:4326 or CRS:84."
+        );
 }

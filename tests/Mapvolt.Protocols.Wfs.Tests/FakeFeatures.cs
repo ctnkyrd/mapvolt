@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Mapvolt.Core;
@@ -130,6 +131,8 @@ internal sealed class TestProjection : IProjection
             "CRS:84" => GeometryPages.Crs84,
             _ => throw new InvalidOperationException($"Asked for {id}."),
         };
+
+    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) => throw new NotSupportedException();
 
     public PixelBatch ToPixels(ICpuSlot s, GeometryBatch b, Crs f, MapView v, float t, IMemoryLease m) =>
         throw new NotSupportedException();
