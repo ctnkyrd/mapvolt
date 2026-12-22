@@ -10,7 +10,7 @@ namespace Mapvolt.Sources.PostGis.Tests;
 /// </summary>
 internal sealed class ForeignRole : IAsyncDisposable
 {
-    private const string Name = "mapvolt_reader_tests_foreign";
+    public const string Name = "mapvolt_reader_tests_foreign";
 
     private const string Drop = $"""
         DO $$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{Name}') THEN DROP OWNED BY {Name}; END IF; END $$;
@@ -19,7 +19,9 @@ internal sealed class ForeignRole : IAsyncDisposable
 
     public required string Connection { get; init; }
 
-    public static async Task<ForeignRole> CreateAsync(string timeZone)
+    /// <param name="timeZone">The time zone of its sessions.</param>
+    /// <param name="more">More SQL about the role. What it gives ends with the role.</param>
+    public static async Task<ForeignRole> CreateAsync(string timeZone, string more = "")
     {
         var own = TestDatabase.ConnectionString();
         var password = Guid.NewGuid().ToString("N");
@@ -34,6 +36,7 @@ internal sealed class ForeignRole : IAsyncDisposable
             ALTER ROLE {Name} SET search_path = public, pg_catalog;
             GRANT USAGE ON SCHEMA reader_tests TO {Name};
             GRANT SELECT ON ALL TABLES IN SCHEMA reader_tests TO {Name};
+            {more}
             """
         );
         var connection = new NpgsqlConnectionStringBuilder(own) { Username = Name, Password = password };
