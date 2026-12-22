@@ -211,7 +211,7 @@ public static class MapvoltHost
         app.Use(access.Wrap);
         app.Lifetime.ApplicationStopping.Register(access.Stop);
         Health.Map(app, state);
-        StartPage.Map(app, state, Version);
+        StartPage.Map(app, state, Version, line.ConfigFile is not null);
         app.MapWms(
             new WmsOptions
             {

@@ -30,7 +30,7 @@ internal static class StartPage
         $"default-src 'none'; style-src 'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Style)))}'; "
         + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    public static void Map(IEndpointRouteBuilder routes, ServerState state, string version)
+    public static void Map(IEndpointRouteBuilder routes, ServerState state, string version, bool hasDocument)
     {
         routes
             .MapMethods("/", [HttpMethods.Get, HttpMethods.Head], async context =>
@@ -41,7 +41,7 @@ internal static class StartPage
                 response.Headers.ContentSecurityPolicy = Policy;
                 response.Headers.XContentTypeOptions = "nosniff";
                 response.Headers["Referrer-Policy"] = "no-referrer";
-                var page = Encoding.UTF8.GetBytes(Write(context, state, version));
+                var page = Encoding.UTF8.GetBytes(Write(context, state, version, hasDocument));
                 response.ContentLength = page.Length;
                 if (!HttpMethods.IsHead(context.Request.Method))
                 {
@@ -51,7 +51,7 @@ internal static class StartPage
             .WithMetadata(new ReadsNoKey());
     }
 
-    private static string Write(HttpContext context, ServerState state, string version)
+    private static string Write(HttpContext context, ServerState state, string version, bool hasDocument)
     {
         var snapshot = state.Current;
         var listening = context
@@ -80,7 +80,7 @@ internal static class StartPage
         }
         else if (snapshot.Layers.Count + snapshot.Unavailable.Length == 0)
         {
-            Start(html);
+            Start(html, hasDocument);
         }
         else
         {
@@ -147,28 +147,35 @@ internal static class StartPage
         html.Append("</ul>");
     }
 
-    private static void Start(StringBuilder html)
+    private static void Start(StringBuilder html, bool hasDocument)
     {
-        html.Append("<h2>No layers yet</h2><p>This server has no configuration document, so it publishes nothing. ");
-        html.Append("Write a document, for example <code>mapvolt.yaml</code>:</p><pre>");
+        html.Append("<h2>No layers yet</h2>");
+        if (hasDocument)
+        {
+            html.Append(
+                "<p>The configuration document has no layers. If <code>mapvolt init</code> wrote it, its comments say why and what to do. After a change, restart the server.</p>"
+            );
+            return;
+        }
+
+        html.Append(
+            "<p>This server has no configuration document, so it publishes nothing. Let mapvolt write a draft from your database, with a database user that can only read what may be public:</p><pre>"
+        );
         html.Append(
             Encode(
                 """
-                version: 1
-                sources:
-                  city: { type: postgis, connection: "env:CITY_DB" }
-                layers:
-                  roads:
-                    source: city
-                    table: osm.roads
+                export CITY_DB="Host=...;Port=5432;Database=...;Username=...;Password=..."
+                mapvolt init --source env:CITY_DB --output mapvolt.yaml
                 """
             )
         );
         html.Append(
-            "</pre><p>Then start the server with it. The connection is read from the variable <code>CITY_DB</code>:</p>"
+            "</pre><p>Read the file: without <code>clients</code> every layer in it is public. Then stop this server and start it with the file:</p>"
         );
         html.Append("<pre>mapvolt serve --config mapvolt.yaml</pre>");
-        html.Append("<p>In a container, mount the document and pass <code>--config</code> with its path.</p>");
+        html.Append(
+            "<p>In a container, leave out <code>--output</code> and send the output to a file on the host. Then mount that file and pass <code>--config</code> with its path.</p>"
+        );
     }
 
     private static string Encode(string text) => WebUtility.HtmlEncode(text);
