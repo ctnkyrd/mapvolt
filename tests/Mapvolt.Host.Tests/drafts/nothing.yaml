@@ -1,0 +1,66 @@
+# NOT COMPLETE: 2 tables not checked in time. See the end of this file.
+# NOTHING IS PUBLISHED: this draft has no layers.
+# Only the schema "osm" was read.
+# None of the 9 tables with a geometry or geography column became a layer:
+#   1 without an SRID
+#   2 that the user of the connection may not read
+#   2 with a name that needs a look
+#   1 with surfaces
+#   2 not checked in time
+#   1 for other reasons
+# The end of this file says what to do. Then run mapvolt init again, into a new file.
+# The server starts with this file, but it has no map to show.
+
+version: 1
+
+sources:
+  database: { type: postgis, connection: "file:/run/secrets/db" }
+
+layers:
+
+# Left out: 9 tables, grouped by reason.
+# No SRID: 1 table. Neither the column nor its rows say where on the earth the shapes lie.
+# An empty table has no rows to ask: fill it, then run mapvolt init again.
+# If you know that the shapes are in EPSG:3857 or EPSG:4326, add the table under layers like this:
+#   <name>:
+#     source: database
+#     table: "<schema>.<table>"
+#     geometry: "<geometry>"
+#     srid: <3857 or 4326>
+# A wrong srid draws the shapes in the wrong place, without an error.
+# In another system, set the SRID in the database first, as the owner of the table, then run mapvolt init again.
+# Tables:
+#   "osm"."empty"  geometry "geom"
+
+# No right to read: 2 tables.
+# Grant only what may be public: after a grant, mapvolt init can make a public layer of the table.
+# The user of the connection needs SELECT on the table, and USAGE on its schema and on the schema of PostGIS.
+# Only if a schema is closed:
+#   GRANT USAGE ON SCHEMA <schema> TO <user>;
+# <user> is the Username of your connection.
+# To undo a line that you ran: the same line with REVOKE in place of GRANT, and FROM in place of TO.
+# Run the lines that you want, then run mapvolt init again, into a new file:
+#   GRANT SELECT ON "osm"."closed" TO <user>;
+#   GRANT SELECT ("the ""geom""") ON "osm"."half.closed" TO <user>;
+
+# Names that a document cannot hold, or that hold a character you cannot see: 2 tables. For example a dot, or a double quote at the start.
+# A character that you cannot see stands here as \u200B. Such a table is not the one that has the same name without it. Check first who owns it, and do not query it as a superuser: a view runs code of whoever made it.
+# Create a view with a plain name, grant the user of the connection SELECT on it, and run mapvolt init again, into a new file.
+# Write CREATE VIEW ... WITH (security_invoker = true), so that the view shows only what that user may read in the table.
+# PostgreSQL 14 and older do not know it. Without it the view passes on every row and every column that it names, also closed ones.
+#   "osm"."a.b"  rights on single columns, row level security
+#   "osm"."par\u200Bcels"  no right to read
+
+# Surfaces (TIN, triangle, polyhedral surface): 1 table. Mapvolt does not draw them.
+#   "osm"."roofs"
+
+# Not checked: 2 tables. They are not layers, and nothing is known about them.
+# One statement took more than 10 s, one table more than 30 s, or the whole run more than 10 minutes.
+# Run mapvolt init again when the database is less busy, into a new file. Or add them under layers by hand.
+#   "osm"."slow"
+#   "osm"."slower"
+
+# Other reasons: 1 table. Each line says what is wrong.
+# If a line asks for a right or a view: do it only if the data may be public, and create a view WITH (security_invoker = true).
+# Do not query such a view as a superuser to find the cause: that runs its code with all rights. The PostgreSQL log has the error. Whoever made the view can have written that error, so check it before you act on it.
+#   "osm"."view": It failed.

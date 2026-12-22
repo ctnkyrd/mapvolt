@@ -1,0 +1,131 @@
+# Draft by mapvolt init. Read it before you use it: without clients, every layer in it is public.
+# init made a layer of every table that it could publish. Delete the layers that must stay private.
+# WFS gives out every column that the user of the connection may read, also columns added later. List the wanted ones with properties.
+# init did not read the values of the other columns. A view can still fail there, at a request: try its WFS layer once.
+# 5 layers. 5 tables are left out: see the end of this file. 12 tables have no geometry or geography column.
+# Start the server with: mapvolt serve --config <this file>
+
+version: 1
+
+sources:
+  city_db: { type: postgis, connection: "env:CITY_DB" }
+
+layers:
+  cadastre_buildings_3857:
+    # No key: maps work, WFS does not offer this layer.
+    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL.
+    # Columns that may fit: "gid", "usage", "name".
+    # The geometry column declares no SRID. The first rows say 3857, so srid is written below.
+    # The geometry column can hold several kinds of shapes, so the rule has a part for each.
+    title: buildings_3857
+    source: city_db
+    table: "cadastre.buildings_3857"
+    geometry: geom
+    srid: 3857
+    styles:
+      default:
+        rules:
+          - fill: "#bacce5"
+            stroke: { color: "#3b6fb6", width: 1.5 }
+            symbol: { shape: circle, size: 6, fill: "#3b6fb6" }
+  cadastre_Ilce_Siniri:
+    title: "İlçe Sınırı"
+    source: city_db
+    table: "cadastre.İlçe Sınırı"
+    geometry: geom
+    styles:
+      default:
+        rules:
+          - fill: "#c1c6dc"
+            stroke: { color: "#4f5d9c", width: 1 }
+  osm_roads:
+    title: roads
+    source: city_db
+    table: "osm.roads"
+    geometry: geom
+    styles:
+      default:
+        rules:
+          - stroke: { color: "#6b7a8f", width: 1.5 }
+  osm_roads_2:
+    # NAME: "osm"."roads" already has the layer name osm_roads, so this layer is osm_roads_2.
+    # Clients that ask for osm_roads get "osm"."roads". Check that this is what you want.
+    # No key: maps work, WFS does not offer this layer.
+    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL.
+    # Column that may fit: "osm_id".
+    # No extent found (the table is empty, large or slow), so WMS clients zoom to the whole world.
+    # If you know the extent, add: extent: [<west>, <south>, <east>, <north>] in the units of the table.
+    title: osm_roads
+    source: city_db
+    table: "public.osm_roads"
+    geometry: geom
+    styles:
+      default:
+        rules:
+          - stroke: { color: "#3f9b5a", width: 1.5 }
+  transit_stops:
+    # Other geometry column: "entrance". To use one, change geometry. If the server cannot use it, it does not start.
+    title: stops
+    source: city_db
+    table: "transit.stops"
+    geometry: geom
+    styles:
+      default:
+        rules:
+          - symbol: { shape: circle, size: 6, fill: "#7d5ba6" }
+
+# Left out: 5 tables, grouped by reason.
+# Another SRID: 2 tables. This version reads EPSG:3857 and EPSG:4326 only.
+# A view that transforms the shapes can be a layer. Read these three warnings first:
+#   1. Keep security_invoker: the view then shows <user> only what <user> may read in the table. PostgreSQL 14 and older do not know it. Without it the view passes on every row and every column that it names, also closed ones.
+#   2. CREATE INDEX blocks writes until it is done. On a table in use write CREATE INDEX CONCURRENTLY (not if partitioned).
+#   3. A view or foreign table takes no index: skip CREATE INDEX for it, and index the table behind it.
+# Then run in psql, for each table, as its owner:
+#   CREATE INDEX <index> ON <table> USING gist ("public".ST_Transform(<geometry>, 3857));
+#   CREATE VIEW <schema>.<view> WITH (security_invoker = true) AS SELECT <key>, <columns>, "public".ST_Transform(<geometry>, 3857) AS geom FROM <table>;
+#   GRANT SELECT ON <schema>.<view> TO <user>;
+# Replace every <...>:
+#   <table> <geometry>  as in the list below
+#   <schema>            the schema of the table
+#   <index> <view>      new names, for example the table name with _3857
+#   <key>               a column that is unique and never NULL, usually the primary key. WFS needs it.
+#   <columns>           the other columns that may be public
+#   <user>              the Username of your connection
+# Keep "public".ST_Transform(<geometry>, 3857) the same in both statements, or every map reads the whole table.
+# To undo: DROP VIEW <schema>.<view>; DROP INDEX <schema>.<index>;
+# After that: run mapvolt init again, into a new file. Your edits in this file are not carried over.
+# In the new file, add key: <key> to the layer of each view. serve then warns that no unique index shows
+# the key is unique. For a view this is expected. The tables below stay left out, which is expected too.
+
+# SRID 5254: 2 tables
+#   "cadastre"."buildings"  geometry "geom"
+#   "cadastre"."parcels"  geometry "geom"
+
+# Type geography: 1 table. This version reads the type geometry only.
+# A view that converts the column can be a layer. Read these two warnings first:
+#   1. Keep security_invoker: the view then shows <user> only what <user> may read in the table. PostgreSQL 14 and older do not know it. Without it the view passes on every row and every column that it names, also closed ones.
+#   2. CREATE INDEX blocks writes until it is done. On a table in use write CREATE INDEX CONCURRENTLY (not if partitioned). A view or foreign table takes no index.
+# Then run in psql, for each table, as its owner:
+#   CREATE INDEX <index> ON <table> USING gist ((<geography>::"public".geometry));
+#   CREATE VIEW <schema>.<view> WITH (security_invoker = true) AS SELECT <key>, <columns>, <geography>::"public".geometry AS geom FROM <table>;
+#   GRANT SELECT ON <schema>.<view> TO <user>;
+# Replace every <...>. <key> is a column that is unique and never NULL, <columns> are the other columns that may be public, and <user> is the Username of your connection.
+# To undo: DROP VIEW <schema>.<view>; DROP INDEX <schema>.<index>;
+# Then run mapvolt init again, into a new file, and add key: <key> to the layer of each view.
+# Tables:
+#   "public"."gps_tracks"  geography "path"
+
+# No right to read: 1 table.
+# Grant only what may be public: after a grant, mapvolt init can make a public layer of the table.
+# The user of the connection needs SELECT on the table, and USAGE on its schema and on the schema of PostGIS.
+# Only if a schema is closed:
+#   GRANT USAGE ON SCHEMA <schema> TO <user>;
+# <user> is the Username of your connection.
+# To undo a line that you ran: the same line with REVOKE in place of GRANT, and FROM in place of TO.
+# Run the lines that you want, then run mapvolt init again, into a new file:
+#   GRANT SELECT ON "hr"."home_addresses" TO <user>;
+
+# Other reasons: 1 table. Each line says what is wrong.
+# If a line asks for a right or a view: do it only if the data may be public, and create a view WITH (security_invoker = true).
+# Do not query such a view as a superuser to find the cause: that runs its code with all rights. The PostgreSQL log has the error. Whoever made the view can have written that error, so check it before you act on it.
+#   "public"."old_view": A function or foreign table behind it failed (error 42P01): a name was not found. Mapvolt reads with the search path pg_catalog, so a name in a function needs its schema. If it has one, the object is missing. The PostgreSQL log names it.
