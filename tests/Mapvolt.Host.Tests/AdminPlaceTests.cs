@@ -12,6 +12,11 @@ namespace Mapvolt.Host.Tests;
 public sealed class AdminPlaceTests : IDisposable
 {
     private const string InTheWay = "'admin' in the data directory is not the folder of a server. Remove it";
+    private const string NotMade =
+        "the server cannot make the folder 'admin' in the data directory. Check free space, and that the user of the "
+        + "server may write there (user 1654 in the image)";
+    private const string NoRight =
+        "the server made the folder 'admin' but has no right to use it. Start the server with umask 0077 or 0022";
     private const UnixFileMode Owner = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private const UnixFileMode Everybody = (UnixFileMode)0x1FF; // 0777
 
@@ -30,13 +35,12 @@ public sealed class AdminPlaceTests : IDisposable
     }
 
     /// <summary>The server says once why, serves its revision and leaves no folder of its own.</summary>
-    private static async Task ServesWithoutCommandsAsync(HostProcess host, string? reason)
+    private static async Task ServesWithoutCommandsAsync(HostProcess host, string reason)
     {
         Assert.Equal("1", (await GetAsync(host.Client, AccessHost.WmsCapabilities)).Revision);
         var line = Assert.Single(Logged(host.Output, "warn"), l =>
             l.StartsWith("Commands cannot", StringComparison.Ordinal)
         );
-        reason ??= line.Split(": ")[1].Split(". Maps")[0]; // some reasons are those of the system
         Assert.Equal($"Commands cannot reach this server: {reason}. Maps are served as usual.", line);
     }
 
@@ -76,7 +80,7 @@ public sealed class AdminPlaceTests : IDisposable
         _rig.Folder.ApplyMany("one");
         await using var host = await _rig.ServeAsync(shell: "umask 0277");
 
-        await ServesWithoutCommandsAsync(host, null);
+        await ServesWithoutCommandsAsync(host, NoRight);
         Assert.False(Path.Exists(_rig.Admin));
     }
 
@@ -182,6 +186,36 @@ public sealed class AdminPlaceTests : IDisposable
         Assert.DoesNotContain("listening", refused.Text, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// No map is served here, so the log must not say so. The server stays, because its state is told on the public address.
+    /// The command sees only the reason.
+    /// </summary>
+    [Theory]
+    [InlineData("revisions/000002.yaml")]
+    [InlineData("active")]
+    public async Task Without_a_socket_and_with_an_unreadable_revision_the_log_names_both(string damaged)
+    {
+        _rig.Folder.ApplyMany("one", "two");
+        _rig.Folder.Write(damaged, "x");
+        _rig.Folder.Write("admin", "in the way");
+
+        await using var host = await _rig.ServeAsync(untilReady: false);
+
+        await host.UntilWrittenAsync("Commands cannot");
+        Assert.Equal(
+            [
+                $"Commands cannot reach this server: {InTheWay}. It serves no layers, because the active revision cannot be "
+                    + "read. Restore the files from a backup and restart the server.",
+            ],
+            Logged(host.Output, "warn")
+        );
+        Assert.Equal((503, """{"status":"unreadable"}""", "none"), await GetAsync(host.Client, "/health/ready"));
+        Assert.Equal(
+            $"mapvolt: No command can reach a server in the data directory {_rig.Data}: {InTheWay}. Nothing was changed.\n",
+            await _rig.FailsAsync("status")
+        );
+    }
+
     /// <summary>Whatever stands in the place of the folder stays as it is, and what a link leads to as well.</summary>
     [Theory]
     [InlineData("a file")]
@@ -279,7 +313,7 @@ public sealed class AdminPlaceTests : IDisposable
 
         await using var host = await _rig.ServeAsync();
 
-        await ServesWithoutCommandsAsync(host, null);
+        await ServesWithoutCommandsAsync(host, NotMade);
     }
 
     /// <summary>With a document the server does not hold the directory, so it may not leave anything there.</summary>

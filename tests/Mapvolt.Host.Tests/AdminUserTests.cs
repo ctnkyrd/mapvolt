@@ -115,7 +115,7 @@ public sealed class AdminUserTests : IDisposable
     }
 
     [Fact]
-    public async Task A_socket_that_this_user_may_not_reach_belongs_to_somebody_else()
+    public async Task A_folder_that_this_user_may_not_open_is_named()
     {
         Assert.False(Environment.IsPrivilegedProcess, "Run this test as a normal user: root may go everywhere.");
         _rig.Folder.ApplyMany("one");
@@ -123,8 +123,8 @@ public sealed class AdminUserTests : IDisposable
         File.SetUnixFileMode(_rig.Admin, UnixFileMode.None);
 
         Assert.Equal(
-            $"mapvolt: The server of the data directory {_rig.Data} belongs to another user. Run the command as that user. "
-                + "Nothing was changed.\n",
+            $"mapvolt: You have no right to open the folder 'admin' in the data directory {_rig.Data}. Run the command as "
+                + "the user that runs the server. Nothing was changed.\n",
             await _rig.FailsAsync("status")
         );
         File.SetUnixFileMode(_rig.Admin, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

@@ -76,7 +76,7 @@ public sealed class InitCommandLineTests
 
         Options:
           --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
-          --data-dir <folder>  The directory of revisions. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. Not used with --config.
+          --data-dir <folder>  The data directory of the server. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. With --config it must hold no revisions.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
@@ -85,7 +85,7 @@ public sealed class InitCommandLineTests
           --help              Shows this text.
           --version           Shows the version.
 
-        Exit codes: 0 done. 1 failed: serve cannot run, health got no answer, or init wrote nothing.
+        Exit codes: 0 done. 1 failed: the message says why.
                     2 init wrote a draft with no layers. 64 wrong use.
         """;
 
