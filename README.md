@@ -58,7 +58,7 @@ Each release has a container image, archives for Linux and macOS with the .NET r
 Homebrew. All of them are previews.
 
 ```
-docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.2
+docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.3
 brew install ctnkyrd/tap/mapvolt
 ```
 
@@ -71,7 +71,7 @@ The image takes the document from the host and the connection string from the en
 ```
 docker run --rm -p 127.0.0.1:8080:8080 -e CITY_DB \
   -v "$PWD/mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
-  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.2 serve --config /etc/mapvolt/mapvolt.yaml
+  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.3 serve --config /etc/mapvolt/mapvolt.yaml
 ```
 
 The image does not run as root, so the document must be readable for everyone. In `CITY_DB`, `localhost` is the
