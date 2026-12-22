@@ -58,7 +58,7 @@ internal sealed class TestServer : IAsyncDisposable
     /// <summary>Requests that the server is done with. A client has its answer a moment before.</summary>
     public int Finished => Volatile.Read(ref _finished);
 
-    private TestServer(SlowClientRule? slowClients, MinDataRate? rateOfKestrel)
+    private TestServer(SlowClientRule? slowClients, MinDataRate? rateOfKestrel, Func<Snapshot, FeatureReader>? features)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -83,7 +83,10 @@ internal sealed class TestServer : IAsyncDisposable
         }
         builder.Logging.ClearProviders().AddProvider(Log).SetMinimumLevel(LogLevel.Trace);
         builder.Services.AddSingleton<ISnapshotProvider>(Snapshots);
-        builder.Services.AddSingleton(new FeatureReader(Source, Projection, Budget, Slots));
+        if (features is null)
+        {
+            builder.Services.AddSingleton(new FeatureReader(Source, Projection, Budget, Slots));
+        }
         builder.Services.AddSingleton<IProjection>(Projection);
         _app = builder.Build();
         _app.Use(
@@ -104,6 +107,7 @@ internal sealed class TestServer : IAsyncDisposable
         {
             PublicAddress = (context, settings) => PublicAddress(context, settings),
             SlowClients = slowClients ?? SlowClientRule.Default,
+            Features = features,
         };
         if (ClientOption() is { } client)
         {
@@ -117,8 +121,12 @@ internal sealed class TestServer : IAsyncDisposable
     }
 
     /// <param name="rateOfKestrel">The rule that Kestrel has by itself. Null: it never cuts a slow client.</param>
-    public static TestServer Start(SlowClientRule? slowClients = null, MinDataRate? rateOfKestrel = null) =>
-        new(slowClients, rateOfKestrel);
+    /// <param name="features">The reader of each snapshot; the services then have none. Null: one reader for all.</param>
+    public static TestServer Start(
+        SlowClientRule? slowClients = null,
+        MinDataRate? rateOfKestrel = null,
+        Func<Snapshot, FeatureReader>? features = null
+    ) => new(slowClients, rateOfKestrel, features);
 
     /// <summary>
     /// The option that names the client, as the WMS has it: public, given once, of this type. It is found by its name, so
