@@ -323,7 +323,11 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
                 throw Catalog.Refuse(
                     layer,
                     $"column {column} of {layer.Table} mixes the SRIDs {string.Join(", ", found)}. "
-                        + "Create a view that transforms all rows into one of them with ST_Transform"
+                        + "Create "
+                        + ViewAdvice.View(
+                            $"{MapQuery.PostGis(table.GeometryColumn)}.ST_Transform({SqlName.Quote(column)}, <srid>) AS "
+                                + "geom, where <srid> is one of these SRIDs"
+                        )
                 );
             }
 
@@ -360,13 +364,17 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
         catch (MapvoltException error) when (error.Kind == ErrorKind.UnknownCrs)
         {
+            var postGis = MapQuery.PostGis(table.GeometryColumn);
+            var column = SqlName.Quote(table.GeometryColumn.Name);
             const string Unknown = ", which this server does not support";
             throw isChosen
                 ? Catalog.Refuse(
                     layer,
-                    $"srid is {srid}{Unknown}. {table.QuotedName} has SRID 0: create a view with "
-                        + $"ST_Transform(ST_SetSRID({SqlName.Quote(table.GeometryColumn.Name)}, {srid}), 3857) and an "
-                        + "index on the same expression, use the view as table, and remove srid",
+                    $"srid is {srid}{Unknown}. {table.QuotedName} has SRID 0. Create "
+                        + ViewAdvice.View(
+                            $"{postGis}.ST_Transform({postGis}.ST_SetSRID({column}, {srid}), 3857) AS geom",
+                            ", and remove srid from this layer"
+                        ),
                     ErrorKind.UnsupportedOperation,
                     new SridException(srid)
                 )
@@ -445,9 +453,11 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
     private static MapvoltException RefuseSrid(LayerDefinition layer, TableInfo table, int srid, string reason) =>
         Catalog.Refuse(
             layer,
-            $"{table.QuotedName} has SRID {srid}{reason}. Create a view with "
-                + $"ST_Transform({SqlName.Quote(table.GeometryColumn.Name)}, 3857) and an index on the same expression, "
-                + "and use the view as table",
+            $"{table.QuotedName} has SRID {srid}{reason}. Create "
+                + ViewAdvice.View(
+                    $"{MapQuery.PostGis(table.GeometryColumn)}.ST_Transform({SqlName.Quote(table.GeometryColumn.Name)}, "
+                        + "3857) AS geom"
+                ),
             ErrorKind.UnsupportedOperation,
             new SridException(srid)
         );
