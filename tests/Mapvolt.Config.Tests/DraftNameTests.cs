@@ -12,9 +12,9 @@ public sealed class DraftNameTests
 
     /// <summary>The letters U+00C0 to U+017F, each group behind what stands for it. The first ones of a group are ASCII.</summary>
     private const string Letters =
-        "AÀÁÂÃÄÅĀĂĄ AEÆ CÇĆĈĊČ DÐĎĐ EÈÉÊËĒĔĖĘĚ GĜĞĠĢ HĤĦ IÌÍÎÏĨĪĬĮİ IJĲ JĴ KĶ LĹĻĽŁ NÑŃŅŇŊ OÒÓÔÕÖØŌŎŐ OEŒ RŔŖŘ SŚŜŞŠ "
-        + "TŢŤŦ ThÞ UÙÚÛÜŨŪŬŮŰŲ WŴ YÝŶŸ ZŹŻŽ aàáâãäåāăą aeæ cçćĉċč dðďđ eèéêëēĕėęě gĝğġģ hĥħ iìíîïĩīĭįı ijĳ jĵ kķ lĺļľł "
-        + "nñńņňŋ oòóôõöøōŏő oeœ rŕŗř sśŝşšſ ssß tţťŧ thþ uùúûüũūŭůűų wŵ yýÿŷ zźżž";
+        "AÀÁÂÃÄÅĀĂĄ AEÆ CÇĆĈĊČ DÐĎĐ EÈÉÊËĒĔĖĘĚ GĜĞĠĢ HĤĦ IÌÍÎÏĨĪĬĮİ IJĲ JĴ KĶ LĹĻĽĿŁ NÑŃŅŇŊ OÒÓÔÕÖØŌŎŐ OEŒ RŔŖŘ SŚŜŞŠ "
+        + "TŢŤŦ ThÞ UÙÚÛÜŨŪŬŮŰŲ WŴ YÝŶŸ ZŹŻŽ aàáâãäåāăą aeæ cçćĉċč dðďđ eèéêëēĕėęě gĝğġģ hĥħ iìíîïĩīĭįı ijĳ jĵ kķĸ lĺļľŀł "
+        + "nñńņňŉŋ oòóôõöøōŏő oeœ rŕŗř sśŝşšſ ssß tţťŧ thþ uùúûüũūŭůűų wŵ yýÿŷ zźżž";
 
     [Theory]
     [InlineData("osm.2024 roads|2024.roads|osm.10×20|osm.a÷b", "osm_2024_roads|_2024_roads|osm_10_20|osm_a_b")]
@@ -23,6 +23,7 @@ public sealed class DraftNameTests
     [InlineData("public.-roads|public.--x-|-a-.-b-", "roads|x|a_b")]
     [InlineData("a.-|a._|a.!|public.道路!", "a_layer|a_layer_2|a_layer_3|layer")]
     [InlineData("public.yol٣|public.ａb|public.x²y", "yol|b|x_y")] // a digit or letter only for Unicode, not for a name
+    [InlineData("public.a\u0903b|public.c\u20ddd|public.10×20", "ab|cd|_10_20")] // a spacing and an enclosing mark
     [InlineData("public.layer|public.!|public.layer_2|public.?", "layer|layer_2|layer_2_2|layer_3")]
     public void Signs_and_digits_in_a_layer_name(string tables, string expected)
     {
@@ -46,7 +47,7 @@ public sealed class DraftNameTests
             }
         }
 
-        Assert.Equal(186, layers.Count);
+        Assert.Equal(190, layers.Count);
         Assert.Equal(expected, Names([.. layers]));
     }
 
@@ -96,11 +97,29 @@ public sealed class DraftNameTests
         Assert.DoesNotContain("hunter2", failure.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>The variable gives the source its name, and a YAML reader takes a key of at most 1,024 characters.</summary>
+    [Fact]
+    public void A_variable_has_at_most_1024_characters_in_a_draft_but_not_in_a_document()
+    {
+        var most = "env:" + new string('A', 1024);
+        var file = "file:/" + new string('a', 5000); // gives no name, so it has no limit
+        foreach (var connection in new[] { most, file })
+        {
+            Assert.True(Draft.IsReference(connection));
+            Read(Draft.Write(connection, [], [Layer("a", "b")], []), [Layer("a", "b")], connection: connection);
+        }
+
+        Assert.False(Draft.IsReference(most + "A"));
+        var text = $"version: 1\nsources: {{a: {{type: postgis, connection: {most}A}}}}";
+        Assert.Equal(most + "A", Assert.Single(ConfigurationDocument.Parse(text).Document!.Sources).Connection);
+    }
+
     [Theory]
     [InlineData("a\u200bb", "a\\u200Bb")]
     [InlineData("\U000e0001a", "\\U000E0001a")]
     [InlineData("a\nb\u001b[2J", "a\\u000Ab\\u001B[2J")]
     [InlineData("a\u00a0b\u3164", "a\\u00A0b\\u3164")]
+    [InlineData("\U0001d159a\U00016fe4\U00013441\U00013442", "\\U0001D159a\\U00016FE4\\U00013441\\U00013442")] // drawn as nothing
     [InlineData("İlçe Sınırı \\ \"x\" # a\u0301 道路 \ud83d\ude00", "İlçe Sınırı \\ \"x\" # a\u0301 道路 \ud83d\ude00")]
     [InlineData("", "")]
     public void A_hidden_sign_is_shown_as_its_number(string text, string expected)

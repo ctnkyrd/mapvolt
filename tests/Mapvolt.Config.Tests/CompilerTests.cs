@@ -512,6 +512,17 @@ public sealed class CompilerTests
         Assert.NotEqual(backward[0], backward[1]);
     }
 
+    /// <summary>Fixed values. By their hash, the first three names have place 7 of 12, the others 12, 12 and 1.</summary>
+    [Fact]
+    public async Task A_layer_whose_colour_is_taken_gets_the_next_one_forward_and_after_the_last_the_first()
+    {
+        var middle = await DefaultColours(["landuse", "buildings", "trees"]);
+        var end = await DefaultColours(["water", "fields", "roads"]);
+
+        Assert.Equal([new(0xd0, 0x6a, 0x9c, 255), new(0x6b, 0x7a, 0x8f, 255), new(0xa8, 0xa6, 0x2f, 255)], middle);
+        Assert.Equal([new(0x4f, 0x5d, 0x9c, 255), new(0x3b, 0x6f, 0xb6, 255), new(0xd9, 0x82, 0x2b, 255)], end);
+    }
+
     [Fact]
     public async Task Twelve_layers_without_styles_get_twelve_colours_and_the_thirteenth_repeats_one()
     {

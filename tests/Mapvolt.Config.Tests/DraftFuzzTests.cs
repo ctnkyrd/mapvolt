@@ -64,7 +64,7 @@ public sealed class DraftFuzzTests
                 var note = Text(random, 6);
                 var canHold = Draft.CanHold(schema, table, geometry);
                 Assert.True(
-                    canHold == (DraftReader.CanHold(schema, table, geometry) ?? canHold),
+                    canHold == DraftReader.CanHold(schema, table, geometry),
                     $"CanHold says {canHold}: {Show($"{schema} | {table} | {geometry}")}"
                 );
                 if (canHold)
@@ -87,5 +87,31 @@ public sealed class DraftFuzzTests
 
         // Worth something only if many names of both sorts were tried.
         Assert.InRange(held, 8_000, 17_000);
+    }
+
+    /// <summary>
+    /// A YAML reader joins the halves of a surrogate pair by rules of its own, so half a pair beside a whole one can come
+    /// back as other signs. 20,000 names of up to four halves: what is held is written and read back.
+    /// </summary>
+    [Fact]
+    public void Half_of_a_surrogate_pair_is_never_held()
+    {
+        var random = new Random(1);
+        for (var number = 0; number < 20_000; number++)
+        {
+            var signs = new char[random.Next(1, 5)];
+            for (var i = 0; i < signs.Length; i++)
+            {
+                signs[i] = (char)(random.Next(5) == 0 ? 'a' : random.Next(0xd800, 0xe000));
+            }
+
+            var name = new string(signs);
+            var canHold = Draft.CanHold("a", name, "g");
+            Assert.True(canHold == DraftReader.CanHold("a", name, "g"), $"CanHold says {canHold}: {Show(name)}");
+            if (canHold)
+            {
+                Read(Write(Layer("a", name)), [Layer("a", name)], Show(name));
+            }
+        }
     }
 }
