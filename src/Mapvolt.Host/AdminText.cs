@@ -11,6 +11,9 @@ namespace Mapvolt.Host;
 /// </summary>
 internal static class AdminText
 {
+    // A column is never wider, so that one long name cannot grow every row. A longer name only shifts its own.
+    private const int WidestName = 60;
+
     /// <exception cref="JsonException">As well as other errors of reading: the answer has another form.</exception>
     public static string Status(JsonElement root, ProgramName program)
     {
@@ -64,7 +67,7 @@ internal static class AdminText
             return;
         }
         text.Append("\nSources:\n");
-        var width = rows.Max(r => r.Name.Length);
+        var width = Math.Min(WidestName, rows.Max(r => r.Name.Length));
         foreach (var (name, source) in rows)
         {
             var says =
@@ -94,7 +97,7 @@ internal static class AdminText
         {
             return;
         }
-        var width = Math.Max("Layer".Length, rows.Max(r => r.Name.Length));
+        var width = Math.Clamp(rows.Max(r => r.Name.Length), "Layer".Length, WidestName);
         foreach (var (name, open, state) in rows.Prepend(("Layer", "Public", "State")))
         {
             text.Append($"  {name.PadRight(width)}  {open, -6}  {state}\n");
