@@ -132,14 +132,14 @@ public sealed class LoaderTests
     }
 
     [Fact]
-    public async Task A_source_that_answers_gives_an_active_snapshot_with_revision_1()
+    public async Task A_source_that_answers_gives_an_active_snapshot_with_revision_0()
     {
         var rig = new Rig(new Sources(_ => Task.FromResult(Facts())));
 
         await rig.StartAsync();
         await rig.UntilAsync(() => rig.State.IsReady);
 
-        Assert.Equal(1, rig.State.Current!.Revision);
+        Assert.Equal(0, rig.State.Current!.Revision); // no stored revision
         Assert.Equal(["roads"], rig.State.Current.Layers.Keys);
         Assert.Equal("ready", rig.State.Status);
         Assert.Equal(0, rig.Outcome.ExitCode);

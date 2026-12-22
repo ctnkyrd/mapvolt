@@ -25,14 +25,14 @@ public sealed partial class Criterion14_HeaderTests(TestDatabase database, Crite
             )
         );
 
-    /// <summary>Until overviews and apply exist there is one way to draw and one revision.</summary>
+    /// <summary>Until overviews exist there is one way to draw. A document of --config is no stored revision, so it is 0.</summary>
     [Fact]
     public async Task A_map_names_its_path_and_its_revision()
     {
         using var answer = await DrawAsync();
 
         Assert.Equal("live", Assert.Single(answer.Headers.GetValues("Mapvolt-Path")));
-        Assert.Equal("1", Assert.Single(answer.Headers.GetValues("Mapvolt-Revision")));
+        Assert.Equal("0", Assert.Single(answer.Headers.GetValues("Mapvolt-Revision")));
     }
 
     /// <summary>

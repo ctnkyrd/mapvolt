@@ -93,7 +93,7 @@ public sealed class LoopModelTests
                 (says.ContainsValue("busy") ? 5.0 : 60.0, log),
                 (rig.Clock.Waits.Single().TotalSeconds, LogOf(rig))
             );
-            AssertSame((!hasNews, 0, 1L), (ReferenceEquals(before, current), rig.Outcome.ExitCode, current.Revision));
+            AssertSame((!hasNews, 0, 0L), (ReferenceEquals(before, current), rig.Outcome.ExitCode, current.Revision));
             Assert.Equal(_layers.Except(now.Keys), rig.Drawn);
             (off, isReady) = (now, true);
         }
