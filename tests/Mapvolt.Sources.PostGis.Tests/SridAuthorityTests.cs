@@ -15,6 +15,8 @@ public sealed class SridAuthorityTests : IAsyncLifetime
     private const string Table = "\"refsys\".\"zones\"";
     private const string Advice =
         " Create a view with ST_Transform(\"geom\", 3857) and an index on the same expression, and use the view as table.";
+    private const string ChosenAdvice =
+        "create a view with ST_Transform(ST_SetSRID(\"geom\", 5255), 3857) and an index on the same expression, use the view as table, and remove srid.";
     private const string Risk = "If the table means another system, its data is drawn in the wrong place.";
 
     private const string Systems =
@@ -109,15 +111,51 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 
         var text = await RefusedAsync(TestDatabase.ConnectionString(), 102100);
 
-        Assert.Equal($"{Table} has SRID 102100, which is ESRI:102100 and not an EPSG code.{Advice}", text);
+        Assert.Equal($"{Table} has SRID 102100, which is \"ESRI:102100\" and not an EPSG code.{Advice}", text);
+    }
+
+    /// <summary>
+    /// The table has no SRID, and the document chose one that the server does not know. A view on it has rows with SRID
+    /// 3857, so the number must go: the server refuses another one than that of the rows.
+    /// </summary>
+    [Fact]
+    public async Task A_chosen_SRID_that_the_projection_does_not_know_is_refused_with_advice_that_fits_the_table()
+    {
+        await CreateAsync(NoTable, 0);
+        await using var sources = Sources(TestDatabase.ConnectionString());
+
+        var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
+            await sources.Get("city").InspectAsync(_layer with { Srid = 5255 }, Ct)
+        );
+
+        Assert.Equal(ErrorKind.UnsupportedOperation, error.Kind);
+        Assert.Equal(
+            $"Layer layer: srid is 5255, which this server does not support. {Table} has SRID 0: {ChosenAdvice}",
+            error.Message
+        );
     }
 
     // ---- a table of our own ----
+
+    /// <summary>The database turns the number into an int. So one that is none is its error, and not one of the reader.</summary>
+    [Fact]
+    public async Task The_number_may_have_another_type()
+    {
+        await CreateAsync(Row("'EPSG'", "5254") + " ALTER TABLE refsys.spatial_ref_sys ALTER auth_srid TYPE text;");
+        using var proxy = Proxy();
+        await using var sources = Sources(proxy.ConnectionString);
+
+        Assert.Equal(OtherSystems.Zone, (await sources.Get("city").InspectAsync(_layer, Ct)).Crs);
+
+        await ReaderDatabase.RunAsync("UPDATE refsys.spatial_ref_sys SET auth_srid = 'none'");
+        await Assert.ThrowsAsync<MapvoltException>(async () => await sources.Get("city").InspectAsync(_layer, Ct));
+    }
 
     [Theory]
     [InlineData("'EPSG'", true)]
     [InlineData("'epsg'", true)]
     [InlineData("'Epsg'", false)]
+    [InlineData("' EPSG  '", true)]
     public async Task The_same_number_of_EPSG_is_accepted(string authority, bool declared)
     {
         await CreateAsync(Row(authority, "5254"), declared: declared);
@@ -132,10 +170,13 @@ public sealed class SridAuthorityTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("'ACME'", "7", ", which is ACME:7 and not an EPSG code.")]
-    [InlineData("'ACME'", "5254", ", which is ACME:5254 and not an EPSG code.", false)]
+    [InlineData("'ACME'", "7", ", which is \"ACME:7\" and not an EPSG code.")]
+    [InlineData("'ACME'", "5254", ", which is \"ACME:5254\" and not an EPSG code.", false)]
     [InlineData("'EPSG'", "5255", ", which spatial_ref_sys gives as EPSG:5255, not as EPSG:5254.")]
     [InlineData("'epsg'", "5255", ", which spatial_ref_sys gives as EPSG:5255, not as EPSG:5254.")]
+    [InlineData("' EPSG  '", "5255", ", which spatial_ref_sys gives as EPSG:5255, not as EPSG:5254.")]
+    [InlineData("''", "5254", ", and spatial_ref_sys does not give it an EPSG code.")]
+    [InlineData("'  '", "5254", ", and spatial_ref_sys does not give it an EPSG code.")]
     [InlineData("NULL", "5254", ", and spatial_ref_sys does not give it an EPSG code.")]
     [InlineData("'EPSG'", "NULL", ", and spatial_ref_sys does not give it an EPSG code.")]
     [InlineData("'ACME'", "NULL", ", and spatial_ref_sys does not give it an EPSG code.")]
@@ -161,8 +202,8 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 
         var text = await RefusedAsync(proxy.ConnectionString, 5254);
 
-        Assert.StartsWith($"{Table} has SRID 5254, which is ", text, StringComparison.Ordinal);
-        Assert.EndsWith($":5254 and not an EPSG code.{Advice}", text, StringComparison.Ordinal);
+        Assert.StartsWith($"{Table} has SRID 5254, which is \"", text, StringComparison.Ordinal);
+        Assert.EndsWith($":5254\" and not an EPSG code.{Advice}", text, StringComparison.Ordinal);
         Assert.DoesNotContain(text.Select(char.GetUnicodeCategory), kind =>
             kind is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
         );
