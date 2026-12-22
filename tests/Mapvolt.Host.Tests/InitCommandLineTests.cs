@@ -23,8 +23,18 @@ public sealed class InitCommandLineTests
     private const string DataDir =
         "The option '--data-dir' does not belong to init. Remove it. Run mapvolt --help to see the options.";
     private const string Unknown =
-        "init does not know one of its arguments. It is not shown, because it may hold a password. Write --source "
-        + "env:NAME, and run mapvolt --help to see the options.";
+        "Argument {n} after init is not known. It is not shown, because it may hold a password. init takes --source, "
+        + "--schema and --output, each with a value.";
+    private const string ShortOutput =
+        "Argument {n} after init is not known. To write the draft to a file, use --output <file>.";
+    private const string FileAlone =
+        "Argument {n} after init stands without an option. If it is the file for the draft, put --output in front of it.";
+    private const string SourceAlone =
+        "Argument {n} after init stands without an option. If it says where the connection is, put --source in front of it.";
+    private const string SecondSchema =
+        "Argument {n} after init is one too many. --schema takes one name. Without --schema, init reads all schemas.";
+    private const string SecondFile =
+        "Argument {n} after init is one too many. --output takes one file. Put a path with spaces in quotes.";
     private const string SourceValue =
         "--source needs a value, for example --source env:CITY_DB. Add the value after --source.";
     private const string SchemaValue =
@@ -99,16 +109,6 @@ public sealed class InitCommandLineTests
     [InlineData(DataDir, "init|--data-dir=hunter2")]
     [InlineData(DataDir, "--data-dir|hunter2|init|--source|env:A")]
     [InlineData(DataDir, "--data-dir=hunter2|init")]
-    [InlineData(Unknown, "init|hunter2")]
-    [InlineData(Unknown, "init|Host=db;Password=hunter2")]
-    [InlineData(Unknown, "init|-Password=hunter2")]
-    [InlineData(Unknown, "init|--Password=hunter2")]
-    [InlineData(Unknown, "init|--hunter2")]
-    [InlineData(Unknown, "init|--source|env:A|hunter2")]
-    [InlineData(Unknown, "init|--source|env:A|")]
-    [InlineData(Unknown, "init|--source|env:A|--version")]
-    [InlineData(Unknown, "init|--SOURCE|env:A")]
-    [InlineData(Unknown, "init|serve")]
     [InlineData(SourceValue, "init|--source")]
     [InlineData(SchemaValue, "init|--source|env:A|--schema")]
     [InlineData(OutputValue, "init|--source|env:A|--output")]
@@ -146,6 +146,68 @@ public sealed class InitCommandLineTests
     [InlineData(NoCommand, "Init|--source|env:A")]
     public Task A_wrong_use_says_what_to_write_and_repeats_nothing(string text, string args) =>
         RefusesAsync(text, args.Split('|'));
+
+    /// <summary>The position tells which one it is. The first rule that fits is taken.</summary>
+    [Theory]
+    [InlineData(1, ShortOutput, "init|-o|hunter2.yaml")]
+    [InlineData(3, ShortOutput, "init|--source|env:A|-o")]
+    [InlineData(1, FileAlone, "init|hunter2.yaml")]
+    [InlineData(3, FileAlone, "init|--source|env:A|hunter2.yml")]
+    [InlineData(4, FileAlone, "init|--source=env:A|--schema|osm|hunter2.yaml")]
+    [InlineData(1, FileAlone, "init|file:/hunter2.yaml")]
+    [InlineData(1, SourceAlone, "init|env:HUNTER2")]
+    [InlineData(2, SourceAlone, "init|--schema=osm|env:HUNTER2")]
+    [InlineData(3, SourceAlone, "init|--output|a.yaml|file:/hunter2.yaml")]
+    [InlineData(5, SecondSchema, "init|--source|env:A|--schema|osm|hunter2")]
+    [InlineData(3, SecondSchema, "init|--source=env:A|--schema=osm|env:HUNTER2")]
+    [InlineData(6, SecondSchema, "init|--output|a.yaml|--source=env:A|--schema|osm|hunter2.yaml")]
+    [InlineData(3, SecondSchema, "init|--schema|osm|")]
+    [InlineData(5, SecondFile, "init|--source|env:A|--output|my|hunter2.yaml")]
+    [InlineData(2, SecondFile, "init|--output=my|hunter2")]
+    [InlineData(1, Unknown, "init|hunter2")]
+    [InlineData(1, Unknown, "init|Host=db;Password=hunter2")]
+    [InlineData(1, Unknown, "init|-Password=hunter2")]
+    [InlineData(1, Unknown, "init|--Password=hunter2")]
+    [InlineData(1, Unknown, "init|--hunter2")]
+    [InlineData(1, Unknown, "init|--password\n")]
+    [InlineData(1, Unknown, "init|-ohunter2.yaml")]
+    [InlineData(1, Unknown, "init|--SOURCE|env:A")]
+    [InlineData(1, Unknown, "init|serve")]
+    [InlineData(1, Unknown, "init|init")]
+    [InlineData(3, Unknown, "init|--source|env:A|hunter2")]
+    [InlineData(3, Unknown, "init|--source|env:A|")]
+    [InlineData(3, Unknown, "init|--source|env:A|env:HUNTER2")]
+    [InlineData(5, Unknown, "init|--schema|osm|--source|env:A|hunter2")] // not directly after the schema
+    [InlineData(5, Unknown, "init|--output|a.yaml|--source|env:A|hunter2.yaml")]
+    public Task An_argument_that_init_does_not_know_is_told_by_its_position(int position, string text, string args) =>
+        RefusesAsync(text.Replace("{n}", $"{position}", StringComparison.Ordinal), args.Split('|'));
+
+    [Theory]
+    [InlineData("--schemas", "init|--source|env:A|--schemas|hunter2")]
+    [InlineData("--password", "init|--password=hunter2")]
+    [InlineData("--dry-run", "init|--schema|osm|--dry-run")]
+    [InlineData("--version", "init|--source|env:A|--version")]
+    public Task An_unknown_option_of_init_is_named_without_its_value(string option, string args) =>
+        RefusesAsync(
+            $"The option '{option}' is not known. init takes --source, --schema and --output.",
+            args.Split('|')
+        );
+
+    /// <summary>In front of <c>init</c>, or where the word was forgotten.</summary>
+    [Theory]
+    [InlineData("--source", "--source|env:HUNTER2|init")]
+    [InlineData("--source", "--source=hunter2")]
+    [InlineData("--source", "--source")]
+    [InlineData("--schema", "--schema|hunter2|init|--source|env:A")]
+    [InlineData("--schema", "serve|--schema=hunter2")]
+    [InlineData("--output", "--output=hunter2|init|--source|env:A")]
+    [InlineData("--output", "health|--output|hunter2")]
+    public Task An_option_of_init_belongs_after_the_word(string option, string args) =>
+        RefusesAsync(
+            $"{option} is an option of init. Write it after the word: mapvolt init --source <env:NAME | file:/path> "
+                + "[--schema <name>] [--output <file>]",
+            args.Split('|')
+        );
 
     /// <summary>A forgotten value would take the next option as its own. With the equals sign nothing is forgotten.</summary>
     [Fact]

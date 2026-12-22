@@ -42,6 +42,9 @@ internal sealed class InitRig : IDisposable
     /// <summary>What the last survey was asked for. Null: there was none.</summary>
     public SurveyOptions? Asked { get; private set; }
 
+    /// <summary>The source that the last survey was given.</summary>
+    public SourceDefinition? Source { get; private set; }
+
     /// <summary>Everything on the error stream so far.</summary>
     public string Messages => _error.ToString();
 
@@ -95,7 +98,7 @@ internal sealed class InitRig : IDisposable
         )
         {
             Assert.Contains("hunter2", resolve(source.Connection), StringComparison.Ordinal);
-            Asked = options;
+            (Asked, Source) = (options, source);
             return survey(progress!);
         }
     }
