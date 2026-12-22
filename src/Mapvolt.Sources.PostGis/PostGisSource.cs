@@ -124,7 +124,7 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
             catch (MapvoltException error) when (IsRepeatedMissingFunction(error, queries))
             {
                 // An inspection found the table unchanged, so another one would not repair this.
-                throw new MapvoltException(error.Kind, error.Message, error.InnerException);
+                throw _database.StillMissing(error.StaleLayer!, error.InnerException);
             }
 
             if (chunk is null)
