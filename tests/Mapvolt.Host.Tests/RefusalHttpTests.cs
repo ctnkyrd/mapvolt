@@ -68,6 +68,8 @@ public sealed class RefusalHttpTests
     public async Task While_a_source_is_refused_a_layer_out_of_scale_and_a_map_of_another_source_are_drawn()
     {
         await using var host = await MapHost.StartAsync();
+        // The first map of a process also loads the code that draws. That is not the time to measure.
+        Assert.Equal(200, (await host.GetAsync(GetMap("parks"))).Status);
         host.Refuse("city");
 
         foreach (var layers in new[] { "piers_close_up", "parks", "parks,piers_close_up" })
@@ -77,7 +79,7 @@ public sealed class RefusalHttpTests
             Assert.Equal(["image/png"], answer.Values("Content-Type"));
             Assert.True(took < AtOnce, $"{layers} took {took}.");
         }
-        Assert.Equal((0, 2), (host.ReadsOf("city"), host.ReadsOf("land")));
+        Assert.Equal((0, 3), (host.ReadsOf("city"), host.ReadsOf("land")));
     }
 
     /// <summary>
