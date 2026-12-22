@@ -186,8 +186,12 @@ internal sealed class SwitchHost : IAsyncDisposable
         var ready = factory.Prepare(document);
         var result = await SnapshotCompiler.CompileAsync(document, 0, ready.Sources, projection, ct);
         Assert.True(result.IsValid, string.Join("\n", result.Errors));
-        var next = factory.Complete(ready, $"revision {revision}", revision, result.Snapshot);
-        next.Loop!.Adopt(result.Unchecked, result.Warnings);
+        var next = factory.Complete(
+            ready,
+            $"revision {revision}",
+            revision,
+            new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
+        );
         return next;
     }
 
