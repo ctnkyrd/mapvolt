@@ -286,7 +286,7 @@ public sealed class AdminStatusTests : IClassFixture<WfsDatabase>, IDisposable
             case "pointer":
                 _rig.Folder.Write("active", "x");
                 text =
-                    "The file 'active' is damaged. Choose the revision that should be live: mapvolt history, then mapvolt "
+                    "The file 'active' is damaged or missing. Choose the revision that should be live: mapvolt history, then mapvolt "
                     + "rollback N.\n";
                 break;
             case "folder":

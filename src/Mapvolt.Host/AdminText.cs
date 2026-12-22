@@ -51,7 +51,7 @@ internal static class AdminText
             case "folder":
                 return $"'active' in the data directory is a folder. Remove it, then choose the live revision: {history}, then {rollback}.\n";
             case not null:
-                return $"The file 'active' is damaged. Choose the revision that should be live: {history}, then {rollback}.\n";
+                return $"The file 'active' is damaged or missing. Choose the revision that should be live: {history}, then {rollback}.\n";
         }
         var number = Maybe(root, "number") is { } given ? $" {given.GetInt64()}" : "";
         var reason = Text(root, "reason");
