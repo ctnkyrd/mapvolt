@@ -195,7 +195,7 @@ public sealed class RefusalLoopTests
         Assert.Null(await rig.MapAsync("lakes"));
         await UntilAsync(() => Said(rig, DrawnAgain).Length > 0, "the line that maps are drawn again");
         Assert.Equal(LogLevel.Information, Assert.Single(Said(rig, DrawnAgain)).Level);
-        Assert.Equal((1, "ready"), (rig.State.Current!.Revision, rig.State.Status));
+        Assert.Equal((0, "ready"), (rig.State.Current!.Revision, rig.State.Status));
 
         // A second outage is a second warning.
         rig.Inspect = CitySilent;
@@ -304,7 +304,7 @@ public sealed class RefusalLoopTests
         Assert.DoesNotContain(rig.Log.Lines, l => l.Text.Contains("does not answer", StringComparison.Ordinal));
         var current = rig.State.Current!;
         Assert.NotSame(snapshot, current);
-        Assert.Equal(1, current.Revision);
+        Assert.Equal(0, current.Revision);
         var off = Assert.Single(current.Unavailable);
         Assert.Equal("It does not fit its table any more; the operator has to check it.", off.Reason);
         Assert.Equal([asked], CheckedAfterTheStart(rig));
@@ -338,7 +338,7 @@ public sealed class RefusalLoopTests
         await SettleAsync();
 
         var current = rig.State.Current!;
-        Assert.Equal((1L, "EPSG:4326"), (current.Revision, current.Layers[asked].Facts.Crs.Id));
+        Assert.Equal((0L, "EPSG:4326"), (current.Revision, current.Layers[asked].Facts.Crs.Id));
         Assert.Equal("EPSG:3857", current.Layers[asked == "lakes" ? "roads" : "lakes"].Facts.Crs.Id);
         Assert.Equal([asked], CheckedAfterTheStart(rig));
         Assert.DoesNotContain(rig.Log.Lines, l => l.Level >= LogLevel.Warning);
@@ -375,7 +375,7 @@ public sealed class RefusalLoopTests
 
         Assert.False(rig.State.IsRefused("city"));
         Assert.Equal(swaps, !ReferenceEquals(snapshot, rig.State.Current));
-        Assert.Equal(1, rig.State.Current!.Revision);
+        Assert.Equal(0, rig.State.Current!.Revision);
         if (swaps)
         {
             Assert.Equal(box, rig.State.Current.Layers["lakes"].Facts.Extent);

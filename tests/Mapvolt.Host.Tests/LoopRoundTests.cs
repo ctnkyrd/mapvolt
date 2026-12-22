@@ -34,7 +34,7 @@ public sealed class LoopRoundTests
         await UntilAsync(() => rig.Off.Length == 0, "all layers are drawn");
 
         Assert.Equal(["lakes", "parks", "roads"], rig.Drawn); // the order of the document
-        Assert.Equal((1, "ready"), (rig.State.Current!.Revision, rig.State.Status));
+        Assert.Equal((0, "ready"), (rig.State.Current!.Revision, rig.State.Status));
         Assert.Equal([0], rig.AskedAt("parks")); // nobody asks again for a layer that was checked
     }
 

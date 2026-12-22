@@ -21,7 +21,7 @@ public sealed class LoopStartTests
         Assert.Equal((false, 0, ""), (rig.Stopped, rig.Outcome.ExitCode, rig.Errors.ToString()));
         Assert.Equal(2, rig.Lines.Length);
         Assert.Matches(" warn .* sources.city: 2 layers are unavailable", rig.Lines[0]);
-        const string Loaded = "Configuration loaded: 3 layers, 2 of them unavailable, revision 1. The server is ready.";
+        const string Loaded = "Configuration loaded: 3 layers, 2 of them unavailable, revision 0. The server is ready.";
         Assert.EndsWith(Loaded, rig.Lines[1], StringComparison.Ordinal);
     }
 

@@ -32,7 +32,8 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
         Func<LayerDefinition, Task<LayerFacts>> answer,
         string text = Document,
         StringWriter? errors = null,
-        ScriptedFiles? keys = null
+        ScriptedFiles? keys = null,
+        long revision = 0
     )
     {
         Keys = keys is null ? null : new KeyFile("/etc/mapvolt/keys", keys, Clock, NullLogger.Instance);
@@ -41,21 +42,39 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
         var document = ConfigurationDocument.Parse(text).Document!;
         var (pace, none) = (SnapshotLoader.RetryEvery, Secrets.None);
         var log = new LoggerFactory([new LineLoggerProvider(none, _log)]).CreateLogger<SnapshotLoader>();
-        Loader = new(
-            document,
-            "m.yaml",
-            this,
-            _projection,
-            State,
-            Outcome,
-            none,
-            _life,
-            log,
-            Errors,
-            pace,
-            Clock,
-            Keys
-        );
+        Loader =
+            revision == 0
+                ? new(
+                    document,
+                    "m.yaml",
+                    this,
+                    _projection,
+                    State,
+                    Outcome,
+                    none,
+                    _life,
+                    log,
+                    Errors,
+                    pace,
+                    Clock,
+                    Keys
+                )
+                : StartMembers.StoredLoader(
+                    revision,
+                    document,
+                    $"revision {revision}",
+                    this,
+                    _projection,
+                    State,
+                    Outcome,
+                    none,
+                    _life,
+                    log,
+                    Errors,
+                    pace,
+                    Clock,
+                    Keys
+                );
     }
 
     /// <summary>A document with the layers l1, l2 and so on, all of city.</summary>
@@ -78,12 +97,9 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     /// The lines of the log, without the line of the public layers that every load writes. The tests of the loop count
     /// the lines of rounds; <see cref="LoadLinesTests"/> test the lines of a load.
     /// </summary>
-    public string[] Lines =>
-        [
-            .. _log.ToString()
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Where(l => !l.Contains(": Public layers: ", StringComparison.Ordinal)),
-        ];
+    public string[] Lines => [.. AllLines.Where(l => !l.Contains(": Public layers: ", StringComparison.Ordinal))];
+
+    public string[] AllLines => _log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
     public int Asked => _asked.Count;
     public string[] Drawn => [.. State.Current!.InOrder.Select(l => l.Definition.Name)];
     public string[] Off => [.. State.Current!.Unavailable.Select(l => l.Definition.Name)];
