@@ -11,7 +11,9 @@ namespace Mapvolt.Host;
 /// The only logger of the server: one line per event, on the console. The rule, in one sentence: what can come from
 /// a connection or a driver (every exception, and every message) passes through <see cref="Secrets.Clean"/> here,
 /// except the one line about the open addresses (<see cref="ListeningCategory"/>), which our code writes from the
-/// listen setting and which must stay readable also when the database is on the same address. An exception is written as the type and the message of each exception in the chain, without a stack
+/// listen setting and which must stay readable also when the database is on the same address. An argument of the type
+/// <see cref="OperatorText"/> stays readable too, and the rest of its line is cleaned. An exception is written as the type and the message
+/// of each exception in the chain, without a stack
 /// trace and without data, and the addresses that a driver adds to its messages (the resolved IP of a host name)
 /// are masked as well. A message that others wrote is cut after <see cref="MostWritten"/> characters and shows its
 /// hidden signs by number. PostgreSQL's message is not written for the codes that often quote a value of a row.
@@ -50,7 +52,14 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
     }
 
     /// <summary>The line, without its end. Public for tests.</summary>
-    public string Format(DateTimeOffset time, LogLevel level, string category, string message, Exception? error)
+    public string Format(
+        DateTimeOffset time,
+        LogLevel level,
+        string category,
+        string message,
+        Exception? error,
+        OperatorText? kept = null
+    )
     {
         var line = new StringBuilder();
         line.Append(time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
@@ -59,7 +68,7 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         // that is not local, and the first thing a user needs is to read where the server is.
         // Keys first: a connection value inside a key would cut the mask short and leave the rest readable.
         message = KeyMask.Of(message);
-        line.Append(IsOurs(category) ? message : secrets.Clean(message));
+        line.Append(IsOurs(category) ? message : secrets.Clean(message, kept));
         if (error is not null)
         {
             // Each message is masked before it is cut. Once more here, for the names of types and the codes.
@@ -240,7 +249,11 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
             {
                 return;
             }
-            var text = owner.Format(DateTimeOffset.UtcNow, logLevel, category, message, exception);
+            // By its type, which only our own code can give to an argument, never by how a text looks.
+            var kept = state is IReadOnlyList<KeyValuePair<string, object?>> arguments
+                ? arguments.Select(a => a.Value).OfType<OperatorText>().FirstOrDefault()
+                : null;
+            var text = owner.Format(DateTimeOffset.UtcNow, logLevel, category, message, exception, kept);
             owner.Write(text);
         }
     }

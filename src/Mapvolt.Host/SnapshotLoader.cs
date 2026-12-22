@@ -245,12 +245,12 @@ internal sealed partial class SnapshotLoader(
     {
         foreach (var warning in result.Warnings.Except(result.Errors))
         {
-            Warned(ConfigFile.Line(file, warning));
+            WarnedOfDocument(warning);
         }
         if (result.Misfits.Length > 0)
         {
             // Nobody has accepted this document before, and the operator is still there to correct it.
-            Refuse(result.Errors.Select(e => ConfigFile.Line(file, e)));
+            Refuse(result.Errors);
             return false;
         }
 
@@ -373,11 +373,11 @@ internal sealed partial class SnapshotLoader(
         }
 
         // The names are complete, the texts end at a limit. A layer without a text is news only if its name is.
-        var texts = result.Errors.ToLookup(LayerOf, e => ConfigFile.Line(file, e), StringComparer.Ordinal);
+        var errors = result.Errors.ToLookup(LayerOf, StringComparer.Ordinal);
         var news = new List<string>();
         foreach (var name in result.Misfits)
         {
-            var text = string.Join('\n', texts[name]);
+            var text = string.Join('\n', errors[name].Select(e => ConfigFile.Line(file, e)));
             var isKnown = _misfits.TryGetValue(name, out var known);
             if (!isKnown || (known != text && known != "" && text != ""))
             {
@@ -389,14 +389,14 @@ internal sealed partial class SnapshotLoader(
             }
         }
 
-        if (news.Count > MostNamesInALine || news.Any(name => !texts.Contains(name)))
+        if (news.Count > MostNamesInALine || news.Any(name => !errors.Contains(name)))
         {
             DoNotFit(Counted(news.Count, "layer does", "layers do"), Names(news));
             return;
         }
-        foreach (var line in news.SelectMany(name => texts[name]))
+        foreach (var error in news.SelectMany(name => errors[name]))
         {
-            Warned(line);
+            WarnedOfDocument(error);
         }
     }
 
@@ -441,22 +441,23 @@ internal sealed partial class SnapshotLoader(
         }
     }
 
-    private void Refuse(IEnumerable<string> lines)
+    private void Refuse(ImmutableArray<ConfigurationError> errors)
     {
-        var all = lines.ToList();
-        foreach (var line in all)
+        foreach (var refused in errors)
         {
             try
             {
-                errorStream.WriteLine(secrets.Clean(KeyMask.Of(line)));
+                var line = KeyMask.Of(ConfigFile.Line(file, refused));
+                errorStream.WriteLine(secrets.Clean(line, ConfigFile.Place(file, refused)));
             }
             catch (Exception error)
                 when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
-                Warned(line); // the stream is closed or its disk is full, and the process has to end all the same
+                // The stream is closed or its disk is full, and the process has to end all the same.
+                WarnedOfDocument(refused);
             }
         }
-        Refused(Counted(all.Count, "error", "errors"));
+        Refused(Counted(errors.Length, "error", "errors"));
         outcome.Fail();
         lifetime.StopApplication();
     }
@@ -484,6 +485,12 @@ internal sealed partial class SnapshotLoader(
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Warning}")]
     private partial void Warned(string warning);
+
+    /// <summary>A warning or an error that has its place in the document.</summary>
+    private void WarnedOfDocument(ConfigurationError error) => WarnedAt(ConfigFile.Place(file, error), error.Message);
+
+    [LoggerMessage(LogLevel.Warning, "Configuration: {Place}{Warning}")]
+    private partial void WarnedAt(OperatorText place, string warning);
 
     [LoggerMessage(
         LogLevel.Warning,
