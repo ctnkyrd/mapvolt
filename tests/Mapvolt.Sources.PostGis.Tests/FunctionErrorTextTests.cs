@@ -466,7 +466,8 @@ public sealed class FunctionErrorTextTests : IAsyncDisposable
 
         var error = _database.Translate(cause, "parcels", purpose, layerIsKnown: purpose is not null);
 
-        Assert.Equal($"Source city, layer parcels: {Generic}", error.Message);
+        var text = purpose is null ? SourceErrorTests.OfTable(sqlState) : Generic;
+        Assert.Equal($"Source city, layer parcels: {text}", error.Message);
         Assert.Same(cause, error.InnerException);
         Assert.Null(error.StaleLayer);
     }

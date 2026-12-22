@@ -48,7 +48,7 @@ public sealed class TableErrorTests : IAsyncLifetime
         var error = await FailsAsync(sources, "a");
 
         Assert.Equal((ErrorKind.Busy, state, "ERROR"), Facts(error));
-        Assert.DoesNotContain("hunter2", error.Message, StringComparison.Ordinal);
+        Assert.Equal($"Source city, layer layer: {SourceErrorTests.OfTable(state)}", error.Message);
         Assert.Null(error.StaleLayer);
         Assert.Equal("EPSG:3857", (await sources.Get("city").InspectAsync(Layer("b"), Ct)).Crs.Id);
     }
@@ -64,10 +64,12 @@ public sealed class TableErrorTests : IAsyncLifetime
         );
         await using var sources = ReaderDatabase.Sources(connection: text);
 
-        var (kind, state, severity) = Facts(await FailsAsync(sources, "a"));
+        var error = await FailsAsync(sources, "a");
+        var (kind, state, severity) = Facts(error);
 
         Assert.Equal((ErrorKind.SourceUnavailable, "FATAL"), (kind, severity));
         Assert.StartsWith(isDatabase ? "3D000" : "28", state, StringComparison.Ordinal);
+        Assert.Contains("the database does not accept the connection.", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Replayed, because the test cannot fill or restart the database.</summary>

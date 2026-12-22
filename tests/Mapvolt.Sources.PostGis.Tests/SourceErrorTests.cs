@@ -18,14 +18,21 @@ public sealed class SourceErrorTests
     private static PostgresException Postgres(string state, string severity = "ERROR", string? shown = null) =>
         new("secret detail", shown ?? severity, severity, state);
 
+    /// <summary>The text for the log of an inspection, after the names of the source and the layer.</summary>
+    internal static string OfTable(string state) =>
+        $"the database reported error {state} when the server read its table. The PostgreSQL log has the message.";
+
     [Fact]
     public async Task A_statement_that_ran_out_of_time_is_busy_and_not_an_outage()
     {
         var error = await TranslateAsync(Postgres(PostgresErrorCodes.QueryCanceled));
 
         Assert.Equal(ErrorKind.Busy, error.Kind);
-        Assert.Contains("did not end within 7 s", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("secret", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Source city, layer roads: the query on its table did not end within 7 s (limits.deadline) when the server "
+                + "read it. Check the indexes of the table, or what the view does.",
+            error.Message
+        );
     }
 
     [Theory]
@@ -74,7 +81,11 @@ public sealed class SourceErrorTests
         {
             var error = await TranslateAsync(Postgres(state), purpose);
             Assert.Equal((state, ErrorKind.SourceUnavailable), (state, error.Kind));
+            Assert.DoesNotContain("PostgreSQL log", error.Message, StringComparison.Ordinal); // a client reads it
         }
+
+        var late = await TranslateAsync(Postgres("57014"), purpose);
+        Assert.Contains(" the query did not end within 7 s. ", late.Message, StringComparison.Ordinal);
     }
 
     /// <summary>The timeout of the driver comes later than that of PostgreSQL: the server went silent.</summary>
