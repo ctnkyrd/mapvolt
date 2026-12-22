@@ -277,7 +277,7 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
     }
 
     private static bool IsOfConnection(Exception error) =>
-        error is MapvoltException { Kind: ErrorKind.SourceUnavailable, InnerException: { } cause }
+        error is MapvoltException { Kind: ErrorKind.SourceUnavailable or ErrorKind.Busy, InnerException: { } cause }
         && (
             cause is PostgresException { SqlState: var state }
                 ? _connectionStates.Any(s => state.StartsWith(s, StringComparison.Ordinal))
@@ -303,7 +303,8 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
         text = text.StartsWith(Prefix, StringComparison.Ordinal) ? text[Prefix.Length..] : text;
         return (known?.Kind, known?.InnerException) switch
         {
-            (ErrorKind.Busy, _) => _timedOut,
+            // No connection was free, or the statement ran out of time. Any other Busy is an error of the table.
+            (ErrorKind.Busy, null or PostgresException { SqlState: PostgresErrorCodes.QueryCanceled }) => _timedOut,
             (_, SridException { Srid: 0 }) => new(TableProblemKind.NoSrid, text),
             (_, SridException other) => new(TableProblemKind.OtherSrid, text, other.Srid),
             (_, NoKeyException) => new(TableProblemKind.Other, NoKey),
