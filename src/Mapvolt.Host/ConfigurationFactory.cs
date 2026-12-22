@@ -37,15 +37,16 @@ internal sealed class ConfigurationFactory(
     public LiveConfiguration First(StartChoice choice, bool stored)
     {
         var document = choice.Document;
+        var file = stored ? null : choice.Label;
         var ready = Prepare(document, stored, choice.Label);
         if (choice.IsUnreadable)
         {
             ready.State.MarkUnreadable(); // alive, and never ready
-            return Complete(ready, choice.Label, choice.Revision, null, compiles: false, choice.Facts);
+            return Complete(ready, choice.Facts, null, compiles: false);
         }
         if (!stored || choice.Revision > SnapshotLoader.NotStored)
         {
-            return Complete(ready, choice.Label, choice.Revision, null, facts: choice.Facts);
+            return Complete(ready, choice.Facts, null, file: file);
         }
         var empty = new Snapshot(
             SnapshotLoader.NotStored,
@@ -55,14 +56,7 @@ internal sealed class ConfigurationFactory(
             [],
             FrozenDictionary<string, CompiledLayer>.Empty
         );
-        return Complete(
-            ready,
-            choice.Label,
-            choice.Revision,
-            new Compiled(empty, [], []),
-            compiles: false,
-            choice.Facts
-        );
+        return Complete(ready, choice.Facts, new Compiled(empty, [], []), compiles: false);
     }
 
     /// <summary>
@@ -114,22 +108,25 @@ internal sealed class ConfigurationFactory(
     /// The second step. It opens nothing. The result owns the connections from here on; if this throws, the caller still
     /// does.
     /// </summary>
-    /// <param name="label">What lines about the document begin with, such as <c>revision 42</c>.</param>
-    /// <param name="revision">The snapshot gets this number too: it was compiled before the number was known.</param>
+    /// <param name="stored">
+    /// The stored revision that the document is, as the store gave it. Its number is that of the snapshot, which was
+    /// compiled before the number was known, and lines about the document begin with it. Null: it is none.
+    /// </param>
     /// <param name="compiled">The loop goes on from there. Null: it compiles the first snapshot itself.</param>
     /// <param name="compiles">False: there is nothing to compile, so there is no loop.</param>
-    /// <param name="facts">When the revision was stored, for the status. Null: the document is not a stored one.</param>
+    /// <param name="file">The file of <c>--config</c>, with which lines about the document begin then.</param>
     public LiveConfiguration Complete(
         PreparedConfiguration ready,
-        string label,
-        long revision,
+        RevisionFacts? stored,
         Compiled? compiled,
         bool compiles = true,
-        RevisionFacts? facts = null
+        string? file = null
     )
     {
         var (document, state, sources) = (ready.Document, ready.State, ready.Sources);
-        state.Facts = facts;
+        var revision = stored?.Number ?? SnapshotLoader.NotStored;
+        var label = file ?? (stored is null ? "" : $"revision {revision}");
+        state.Facts = stored;
         if (compiled is not null)
         {
             state.Activate(compiled.Snapshot with { Revision = revision });
