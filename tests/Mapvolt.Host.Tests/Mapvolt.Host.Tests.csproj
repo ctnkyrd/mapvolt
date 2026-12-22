@@ -20,5 +20,6 @@
     <Compile Include="..\Mapvolt.Config.Tests\RevisionFolder.cs" Link="RevisionFolder.cs" />
     <Compile Include="..\Mapvolt.Config.Tests\ZoneProjection.cs" Link="ZoneProjection.cs" />
     <Compile Include="..\Mapvolt.Projection.Tests\TestDatabase.cs" Link="Shared\TestDatabase.cs" />
+    <Compile Include="..\Mapvolt.Sources.PostGis.Tests\StallingProxy.cs" Link="Shared\StallingProxy.cs" />
   </ItemGroup>
 </Project>
