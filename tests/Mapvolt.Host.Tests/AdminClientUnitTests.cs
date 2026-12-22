@@ -8,6 +8,24 @@ public sealed class AdminClientUnitTests : IDisposable
 
     public void Dispose() => _rig.Dispose();
 
+    /// <summary>On macOS the own user is found in the temporary folder, so a command names what to check there.</summary>
+    [Fact]
+    public async Task A_temporary_folder_that_takes_no_socket_is_named()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Linux finds the own user without a file.");
+
+        var ran = await _rig.RunAsync(new Dictionary<string, string> { ["TMPDIR"] = "/nowhere-at-all" }, "status");
+
+        Assert.Equal(
+            (
+                1,
+                "mapvolt: This system cannot say who runs the server, so the command was not sent. Nothing was changed. "
+                    + "Commands work on Linux and macOS. Check TMPDIR and the umask.\n"
+            ),
+            (ran.Code, ran.Error)
+        );
+    }
+
     /// <summary>Both checks of the user compare with this number, so it has to be the one of the system.</summary>
     [Fact]
     public async Task The_own_user_is_the_one_that_the_system_names()

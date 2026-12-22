@@ -19,6 +19,41 @@ public sealed class AdminStatusUnitTests
         );
     }
 
+    /// <summary>An answer of a false server: the padding of a table must not fill the memory of the client.</summary>
+    [Fact]
+    public void One_long_name_does_not_widen_every_row()
+    {
+        var names = Enumerable.Range(0, 2000).Select(n => $"n{n}").Prepend(new string('a', 100_000)).ToList();
+        var answer = JsonSerializer.Serialize(
+            new
+            {
+                state = "ready",
+                revision = 7,
+                stored = (string?)null,
+                content_of = (long?)null,
+                keys = (string?)null,
+                sources = names.Select(name => new
+                {
+                    name,
+                    since = (string?)null,
+                    doubt = false,
+                }),
+                layers = names.Select(name => new
+                {
+                    name,
+                    open = "no",
+                    reason = (string?)null,
+                }),
+            }
+        );
+        using var json = JsonDocument.Parse(answer);
+
+        var text = AdminText.Status(json.RootElement, new ProgramName());
+
+        Assert.InRange(text.Length, 200_000, 999_999);
+        Assert.Contains($"\n  n0{new string(' ', 58)}  answers\n", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_source_does_not_answer_since_its_first_failure_until_it_answers()
     {

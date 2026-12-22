@@ -167,9 +167,12 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
     private async Task ConnectAsync(Socket socket)
     {
         var shown = Draft.Visible(_directory);
-        const string NoUser =
-            "This system cannot say who runs the server, so the command was not sent. Nothing was changed. Commands work on Linux and macOS.";
-        var own = PeerUser.Own() ?? throw new Refusal(NoUser);
+        // On macOS the own user is found through a temporary socket, which a long TMPDIR or a umask can prevent.
+        var own = PeerUser.Own()
+            ?? throw new Refusal(
+                "This system cannot say who runs the server, so the command was not sent. Nothing was changed. Commands work on Linux and macOS."
+                    + (OperatingSystem.IsMacOS() ? " Check TMPDIR and the umask." : "")
+            );
         try
         {
             if (AdminPlace.Against(_directory) is { } reason)
