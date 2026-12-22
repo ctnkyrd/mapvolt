@@ -35,6 +35,8 @@ internal sealed partial record CommandLine(
     public const string Usage = """
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
+               mapvolt history | status [--data-dir <folder>]
+               mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
                mapvolt key new <client>
                mapvolt --help | --version
@@ -43,13 +45,17 @@ internal sealed partial record CommandLine(
           serve     Starts the server. This is the default command.
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
+          history   Lists the stored revisions.
+          show      Prints a stored document, without a number the active one. Write it to a new file:
+                    the shell empties an existing one before the command runs.
+          status    Shows the active revision, the sources and the layers.
           health    Asks a running server on this machine whether it answers; exit code 0 or 1.
           key new   Prints a new access key for a client, once, and the line for the file of keys. It writes nothing.
                     Run it with docker exec, not docker run, so that the key is not in the log of the container.
 
         Options:
           --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
-          --data-dir <folder>  The directory of revisions. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. Not used with --config.
+          --data-dir <folder>  The data directory of the server. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. With --config it must hold no revisions.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
@@ -58,7 +64,7 @@ internal sealed partial record CommandLine(
           --help              Shows this text.
           --version           Shows the version.
 
-        Exit codes: 0 done. 1 failed: serve cannot run, health got no answer, or init wrote nothing.
+        Exit codes: 0 done. 1 failed: the message says why.
                     2 init wrote a draft with no layers. 64 wrong use.
         """;
 

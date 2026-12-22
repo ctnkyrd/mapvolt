@@ -14,9 +14,14 @@ internal static class AdminText
     /// <exception cref="JsonException">As well as other errors of reading: the answer has another form.</exception>
     public static string Status(JsonElement root, ProgramName program)
     {
-        if (Text(root, "state") == "starting")
+        var state = Text(root, "state");
+        if (state == "starting")
         {
             return $"The server is still starting. Run {program.Of("status")} again in a moment.\n";
+        }
+        if (state == "unreadable")
+        {
+            return Unreadable(root, program);
         }
         var number = root.GetProperty("revision").GetInt64();
         if (number == 0)
@@ -25,7 +30,75 @@ internal static class AdminText
         }
         var stored = Maybe(root, "stored") is { } at ? $" (stored {Time(at, "yyyy-MM-dd HH:mm:ss")} UTC)" : "";
         var of = Maybe(root, "content_of") is { } from ? $", with the content of revision {from.GetInt64()}" : "";
-        return $"Revision {number} is active{stored}{of}.\n";
+        var text = new StringBuilder($"Revision {number} is active{stored}{of}.\nServer: {state}\n");
+        if (Maybe(root, "keys") is not null)
+        {
+            text.Append($"Keys: {Text(root, "keys")}\n");
+        }
+        Sources(text, root.GetProperty("sources"));
+        Layers(text, root.GetProperty("layers"));
+        return text.ToString();
+    }
+
+    private static string Unreadable(JsonElement root, ProgramName program)
+    {
+        var (history, rollback) = (program.Of("history"), program.Of("rollback N"));
+        switch (Maybe(root, "pointer") is { } pointer ? pointer.GetString() : null)
+        {
+            case "folder":
+                return $"'active' in the data directory is a folder. Remove it, then choose the live revision: {history}, then {rollback}.\n";
+            case not null:
+                return $"The file 'active' is damaged. Choose the revision that should be live: {history}, then {rollback}.\n";
+        }
+        var number = Maybe(root, "number") is { } given ? $" {given.GetInt64()}" : "";
+        var reason = Text(root, "reason");
+        var stop = reason.EndsWith('.') ? "" : "."; // a message of the system has none
+        return $"The active revision{number} cannot be read: {reason}{stop} The server serves no layers and does not choose another revision. Go back with {rollback} ({history} lists them), or restore the files from a backup and restart the server.\n";
+    }
+
+    private static void Sources(StringBuilder text, JsonElement sources)
+    {
+        var rows = sources.EnumerateArray().Select(s => (Name: Text(s, "name"), Source: s)).ToList();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+        text.Append("\nSources:\n");
+        var width = rows.Max(r => r.Name.Length);
+        foreach (var (name, source) in rows)
+        {
+            var says =
+                Maybe(source, "since") is { } since
+                    ? $"does not answer since {Time(since, "HH:mm:ss")} UTC. It is asked again every {SnapshotLoader.RetryEvery.TotalSeconds} s."
+                : source.GetProperty("doubt").GetBoolean() ? "did not answer a request. The server is asking it now."
+                : "answers";
+            text.Append($"  {name.PadRight(width)}  {says}\n");
+        }
+    }
+
+    private static void Layers(StringBuilder text, JsonElement layers)
+    {
+        var rows = layers
+            .EnumerateArray()
+            .Select(l =>
+                (
+                    Name: Text(l, "name"),
+                    Open: Text(l, "open"),
+                    State: Maybe(l, "reason") is null ? "ok" : $"cannot be drawn: {Text(l, "reason")}"
+                )
+            )
+            .ToList();
+        var off = rows.Count(r => r.State != "ok");
+        text.Append($"\nLayers: {rows.Count}{(off == 0 ? "" : $", {off} cannot be drawn")}\n");
+        if (rows.Count == 0)
+        {
+            return;
+        }
+        var width = Math.Max("Layer".Length, rows.Max(r => r.Name.Length));
+        foreach (var (name, open, state) in rows.Prepend(("Layer", "Public", "State")))
+        {
+            text.Append($"  {name.PadRight(width)}  {open, -6}  {state}\n");
+        }
     }
 
     public static string History(JsonElement root, ProgramName program)

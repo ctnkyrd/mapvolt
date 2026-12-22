@@ -26,11 +26,14 @@ internal sealed class ServerState : ISnapshotProvider
     {
         public Condition Condition;
 
+        /// <summary>When it stopped working.</summary>
+        public DateTimeOffset Since;
+
         /// <summary>An answer came since the last question began.</summary>
         public bool Answered;
     }
 
-    private readonly ConcurrentDictionary<string, byte> _down = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _down = new(StringComparer.Ordinal); // since when
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.Ordinal);
     private readonly List<string> _stale = []; // layers to inspect again, in order of first arrival
@@ -66,6 +69,24 @@ internal sealed class ServerState : ISnapshotProvider
             return _down.IsEmpty && refused.Count == 0
                 ? []
                 : [.. _down.Keys.Concat(refused).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        }
+    }
+
+    /// <summary>
+    /// What is known about one source. With a time: it does not answer since then. Else in doubt: a request got no
+    /// answer, and the loop is asking. Else it answers.
+    /// </summary>
+    public (DateTimeOffset? Since, bool InDoubt) SourceNow(string source)
+    {
+        lock (_gate)
+        {
+            _watched.TryGetValue(source, out var watch);
+            DateTimeOffset? since = watch?.Condition == Condition.Refused ? watch.Since : null;
+            if (_down.TryGetValue(source, out var failed) && !(since < failed))
+            {
+                since = failed;
+            }
+            return (since, since is null && watch?.Condition == Condition.Doubtful);
         }
     }
 
@@ -129,7 +150,7 @@ internal sealed class ServerState : ISnapshotProvider
         Volatile.Write(ref _snapshot, snapshot);
     }
 
-    public void SourceFailed(string name) => _down[name] = 0;
+    public void SourceFailed(string name) => _down.TryAdd(name, DateTimeOffset.UtcNow);
 
     public void SourceWorked(string name)
     {
@@ -160,6 +181,7 @@ internal sealed class ServerState : ISnapshotProvider
                 return;
             }
             watch.Condition = Condition.Doubtful;
+            watch.Since = DateTimeOffset.UtcNow;
             Settle();
             _doubt.TrySetResult();
             _doubt = NewDoubt();

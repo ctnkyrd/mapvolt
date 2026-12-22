@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Mapvolt.Config;
+using Mapvolt.Core;
 
 namespace Mapvolt.Host;
 
@@ -17,9 +18,15 @@ internal sealed record AdminAnswer(int Code, byte[] Body, string Type = "applica
 /// switch is not the one that the server started with.
 /// </summary>
 /// <param name="directory">The data directory, whose revisions <c>show</c> and <c>history</c> read.</param>
+/// <param name="fault">Why the active revision could not be read when the server started.</param>
 /// <param name="active">The active configuration of the moment, asked once for each answer.</param>
 /// <param name="secrets">Every text that may hold words of others passes through it.</param>
-internal sealed class AdminAnswers(string directory, Func<LiveConfiguration> active, Secrets secrets) : IDisposable
+internal sealed class AdminAnswers(
+    string directory,
+    (long? Number, string Reason, string? Pointer)? fault,
+    Func<LiveConfiguration> active,
+    Secrets secrets
+) : IDisposable
 {
     private static readonly TimeSpan WaitForRead = TimeSpan.FromSeconds(5);
 
@@ -36,15 +43,63 @@ internal sealed class AdminAnswers(string directory, Func<LiveConfiguration> act
     /// <summary>From memory alone: no query, no file and no CPU slot.</summary>
     public AdminAnswer Status()
     {
-        var state = active().State;
+        var live = active();
+        var state = live.State;
+        var word = state.Status;
+        if (word == "unreadable" && fault is var (number, reason, pointer))
+        {
+            return AdminAnswer.Json(
+                200,
+                new
+                {
+                    state = word,
+                    pointer,
+                    number,
+                    reason = Clean(reason),
+                }
+            );
+        }
+        if (state.Current is not { } snapshot)
+        {
+            return AdminAnswer.Json(200, new { state = word });
+        }
+        var off = snapshot.Unavailable.ToDictionary(l => l.Definition.Name, l => l.Reason, StringComparer.Ordinal);
         return AdminAnswer.Json(
             200,
             new
             {
-                state = state.Status,
-                revision = state.Current?.Revision,
+                state = word,
+                revision = snapshot.Revision,
                 stored = state.Facts?.Created,
                 content_of = state.Facts?.ContentOf,
+                keys = state.Keys?.Problem is { } problem ? Clean(problem) : null,
+                sources = live.Document.Sources.Select(s =>
+                {
+                    var (since, doubt) = state.SourceNow(s.Name);
+                    // Only the reference: a connection that stands in the document itself is never sent.
+                    var connection = Draft.IsReference(s.Connection) ? KeyMask.Of(s.Connection) : "hidden";
+                    return new
+                    {
+                        name = s.Name,
+                        connection,
+                        since,
+                        doubt,
+                    };
+                }),
+                layers = live.Document.Layers.Select(l => new
+                {
+                    name = l.Name,
+                    open = l.RightsOf(null) switch
+                    {
+                        LayerRights.All => "all",
+                        LayerRights.Map => "maps",
+                        LayerRights.Features => "features",
+                        _ => "no",
+                    },
+                    reason = off.TryGetValue(l.Name, out var why) ? Clean(why)
+                    : state.IsRefused(l.Source) ? Clean($"Source {l.Source} cannot be read at the moment.")
+                    : null,
+                }),
             }
         );
     }
