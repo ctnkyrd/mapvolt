@@ -194,15 +194,16 @@ internal sealed class MemoryLease : IMemoryLease
         }
     }
 
-    /// <summary>Nobody else holds anything of the share, so waiting cannot help.</summary>
-    public bool IsAlone
+    /// <summary>
+    /// A booking of <paramref name="bytes"/> would fail also if nobody else held anything, so waiting cannot help.
+    /// It compares what <see cref="TryBook"/> compares. Decided by the bytes, not by who else holds some: they may
+    /// leave between the failed attempt and this line.
+    /// </summary>
+    public bool IsTooLarge(long bytes)
     {
-        get
+        lock (_lock)
         {
-            lock (_lock)
-            {
-                return _share.Used <= _held + (Sibling?.Held ?? 0);
-            }
+            return _rented + bytes > Most;
         }
     }
 
