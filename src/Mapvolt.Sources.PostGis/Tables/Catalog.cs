@@ -85,7 +85,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
         }
 
         (oid, foundSchema, kind, rows, hasChildren) = found.Value;
-        var (columns, typmods) = await ColumnsAsync(oid).ConfigureAwait(false);
+        var (columns, shapes) = await ColumnsAsync(oid).ConfigureAwait(false);
         return new TableInfo(
             oid,
             foundSchema,
@@ -101,7 +101,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
             hasChildren,
             rows,
             columns,
-            ChooseGeometry(layer, $"{foundSchema}.{name}", columns, typmods)
+            ChooseGeometry(layer, $"{foundSchema}.{name}", columns, shapes)
         );
     }
 
@@ -347,23 +347,29 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
     /// The columns, with the type modifier of each geometry column. Every one is decoded and none is refused: only the
     /// column that the layer uses can be.
     /// </summary>
-    private Task<(ImmutableArray<ColumnInfo>, Dictionary<string, int>)> ColumnsAsync(uint oid) =>
+    private Task<(ImmutableArray<ColumnInfo>, Dictionary<string, (int Typmod, string Schema)>)> ColumnsAsync(
+        uint oid
+    ) =>
         RunAsync(
             CatalogSql.Columns,
             async reader =>
             {
                 var found = ImmutableArray.CreateBuilder<ColumnInfo>();
-                var typmods = new Dictionary<string, int>(StringComparer.Ordinal);
+                var shapes = new Dictionary<string, (int Typmod, string Schema)>(StringComparer.Ordinal);
                 while (await reader.ReadAsync(ct).ConfigureAwait(false))
                 {
                     var (name, type, inCatalog) = (reader.GetString(0), reader.GetString(2), reader.GetBoolean(6));
                     var kind = reader.GetString(3)[0];
                     var (columnClass, attribute) = Classify(type, kind, inCatalog);
                     GeometryType? geometry = null;
+                    if (columnClass is ColumnClass.Geometry or ColumnClass.Geography)
+                    {
+                        shapes[name] = (reader.GetInt32(4), reader.GetString(7));
+                    }
+
                     if (columnClass == ColumnClass.Geometry)
                     {
-                        typmods[name] = reader.GetInt32(4);
-                        geometry = Decoded(reader.GetInt32(4), reader.GetString(7));
+                        geometry = Decoded(shapes[name].Typmod, shapes[name].Schema);
                     }
 
                     found.Add(
@@ -385,7 +391,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
                     );
                 }
 
-                return (found.ToImmutable(), typmods);
+                return (found.ToImmutable(), shapes);
             },
             oid
         );
@@ -494,7 +500,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
                 layer,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"column {column} of table {table} has the geometry kind NurbsCurve, which this server cannot read (type modifier {typmod}). Leave this layer out, or publish a view that converts the column to lines, for example with ST_CurveToLine"
+                    $"column {column} of table {table} has the geometry kind NurbsCurve, which this server cannot read (type modifier {typmod}). Leave this layer out, or create {ViewAdvice.View($"the column converted to lines, for example {SqlName.Quote(schema)}.ST_CurveToLine({SqlName.Quote(column)}) AS geom")}"
                 )
             );
         }
@@ -513,18 +519,21 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
             Schema = schema,
         };
 
-    /// <summary>The chosen column is the one whose type modifier is checked.</summary>
+    /// <summary>
+    /// The chosen column is the one whose type modifier is checked. <paramref name="shapes"/> holds the type modifier of
+    /// each geometry and geography column and the schema of its type.
+    /// </summary>
     private static ColumnInfo ChooseGeometry(
         LayerDefinition layer,
         string table,
         ImmutableArray<ColumnInfo> columns,
-        Dictionary<string, int> typmods
+        Dictionary<string, (int Typmod, string Schema)> shapes
     )
     {
         ColumnInfo Checked(ColumnInfo column) =>
             column with
             {
-                Geometry = Geometry(layer, table, column.Name, typmods[column.Name], column.Geometry!.Schema),
+                Geometry = Geometry(layer, table, column.Name, shapes[column.Name].Typmod, shapes[column.Name].Schema),
             };
 
         var geometries = columns.Where(c => c.Class == ColumnClass.Geometry).ToArray();
@@ -535,7 +544,12 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
             {
                 null => throw Refuse(layer, $"table {table} has no column {wanted}. Change geometry"),
                 { Class: ColumnClass.Geometry } => Checked(named),
-                { Class: ColumnClass.Geography } => throw RefuseGeography(layer, table, named, columns),
+                { Class: ColumnClass.Geography } => throw RefuseGeography(
+                    layer,
+                    table,
+                    named,
+                    shapes[named.Name].Schema
+                ),
                 _ => throw Refuse(layer, $"column {wanted} of table {table} is not a geometry. Change geometry"),
             };
         }
@@ -544,7 +558,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
         {
             1 => Checked(geometries[0]),
             0 when columns.FirstOrDefault(c => c.Class == ColumnClass.Geography) is { } geography =>
-                throw RefuseGeography(layer, table, geography, columns),
+                throw RefuseGeography(layer, table, geography, shapes[geography.Name].Schema),
             0 => throw Refuse(layer, $"table {table} has no geometry column"),
             _ => throw Refuse(
                 layer,
@@ -554,27 +568,32 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
         };
     }
 
-    /// <summary>Section 4 of the specification: the text holds the view and the index to create.</summary>
+    /// <summary>
+    /// Section 4 of the specification: the text holds the index and the view to create. It names no other column of the
+    /// table: whoever runs it must choose what may be public.
+    /// </summary>
     private static MapvoltException RefuseGeography(
         LayerDefinition layer,
         string table,
         ColumnInfo geography,
-        ImmutableArray<ColumnInfo> columns
+        string postGisSchema
     )
     {
         var dot = table.IndexOf('.', StringComparison.Ordinal);
-        string schema = table[..dot],
+        string schema = SqlName.Quote(table[..dot]),
             name = table[(dot + 1)..];
-        var column = SqlName.Quote(geography.Name);
-        var from = $"{SqlName.Quote(schema)}.{SqlName.Quote(name)}";
-        var others = string.Concat(columns.Where(c => c != geography).Select(c => SqlName.Quote(c.Name) + ", "));
+        var from = $"{schema}.{SqlName.Quote(name)}";
+        var view = $"{schema}.{SqlName.Quote(name + "_map")}";
+        var shape = $"{SqlName.Quote(geography.Name)}::{SqlName.Quote(postGisSchema)}.geometry";
         return Refuse(
             layer,
-            $"column {geography.Name} of table {table} has the type geography, which is not supported. Create an index and a view, "
-                + $"and use {schema}.{name}_map as table: "
-                + $"CREATE INDEX ON {from} USING gist (({column}::geometry)); "
-                + $"CREATE VIEW {SqlName.Quote(schema)}.{SqlName.Quote(name + "_map")} AS "
-                + $"SELECT {others}{column}::geometry AS geom FROM {from}",
+            $"column {geography.Name} of table {table} has the type geography, which is not supported. As the owner of "
+                + $"the table, run: CREATE INDEX ON {from} USING gist (({shape})); "
+                + $"CREATE VIEW {view} WITH (security_invoker = true) AS "
+                + $"SELECT <key>, <columns>, {shape} AS geom FROM {from}; GRANT SELECT ON {view} TO <user>; "
+                + "Then use the view as table. <key> is a column that is unique and never NULL, <columns> are the other "
+                + "columns that may be public, <user> is the user of the connection. "
+                + ViewAdvice.End,
             ErrorKind.UnsupportedOperation
         );
     }

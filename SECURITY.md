@@ -20,6 +20,9 @@ you are named in the fix if you like.
 - Give the server a database role that can only read what it serves, never a superuser. A published view can call
   functions, and so can a row-level security policy on a table that a view reads. That code runs with the rights of
   the server's role, so a role that can only read limits what it can do.
+- A view reads its tables with the rights of its owner, unless it was created `WITH (security_invoker = true)`
+  (PostgreSQL 15 and newer). Without it, a published view can show rows and columns that are closed to the server's
+  role.
 - Some roles can make the server run their code, so you must trust them. They are the owners of the database; of the
   schema that holds PostGIS and of PostGIS's own functions, operators and types, and of its table `spatial_ref_sys`;
   of every published table and view and of the schema that holds it; and of everything that a published view or such
