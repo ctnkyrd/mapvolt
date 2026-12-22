@@ -113,7 +113,8 @@ public sealed class InspectionWarningTests
         await using var sources = await LoadRig.StartAsync(document, answer: Writers);
         await using var late = await LoadRig.StartAsync(
             Document,
-            answer: l => l.Name == "roads" ? Silent(l) : Writers(l),
+            // Busy and not Silent: after that one, lakes may not be asked in the same round.
+            answer: l => l.Name == "roads" ? Fails(ErrorKind.Busy) : Writers(l),
             keepRunning: true
         );
         late.Answer = Writers;
