@@ -8,6 +8,15 @@ public sealed class AdminClientUnitTests : IDisposable
 
     public void Dispose() => _rig.Dispose();
 
+    /// <summary>Both checks of the user compare with this number, so it has to be the one of the system.</summary>
+    [Fact]
+    public async Task The_own_user_is_the_one_that_the_system_names()
+    {
+        var id = await _rig.RunAsync("id", ["-u"]);
+
+        Assert.Equal(id.Text.Trim(), $"{PeerUser.Own()}");
+    }
+
     [Fact]
     public async Task A_document_that_cannot_be_written_is_an_error()
     {

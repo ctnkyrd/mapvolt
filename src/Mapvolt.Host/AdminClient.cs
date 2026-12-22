@@ -15,6 +15,10 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
     private static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HistoryTime = TimeSpan.FromSeconds(60); // every revision is read for it
 
+    // A history grows with the revisions. The other answers hold one document at most.
+    private const int MostOfAnAnswer = 16 * 1024 * 1024;
+    private const int MostOfAHistory = 64 * 1024 * 1024;
+
     private const string Ended =
         "The connection to the server ended, or it took too long to answer. This command changes nothing. Try again.";
 
@@ -56,7 +60,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         var printed = code switch
         {
             200 => Read(body, root => text(root, _program)),
-            409 => throw new Refusal(
+            409 when line.Command == CommandKind.History => throw new Refusal(
                 $"The revisions cannot be listed: {Read(body, root => AdminText.Text(root, "error"))}."
             ),
             _ => throw Failed(code),
@@ -132,8 +136,24 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
             using var answer = await client
                 .GetAsync(new Uri("http://mapvolt" + path), HttpCompletionOption.ResponseHeadersRead, limit.Token)
                 .ConfigureAwait(false);
-            var body = await answer.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false);
-            return ((int)answer.StatusCode, body);
+            var code = (int)answer.StatusCode;
+            // An older server has not every command. A server that is not ours may not say its version.
+            if (
+                code == 404
+                && answer.Headers.TryGetValues("Mapvolt-Version", out var said)
+                && string.Join(',', said) is var version
+                && version != MapvoltHost.Version
+            )
+            {
+                throw OtherVersion(Draft.Visible(version));
+            }
+            var most = line.Command == CommandKind.History ? MostOfAHistory : MostOfAnAnswer;
+            await answer.Content.LoadIntoBufferAsync(most, limit.Token).ConfigureAwait(false);
+            return (code, await answer.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false));
+        }
+        catch (HttpRequestException large) when (large.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
+        {
+            throw NotReadable();
         }
         // macOS gives the bare socket error for a connection that the server closed at once.
         catch (Exception ended)
@@ -171,7 +191,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
                 $"You have no right to open the folder 'admin' in the data directory {shown}. Run the command as the user that runs the server. Nothing was changed."
             );
         }
-        catch (Exception none) when (none is SocketException or OperationCanceledException)
+        catch (Exception none) when (none is SocketException or IOException or OperationCanceledException)
         {
             throw new Refusal(
                 $"No running server answers for the data directory {shown}. Nothing was changed.\n"
@@ -194,6 +214,11 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
         await error.WriteLineAsync($"mapvolt: note: the server runs as user id {user}.").ConfigureAwait(false);
     }
+
+    private Refusal OtherVersion(string server) =>
+        new(
+            $"The running server is version {server} and this command is version {MapvoltHost.Version}. Restart the server with version {MapvoltHost.Version}. Run {_program.Of("status")} to see what is active."
+        );
 
     private Refusal Defect() =>
         new(
