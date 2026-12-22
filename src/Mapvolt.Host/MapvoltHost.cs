@@ -67,7 +67,12 @@ public static class MapvoltHost
         var limits = document.Server.Limits;
 
         var projection = new ClosedFormProjection();
-        var postgres = CreateSources(document, line.ConfigFile, projection);
+        var postgres = SourceSet.Create(document, stored: false, line.ConfigFile ?? "", source => new PostGisSources(
+            [source],
+            ConnectionReference.Resolve,
+            projection,
+            PostGisLimits.From(limits)
+        ));
         var slots = new CpuSlots();
         var budget = new MemoryBudget();
         // Long native calls must not take the threads that Kestrel needs.
@@ -115,7 +120,7 @@ public static class MapvoltHost
         // at its deadline.
         var patience = limits.Deadline / 2 < MostPatience ? limits.Deadline / 2 : MostPatience;
         builder.Services.AddSingleton<IVectorSources>(services => new ObservedSources(
-            services.GetRequiredService<PostGisSources>(),
+            services.GetRequiredService<SourceSet>(),
             state,
             patience
         ));
@@ -250,23 +255,6 @@ public static class MapvoltHost
         // For the small answers outside of WMS. Maps and Capabilities apply the rule themselves, more exactly.
         var slow = SlowClientRule.Default;
         server.Limits.MinResponseDataRate = new MinDataRate(slow.BytesPerSecond, slow.Grace);
-    }
-
-    private static PostGisSources CreateSources(ConfigurationDocument document, string? file, IProjection projection)
-    {
-        try
-        {
-            return new PostGisSources(
-                document.Sources,
-                ConnectionReference.Resolve,
-                projection,
-                PostGisLimits.From(document.Server.Limits)
-            );
-        }
-        catch (MapvoltException error)
-        {
-            throw new StartupRefusedException([$"{file}: {error.Message}"]);
-        }
     }
 
     /// <summary>The defaults of section 1.2, from a document that says nothing but its version.</summary>
