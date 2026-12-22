@@ -14,7 +14,7 @@ namespace Mapvolt.Protocols.Wfs;
 /// <summary>Answers one WFS request. Holds no state but the documents of the active snapshot.</summary>
 internal sealed partial class WfsHandler(
     ISnapshotProvider snapshots,
-    FeatureReader features,
+    Func<Snapshot, FeatureReader> featuresOf,
     IProjection projection,
     WfsOptions options,
     ILogger<WfsHandler> logger
