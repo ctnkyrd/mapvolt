@@ -195,6 +195,41 @@ public sealed class ErrorTests
         }
     }
 
+    /// <summary>The Engine found a shape near a pole. The cause is there, so the client can give the operator an id.</summary>
+    [Theory]
+    [InlineData(Samples.Map130)]
+    [InlineData(Samples.Map111)]
+    public async Task A_shape_near_a_pole_is_told_with_a_request_id_and_one_line_for_each_failed_map(string query)
+    {
+        await using var server = TestServer.Start();
+        const string Sentence = "Layer parcels cannot be drawn completely. Ask the operator to check the log.";
+        server.Renderer.Before = _ =>
+            throw new MapvoltException(
+                ErrorKind.InvalidParameter,
+                Sentence,
+                new MapvoltException(ErrorKind.InvalidParameter, "a line reaches within 1 degree of a pole")
+            );
+        var ids = new List<string>();
+        for (var map = 0; map < 3; map++)
+        {
+            var (code, text) = await server.GetErrorAsync(query);
+
+            Assert.Equal("InvalidParameterValue", code);
+            Assert.StartsWith(Sentence + " Request id: ", text, StringComparison.Ordinal);
+            ids.Add(text[(text.LastIndexOf(' ') + 1)..]);
+        }
+
+        Assert.Equal(3, ids.Distinct().Count());
+        var lines = server.Log.Lines.Where(line => line.Level >= LogLevel.Warning).ToArray();
+        Assert.Equal(3, lines.Length);
+        Assert.All(ids.Zip(lines), pair =>
+        {
+            Assert.Equal(LogLevel.Warning, pair.Second.Level);
+            Assert.Contains(pair.First, pair.Second.Text, StringComparison.Ordinal);
+            Assert.Contains("within 1 degree of a pole", pair.Second.Text, StringComparison.Ordinal);
+        });
+    }
+
     [Fact]
     public async Task An_internal_error_shows_a_request_id_and_nothing_else()
     {
