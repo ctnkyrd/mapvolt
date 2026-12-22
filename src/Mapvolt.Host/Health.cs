@@ -9,7 +9,10 @@ namespace Mapvolt.Host;
 /// <summary>Section 1.4: <c>/health/live</c> and <c>/health/ready</c>.</summary>
 internal static class Health
 {
-    public static void Map(IEndpointRouteBuilder routes, ServerState state)
+    public static void Map(IEndpointRouteBuilder routes, ServerState state) => Map(routes, () => state);
+
+    /// <param name="active">The state of the active configuration, asked once for each request.</param>
+    public static void Map(IEndpointRouteBuilder routes, Func<ServerState> active)
     {
         // The process answers. Nobody shall restart a server because its database is away.
         routes
@@ -20,6 +23,7 @@ internal static class Health
         routes
             .MapMethods("/health/ready", [HttpMethods.Get, HttpMethods.Head], context =>
             {
+                var state = active();
                 // While clients exist, or may exist (no snapshot yet and a file of keys), the state alone is shown: names and counts of sources and layers go to the log.
                 var onlyState = state.Current is null ? state.Keys is not null : state.Current.Clients.Count > 0;
                 return Send(

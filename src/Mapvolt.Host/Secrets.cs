@@ -9,7 +9,7 @@ namespace Mapvolt.Host;
 /// Removes the values of the resolved connections from any text. Every line of the log and every message of the
 /// command line passes through <see cref="Clean"/>, so a driver that puts the host or the password into the message
 /// of an exception, at any depth, cannot leak it. Only an <see cref="OperatorText"/> in a line stays as it is.
-/// Immutable after it is made.
+/// It only grows: an old password is often still valid, and a late error of an old connection must not show it.
 /// </summary>
 internal sealed class Secrets
 {
@@ -51,23 +51,35 @@ internal sealed class Secrets
 
     private static readonly HashSet<string> HostKeys = new(StringComparer.Ordinal) { "host", "server", "hostname" };
 
-    private readonly string[] _values;
+    private readonly Lock _gate = new();
+    private volatile string[] _values = []; // the longest first; copied on each change, read without the lock
 
-    /// <summary>For a server without sources.</summary>
-    public static Secrets None { get; } = new([]);
+    /// <summary>One that knows no connection yet. A new one each time, because it can grow.</summary>
+    public static Secrets None => new([]);
 
     /// <param name="connectionTexts">The resolved connection texts, as the driver reads them.</param>
     public Secrets(IEnumerable<string> connectionTexts)
     {
-        var values = new HashSet<string>(StringComparer.Ordinal);
         foreach (var text in connectionTexts)
         {
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                continue;
-            }
-            values.Add(text.Trim());
-            foreach (var (key, value) in Pairs(text))
+            Add(text);
+        }
+    }
+
+    /// <summary>
+    /// Hides the values of one more connection. Every line that is cleaned after the return is without them, so call it
+    /// before the text is used for the first time.
+    /// </summary>
+    public void Add(string connectionText)
+    {
+        if (string.IsNullOrWhiteSpace(connectionText))
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            var values = new HashSet<string>(_values, StringComparer.Ordinal) { connectionText.Trim() };
+            foreach (var (key, value) in Pairs(connectionText))
             {
                 var name = Normalise(key);
                 if (PrivateKeys.Contains(name))
@@ -75,9 +87,9 @@ internal sealed class Secrets
                     AddValue(values, value, HostKeys.Contains(name));
                 }
             }
+            // The longest first, so that a value that contains another one is removed as a whole.
+            _values = [.. values.OrderByDescending(v => v.Length).ThenBy(v => v, StringComparer.Ordinal)];
         }
-        // The longest first, so that a value that contains another one is removed as a whole.
-        _values = [.. values.OrderByDescending(v => v.Length).ThenBy(v => v, StringComparer.Ordinal)];
     }
 
     /// <summary>The text without any private value. Case matters, like it does for a password.</summary>

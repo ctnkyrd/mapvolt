@@ -59,7 +59,7 @@ internal sealed partial class AccessStep
         "Bearer realm=\"Mapvolt\"",
     ]);
 
-    private readonly ServerState _state;
+    private readonly Func<ServerState> _active;
     private readonly ILogger _logger;
     private readonly Func<object, Task> _start;
     private readonly TimerCallback _writeFailures;
@@ -79,9 +79,13 @@ internal sealed partial class AccessStep
     private readonly Dictionary<string, (long Time, int Count)> _last = new(StringComparer.Ordinal);
     private object? _lastFor;
 
-    public AccessStep(ServerState state, ILogger logger)
+    /// <param name="active">
+    /// The state of the active configuration. A request may see two of them if a switch comes in between: that is safe,
+    /// because the module asks for rights in its own snapshot.
+    /// </param>
+    public AccessStep(Func<ServerState> active, ILogger logger)
     {
-        _state = state;
+        _active = active;
         _logger = logger;
         _start = Start;
         _writeFailures = WriteFailures;
@@ -116,7 +120,7 @@ internal sealed partial class AccessStep
         Interlocked.Increment(ref _failed);
         if (Volatile.Read(ref _stopped) == 0 && Interlocked.CompareExchange(ref _armed, 1, 0) == 0)
         {
-            var clock = _state.Keys?.Clock ?? TimeProvider.System;
+            var clock = _active().Keys?.Clock ?? TimeProvider.System;
             _timer = clock.CreateTimer(_writeFailures, null, LineEvery, Timeout.InfiniteTimeSpan);
         }
     }
@@ -135,7 +139,7 @@ internal sealed partial class AccessStep
         Volatile.Write(ref _armed, 0);
         if (Interlocked.Exchange(ref _failed, 0) is var count and > 0)
         {
-            var problem = _state.Keys is { IsStale: true } stale ? stale.Problem : null;
+            var problem = _active().Keys is { IsStale: true } stale ? stale.Problem : null;
             FailedKeys(count, problem is null ? "" : " " + problem);
         }
     }
@@ -145,7 +149,7 @@ internal sealed partial class AccessStep
         var request = context.Request;
         var endpoint = context.GetEndpoint();
         var open = endpoint?.Metadata.GetMetadata<ReadsNoKey>() is not null;
-        var clients = _state.Current?.Clients.Count > 0;
+        var clients = _active().Current?.Clients.Count > 0;
         var header = request.Headers.Authorization;
         var inAddress = NoteKeyInAddress(request.QueryString, open);
         // Whether the answer needs the headers is decided again when it starts, for the snapshot of that moment.
@@ -217,7 +221,7 @@ internal sealed partial class AccessStep
             if (
                 !open
                 && equals >= 0
-                && _state.Keys is { } keys
+                && _active().Keys is { } keys
                 && keys.TryKnow(pair[(equals + 1)..], out var id, out var who)
             )
             {
@@ -324,7 +328,7 @@ internal sealed partial class AccessStep
     private bool TryRead(StringValues header, out string? client)
     {
         client = null;
-        if (header.Count != 1 || header[0] is not { Length: <= LongestHeader } value || _state.Keys is not { } keys)
+        if (header.Count != 1 || header[0] is not { Length: <= LongestHeader } value || _active().Keys is not { } keys)
         {
             return false;
         }
@@ -383,7 +387,7 @@ internal sealed partial class AccessStep
         var context = (HttpContext)state;
         var finding = context.Features.Get<AccessFinding>();
         var credential = finding?.Credential == true;
-        var clients = finding?.ClientsAtStep == true || _state.Current?.Clients.Count > 0;
+        var clients = finding?.ClientsAtStep == true || _active().Current?.Clients.Count > 0;
         if (!credential && !clients)
         {
             return Task.CompletedTask;
