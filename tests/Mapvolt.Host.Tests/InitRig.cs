@@ -36,13 +36,16 @@ internal sealed class InitRig : IDisposable
     /// <summary>Makes the standard output of each run.</summary>
     public Func<MemoryStream> StandardOutput { get; set; } = () => new MemoryStream();
 
+    /// <summary>The first message of each run with this text does not arrive.</summary>
+    public string? Lost { get; set; }
+
     /// <summary>What the last survey was asked for. Null: there was none.</summary>
     public SurveyOptions? Asked { get; private set; }
 
     /// <summary>Everything on the error stream so far.</summary>
     public string Messages => _error.ToString();
 
-    private LockedWriter _error = new();
+    private LockedWriter _error = new(null);
 
     /// <param name="Code">The exit code.</param>
     /// <param name="Draft">The bytes on standard output.</param>
@@ -66,7 +69,7 @@ internal sealed class InitRig : IDisposable
         // Variables of serve do not concern init, so a wrong address in one of them does no harm.
         var line = CommandLine.Parse(["init", "--source", Reference, .. args], _ => "no address");
         using var draft = StandardOutput();
-        _error = new LockedWriter();
+        _error = new LockedWriter(Lost);
         Asked = null;
 
         var code = await InitCommand.RunAsync(line.Init!, draft, _error, Clock, AskAsync);
@@ -99,12 +102,14 @@ internal sealed class InitRig : IDisposable
 
     public void Dispose() => Directory.Delete(Folder, recursive: true);
 
-    /// <summary>A test reads it while the command writes.</summary>
+    /// <summary>A test reads it while the command writes. It fails once, at the first line with <c>lost</c>.</summary>
     private sealed class LockedWriter : TextWriter
     {
         private readonly StringBuilder _text = new();
 
-        public LockedWriter() => NewLine = "\n";
+        private string? _lost;
+
+        public LockedWriter(string? lost) => (NewLine, _lost) = ("\n", lost);
 
         public override Encoding Encoding => Encoding.UTF8;
 
@@ -113,6 +118,12 @@ internal sealed class InitRig : IDisposable
             lock (_text)
             {
                 _text.Append(value);
+                if (_lost is not null && _text.ToString() is var all && all.EndsWith(_lost, StringComparison.Ordinal))
+                {
+                    _lost = null;
+                    _text.Length = all.LastIndexOf('\n') + 1;
+                    throw new IOException("hunter2");
+                }
             }
         }
 

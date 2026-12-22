@@ -111,6 +111,27 @@ public sealed class InitOutputTests : IDisposable
         }
     }
 
+    /// <summary>The draft is there, so nothing may say that it is not. The error stream fails once, at a later line.</summary>
+    [Theory]
+    [InlineData("The draft has", 1)]
+    [InlineData("read it first", 2)]
+    public async Task An_error_after_the_draft_does_not_deny_it(string lost, int before)
+    {
+        var survey = Of(Layer("s", "a"));
+        const string After =
+            "mapvolt: init stopped on an unexpected error after it wrote the draft. The error is of the type IOException. "
+            + "Read the draft before you use it. This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues.";
+        _rig.Lost = lost;
+
+        var output = await _rig.RunAsync(survey);
+        var file = await _rig.RunAsync(survey, "--output", _rig.Output);
+
+        Assert.Equal((1, before + 1, After), (output.Code, output.Lines.Length, output.Lines[^1]));
+        Assert.Equal((1, before + 1, After), (file.Code, file.Lines.Length, file.Lines[^1]));
+        Assert.Equal(DraftOf(survey), output.Draft);
+        Assert.Equal(DraftOf(survey), await File.ReadAllBytesAsync(_rig.Output, TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task With_a_file_nothing_goes_to_standard_output()
     {

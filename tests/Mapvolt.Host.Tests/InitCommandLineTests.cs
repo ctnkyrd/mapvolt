@@ -31,6 +31,13 @@ public sealed class InitCommandLineTests
         "--schema needs a value, for example --schema osm. Add the value after --schema.";
     private const string OutputValue =
         "--output needs a value, for example --output mapvolt.yaml. Add the value after --output.";
+    private const string SourceTwice = "--source is given more than once. init takes it once: remove all but one.";
+    private const string OutputTwice = "--output is given more than once. init takes it once: remove all but one.";
+    private const string SchemaTwice =
+        "--schema is given more than once. init reads one schema, or all of them without --schema. Give it once, or "
+        + "leave it out.";
+    private const string NoHyphen =
+        "--output does not take -. Leave --output out: the draft then goes to standard output.";
     private const string NoCommand = "This command is not known. Run mapvolt --help to see the commands.";
 
     private const string HiddenOption =
@@ -109,11 +116,47 @@ public sealed class InitCommandLineTests
     [InlineData(SchemaValue, "init|--schema=|--source|env:A")]
     [InlineData(OutputValue, "init|--source|env:A|--output|")]
     [InlineData(OutputValue, "init|--output=|--source|env:A")]
+    [InlineData(SourceValue, "init|--source|--schema|osm")]
+    [InlineData(SourceValue, "init|--source|-Password=hunter2")]
+    [InlineData(SourceValue, "init|--source|-")]
+    [InlineData(NoReference, "init|--source=-hunter2")]
+    [InlineData(SchemaValue, "init|--source|env:A|--schema|--output|a.yaml")]
+    [InlineData(SchemaValue, "init|--source|env:A|--schema|-hunter2")]
+    [InlineData(SchemaValue, "init|--source|env:A|--schema|-")]
+    [InlineData(OutputValue, "init|--source|env:A|--output|--schema|osm")]
+    [InlineData(OutputValue, "init|--source|env:A|--output|-hunter2")]
+    [InlineData(OutputValue, "init|--source|env:A|--output|--")]
+    [InlineData(NoHyphen, "init|--source|env:A|--output|-")]
+    [InlineData(NoHyphen, "init|--source|env:A|--output=-")]
+    [InlineData(SourceTwice, "init|--source|env:A|--source|env:B")]
+    [InlineData(SourceTwice, "init|--source=env:A|--schema|osm|--source=env:A")]
+    [InlineData(SourceTwice, "init|--source|env:A|--source=hunter2")]
+    [InlineData(SourceTwice, "init|--source=env:A|--source|hunter2")]
+    [InlineData(SourceTwice, "init|--source|env:A|--source")]
+    [InlineData(SchemaTwice, "init|--source|env:A|--schema|osm|--schema|hunter2")]
+    [InlineData(SchemaTwice, "init|--source|env:A|--schema=osm|--schema=osm")]
+    [InlineData(SchemaTwice, "init|--source|env:A|--schema|osm|--schema=hunter2")]
+    [InlineData(SchemaTwice, "init|--source|env:A|--schema=osm|--schema|--output")]
+    [InlineData(OutputTwice, "init|--source|env:A|--output|a.yaml|--output|hunter2")]
+    [InlineData(OutputTwice, "init|--source|env:A|--output=a.yaml|--output=a.yaml")]
+    [InlineData(OutputTwice, "init|--source|env:A|--output|a.yaml|--output=")]
+    [InlineData(OutputTwice, "init|--source|env:A|--output=a.yaml|--output|-")]
     [InlineData(NoCommand, "hunter2")]
     [InlineData(NoCommand, "Host=db;Password=hunter2")]
     [InlineData(NoCommand, "Init|--source|env:A")]
     public Task A_wrong_use_says_what_to_write_and_repeats_nothing(string text, string args) =>
         RefusesAsync(text, args.Split('|'));
+
+    /// <summary>A forgotten value would take the next option as its own. With the equals sign nothing is forgotten.</summary>
+    [Fact]
+    public void A_value_that_starts_with_a_hyphen_is_written_with_an_equals_sign()
+    {
+        string[] args = ["init", "--source", "env:A", "--schema=-s", "--output=-x"];
+
+        Assert.Equal(new InitOptions("env:A", "-s", "-x"), CommandLine.Parse(args, _ => null).Init);
+        args[^1] = "--output=./-";
+        Assert.Equal("./-", CommandLine.Parse(args, _ => null).Init!.Output);
+    }
 
     /// <summary>Without <c>init</c>. The name is shown only if it looks like one of ours, and never what follows it.</summary>
     [Theory]
@@ -185,6 +228,8 @@ public sealed class InitCommandLineTests
     [InlineData("init", "-h")]
     [InlineData("init", "-?")]
     [InlineData("init", "--source", "hunter2", "--nonsense", "--help")]
+    [InlineData("init", "--source", "--help")]
+    [InlineData("init", "--output", "-", "--output", "-", "--help")]
     [InlineData("--config", "a.yaml", "init", "-h")]
     public async Task The_help_comes_before_every_complaint(params string[] args) =>
         Assert.Equal((0, Help + "\n", ""), await RunAsync(args));

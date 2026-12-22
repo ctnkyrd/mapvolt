@@ -255,7 +255,7 @@ public sealed partial class InitReaderTests : IAsyncLifetime
         );
         var full = await InitProgram.EndAsync(process);
         Assert.Equal(
-            $"mapvolt: init cannot write {Output}. Check that the folder exists and that this user may write there.",
+            $"mapvolt: init could not finish writing {Output}. Check the free space on that disk, delete the file if it is still there, and run mapvolt init again.",
             full.Lines[^1]
         );
         Assert.Equal((1, 0), (full.Code, full.Draft.Length));
