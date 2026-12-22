@@ -180,6 +180,8 @@ public sealed class SqlTests
             CatalogSql.PlanColumns(Table(), ["id", "class", "state", "a \"b\""])
         );
         yield return ("catalog-extent-exact", () => CatalogSql.ExactExtent(Table()));
+        yield return ("catalog-draft-columns", () => CatalogSql.DraftColumns);
+        yield return ("catalog-draft-counts", () => CatalogSql.DraftCounts);
     }
 
     [Theory]
