@@ -6,19 +6,22 @@ using Mapvolt.Sources.PostGis;
 namespace Mapvolt.Host;
 
 /// <summary>
-/// The warnings of the inspections as lines for the log: each once per change, what matters most first, and in few
-/// lines for many layers. Only the loop of the loader uses it.
+/// The warnings of the inspections and of the operations as lines for the log: each once per change, what matters
+/// most first, and in few lines for many layers. Only the loop of the loader uses it.
 /// </summary>
 internal sealed class InspectionReport
 {
-    // By layer, the warnings of its last answer.
+    // Where the kinds of the operations sort: after all kinds of the inspection.
+    private const int AfterInspection = (int)InspectionWarning.Other + 1;
+
+    // By layer, the warnings of its last answer, of both sorts.
     private readonly Dictionary<string, ImmutableArray<string>> _said = new(StringComparer.Ordinal);
 
     // A right on a schema is one finding for a whole source, not one for each of its layers.
     private readonly HashSet<(string Source, string Text)> _saidOfSource = [];
 
     /// <summary>One line in full. <c>Source</c>: the line speaks for all of these layers of that source.</summary>
-    private sealed record Finding(InspectionWarning Kind, string Text, List<string> Layers, string? Source = null);
+    private sealed record Finding(int Kind, string Text, List<string> Layers, string? Source = null);
 
     /// <summary>
     /// The lines for what these layers warn about that was not said before. <paramref name="answered"/> names the layers
@@ -38,7 +41,8 @@ internal sealed class InspectionReport
         {
             var (name, source) = (layer.Definition.Name, layer.Definition.Source);
             var before = _said.GetValueOrDefault(name, []);
-            _said[name] = layer.Facts.Warnings;
+            var operations = OperationWarnings.Of(layer).ToList();
+            _said[name] = [.. layer.Facts.Warnings, .. operations.Select(o => o.Text)];
             sources.Add(source);
             var prefix = $"Layer {name}: ";
             foreach (var warning in layer.Facts.Warnings)
@@ -49,7 +53,7 @@ internal sealed class InspectionReport
                 {
                     if (!ofSource.TryGetValue((source, text), out var finding))
                     {
-                        ofSource.Add((source, text), finding = new Finding(kind, text, [], source));
+                        ofSource.Add((source, text), finding = new Finding((int)kind, text, [], source));
                         if (!_saidOfSource.Contains((source, text)))
                         {
                             news.Add(finding);
@@ -59,9 +63,15 @@ internal sealed class InspectionReport
                 }
                 else if (!before.Contains(warning) && !logged.Contains(warning))
                 {
-                    news.Add(new Finding(kind, text, [name]));
+                    news.Add(new Finding((int)kind, text, [name]));
                 }
             }
+
+            news.AddRange(
+                operations
+                    .Where(o => !before.Contains(o.Text))
+                    .Select(o => new Finding(AfterInspection + (int)o.Kind, o.Text, [name]))
+            );
         }
 
         // What an answering source no longer warns about is news when it comes back.
