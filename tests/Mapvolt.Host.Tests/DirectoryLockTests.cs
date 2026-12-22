@@ -101,9 +101,15 @@ public sealed class DirectoryLockTests : IDisposable
     {
         var key = TestKey.Make(new Random(4731)).Key;
         var data = _folder.File($"a\u001b[2J\u202e\nmapvolt: b {key}");
+        Directory.CreateDirectory(data);
+        _folder.ApplyMany("one");
+        foreach (var entry in new[] { "active", "revisions" }) // without a revision such a long path stops the start
+        {
+            Directory.Move(_folder.File(entry), Path.Combine(data, entry));
+        }
         await using (var host = await HostProcess.StartWithAsync(["--data-dir", data]))
         {
-            Check(host.Output, " No revision is active yet, so the server has no layers.");
+            Check(host.Output, ", active revision 1.");
             Check(await HostProcess.RefusedAsync(["--data-dir", data]), " another process holds the lock ");
         }
 
