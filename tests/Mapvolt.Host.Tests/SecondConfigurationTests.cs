@@ -172,8 +172,12 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
 
         Assert.Equal(["city_a"], ready.State.DownSources);
         Assert.Empty(first.State.DownSources);
-        var next = server.Factory.Complete(ready, "revision 2", 2, result.Snapshot);
-        next.Loop!.Adopt(result.Unchecked, result.Warnings);
+        var next = server.Factory.Complete(
+            ready,
+            "revision 2",
+            2,
+            new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
+        );
         server.All.Switch(next);
         var health = await server.Client.GetStringAsync("/health/ready", Ct);
         // The loop asks at once too. When that has failed, the health also counts the layer.
@@ -226,7 +230,12 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
         );
 
         // Without a compile no pool has a connection that a hidden question could use.
-        var untouched = server.Factory.Complete(server.Factory.Prepare(document), "revision 2", 2, first.State.Current);
+        var untouched = server.Factory.Complete(
+            server.Factory.Prepare(document),
+            "revision 2",
+            2,
+            new Compiled(first.State.Current!, [], [])
+        );
         var ready = server.Factory.Prepare(document);
         await SilentRig.SettleAsync();
         Assert.Equal((0, 0), (a.Accepted, b.Accepted));
@@ -238,7 +247,12 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
         IAsyncDisposable thrownAway = ready;
         if (isComplete)
         {
-            var next = server.Factory.Complete(ready, "revision 2", 2, result.Snapshot);
+            var next = server.Factory.Complete(
+                ready,
+                "revision 2",
+                2,
+                new Compiled(result.Snapshot!, result.Unchecked, result.Warnings)
+            );
             Assert.Same(ready.State, next.State);
             Assert.Equal(2, next.State.Current!.Revision); // it was compiled as number 0
             await SilentRig.SettleAsync();
