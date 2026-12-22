@@ -17,6 +17,7 @@
     <ProjectReference Include="..\..\src\Mapvolt.Protocols.Wfs\Mapvolt.Protocols.Wfs.csproj" />
     <None Update="drafts\*.yaml" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Mapvolt.Config.Tests\ManualClock.cs" Link="ManualClock.cs" />
+    <Compile Include="..\Mapvolt.Config.Tests\ZoneProjection.cs" Link="ZoneProjection.cs" />
     <Compile Include="..\Mapvolt.Projection.Tests\TestDatabase.cs" Link="Shared\TestDatabase.cs" />
   </ItemGroup>
 </Project>

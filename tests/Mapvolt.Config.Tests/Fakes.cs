@@ -112,7 +112,11 @@ internal sealed class FakeProjection : IProjection
             _ => throw new MapvoltException(ErrorKind.UnknownCrs, $"The coordinate system {id} is not known."),
         };
 
-    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) => throw new NotSupportedException();
+    public Crs Connect(Crs table, Box? extent, ImmutableArray<Crs> others) =>
+        table with
+        {
+            Operations = Resolve(table.Id).Operations,
+        }; // none; an unknown system throws
 
     public Box? TransformBounds(ICpuSlot slot, Crs from, Crs to, Box box)
     {
