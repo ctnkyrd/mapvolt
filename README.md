@@ -96,6 +96,19 @@ every layer is public. The other tables stand at its end, each with the reason a
 schema only, and `--source file:/path` takes the connection from a file. Use a role with `SELECT` on only what may be
 public: `init` refuses a superuser. It never replaces a file. Write the draft to a folder of your own.
 
+To make such a role, run these lines in psql as the owner of the tables, one `GRANT SELECT` for each table that may be
+public. Creating the role needs a superuser or a role with `CREATEROLE`:
+
+```
+CREATE ROLE reader LOGIN;
+\password reader
+GRANT USAGE ON SCHEMA osm TO reader;
+GRANT SELECT ON osm.roads TO reader;
+```
+
+Only you can read a file that `--output` wrote. Before you give it to the image, run `chmod 644 mapvolt.yaml`: the
+program in the image is another user.
+
 With the image, leave out `--output` and send the draft to a file on the host. If the command fails, do not use the file:
 
 ```
@@ -148,9 +161,12 @@ server listens on `127.0.0.1:8080`. Change it with `--listen` or `MAPVOLT_LISTEN
 `--listen 0.0.0.0:8080`. **Without `clients` every layer is public** (see [Access keys](#access-keys)), so open
 other addresses only on a network you trust.
 The features of a layer come over WFS at `http://localhost:8080/wfs`. In QGIS: Layer, Add WFS Layer, a new
-connection with that URL, then Connect. With GDAL, one layer into a GeoPackage:
+connection with that URL, then Connect. With GDAL, first
+the names of the layers, then one layer into a GeoPackage. A draft of `init` puts the schema into the name, for example
+`osm_roads`:
 
 ```
+ogrinfo -so WFS:"http://localhost:8080/wfs"
 ogr2ogr -f GPKG out.gpkg WFS:"http://localhost:8080/wfs" mapvolt:roads
 ```
 
