@@ -130,7 +130,8 @@ internal sealed class Database : IAsyncDisposable
     /// <summary>
     /// Our own text for an error of the driver. Its message can name the host, the user or the database, so it
     /// stays in <see cref="Exception.InnerException"/> and is for the log only. A statement that ran out of time is
-    /// <c>Busy</c>: the database answered, so it must not count as down.
+    /// <c>Busy</c>: the database answered, so it must not count as down. The same holds in an inspection for an error
+    /// that belongs to its table (see <see cref="IsOfTable"/>): the other tables of the source are still asked.
     /// </summary>
     /// <param name="purpose">Null: the inspection. It was the first to use the functions of PostGIS.</param>
     /// <param name="layerIsKnown">
@@ -147,6 +148,7 @@ internal sealed class Database : IAsyncDisposable
         var where = layer is null ? $"Source {Name}" : $"Source {Name}, layer {layer}";
         var postgres = error as PostgresException;
         var inFunction = postgres is not null && IsInFunction(postgres);
+        var noPostGis = postgres is not null && !inFunction && IsPostGisMissing(postgres, purpose);
         var text = postgres is null
             ? $"{where}: the database does not answer. Try again later."
             : postgres.SqlState switch
@@ -169,11 +171,7 @@ internal sealed class Database : IAsyncDisposable
                 // At a read, a missing function is first taken as a column that has another type now (see StillMissing).
                 PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn => Changed(where),
                 PostgresErrorCodes.UndefinedFunction when purpose is not null => Changed(where),
-                PostgresErrorCodes.UndefinedFunction => PostGisMissing(where),
-                PostgresErrorCodes.UndefinedObject when postgres.Position > 0 => PostGisMissing(where),
-                PostgresErrorCodes.InvalidSchemaName when purpose is null && postgres.Position > 0 => PostGisMissing(
-                    where
-                ),
+                _ when noPostGis => PostGisMissing(where),
                 PostgresErrorCodes.InvalidPassword
                 or PostgresErrorCodes.InvalidAuthorizationSpecification
                 or PostgresErrorCodes.InvalidCatalogName
@@ -188,6 +186,7 @@ internal sealed class Database : IAsyncDisposable
         {
             PostgresErrorCodes.QueryCanceled => ErrorKind.Busy,
             PostgresErrorCodes.ProgramLimitExceeded => ErrorKind.LimitReached,
+            _ when purpose is null && postgres is not null && !noPostGis && IsOfTable(postgres) => ErrorKind.Busy,
             _ => ErrorKind.SourceUnavailable,
         };
         var cause = inFunction ? new FunctionFailedException(FunctionAdvice(postgres!), postgres!) : error;
@@ -196,6 +195,32 @@ internal sealed class Database : IAsyncDisposable
             StaleLayer = layerIsKnown && purpose is not null && NamesStale(error) ? layer : null,
         };
     }
+
+    /// <summary>
+    /// Whether an error of an inspection says something about its table only. PostgreSQL ends the session with FATAL or
+    /// PANIC, and so it refuses a login; with ERROR it goes on. The code cannot tell: a view can raise each one, and a
+    /// foreign server that is away gives 08001. <c>Severity</c> is a word in the language of the server.
+    /// </summary>
+    private static bool IsOfTable(PostgresException error) =>
+        error.InvariantSeverity == "ERROR"
+        && error.SqlState
+            is not (
+                // A pooler between us and the database can refuse a connection with ERROR, and PostgreSQL uses this
+                // code for a broken exchange of messages. Neither is about a table.
+                PostgresErrorCodes.ProtocolViolation
+                // Before the table is known, a missing right is about the catalogs. Later it has a text of its own.
+                or PostgresErrorCodes.InsufficientPrivilege
+            );
+
+    /// <summary>A function or type of PostGIS that our own statement names. It is missing for every table.</summary>
+    private static bool IsPostGisMissing(PostgresException error, QueryPurpose? purpose) =>
+        error.SqlState switch
+        {
+            PostgresErrorCodes.UndefinedFunction => purpose is null,
+            PostgresErrorCodes.UndefinedObject => error.Position > 0,
+            PostgresErrorCodes.InvalidSchemaName => purpose is null && error.Position > 0,
+            _ => false,
+        };
 
     /// <summary>
     /// A name that the database does not find inside a function that our statement called: no place in our statement,
