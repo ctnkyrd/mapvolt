@@ -53,8 +53,9 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         if (forWfs && !key.IsEmpty && !await catalog.HasOrderAsync(table, key).ConfigureAwait(false))
         {
             warnings.Add(
-                $"Key ({string.Join(", ", key)}) of {table.Schema}.{table.Name} has a column whose type has no order, "
-                    + "such as json, xml or point, so the layer cannot be offered over WFS. Name another key."
+                $"{InspectionWarnings.KeyWithoutOrder}{string.Join(", ", key)}) of {table.Schema}.{table.Name} has a column "
+                    + "whose type has no order, such as json, xml or point, so the layer cannot be offered over WFS. "
+                    + "Name another key."
             );
             (key, unique) = ([], false);
             CheckRights(layer, table, key, unreadable); // a map then reads the place of each row
@@ -62,7 +63,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         else if (!unique && !key.IsEmpty)
         {
             warnings.Add(
-                $"No unique index shows that key ({string.Join(", ", key)}) is unique and never NULL"
+                $"{InspectionWarnings.KeyNotUnique}{string.Join(", ", key)}) is unique and never NULL"
                     + (forWfs ? ", so pages of WFS can repeat or skip rows with equal keys." : ".")
             );
         }
@@ -74,14 +75,16 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         if (table.CountedRows < 0 && table.Kind is not (TableKind.View or TableKind.Foreign))
         {
             warnings.Add(
-                $"Table {table.Schema}.{table.Name} has no statistics, so row counts are guesses. Run ANALYZE {table.QuotedName}."
+                $"{InspectionWarnings.NoStatistics}{table.QuotedName}: row counts are guesses. "
+                    + $"Run ANALYZE {table.QuotedName}."
             );
         }
 
         if (table.GeometryColumn.Geometry!.IsSurface)
         {
             warnings.Add(
-                $"Column {table.GeometryColumn.Name} holds {table.GeometryColumn.Geometry.Name} surfaces, which are not drawn."
+                $"{InspectionWarnings.Surface}{table.GeometryColumn.Name} holds {table.GeometryColumn.Geometry.Name} "
+                    + "surfaces, which are not drawn."
             );
         }
 
@@ -94,8 +97,9 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             foreach (var hidden in attributes.Where(c => unreadable.Contains(c.Name)))
             {
                 warnings.Add(
-                    $"Layer {layer.Name}: the server may not read column {hidden.Name}, so WFS does not publish it. "
-                        + "Grant SELECT on it, or list the wanted columns in `properties`."
+                    $"Layer {layer.Name}: {InspectionWarnings.UnreadableColumn}{SqlName.Quote(hidden.Name)}, so WFS does "
+                        + "not publish it. Grant SELECT on it only if it may be public, or list the wanted columns in "
+                        + "`properties`."
                 );
             }
         }
@@ -131,7 +135,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
     /// <summary>
     /// The warning about roles outside the trust boundary that may create objects in the schema that holds PostGIS, or
     /// null when there is none. <paramref name="roles"/> is the list of the query, up to six names: a sixth only says
-    /// that there are more. The schema is written as SQL, so that the command can be pasted.
+    /// that there are more. The names are written as SQL, so that the command can be pasted.
     /// </summary>
     internal static string? SchemaWritersWarning(
         string layer,
@@ -144,9 +148,9 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         var quoted = SqlName.Quote(schema);
         if (everyRole)
         {
-            return $"Layer {layer}: every role may create objects in schema {quoted}, which holds PostGIS. One of them "
-                + "could add a function there that stops this layer. Check first that no application creates objects "
-                + $"in this schema. Then run REVOKE CREATE ON SCHEMA {quoted} FROM PUBLIC;";
+            return $"Layer {layer}: {InspectionWarnings.EveryRole} create objects in schema {quoted}, which holds "
+                + "PostGIS. One of them could add a function there that stops this layer. Check first that no "
+                + $"application creates objects in this schema. Then run REVOKE CREATE ON SCHEMA {quoted} FROM PUBLIC;";
         }
 
         switch (roles)
@@ -154,13 +158,16 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             case null or []:
                 return null;
             case [var role]:
-                return $"Layer {layer}: the role {role} may create objects in schema {quoted}, which holds PostGIS. "
-                    + "It could add a function there that stops this layer. If you do not trust it, run REVOKE CREATE "
-                    + $"ON SCHEMA {quoted} FROM {SqlName.Quote(role)};";
+                return $"Layer {layer}: {InspectionWarnings.OneRole}{SqlName.Quote(role)} may create objects in "
+                    + $"schema {quoted}, which holds PostGIS. It could add a function there that stops this layer. If "
+                    + $"you do not trust it, run REVOKE CREATE ON SCHEMA {quoted} FROM {SqlName.Quote(role)};";
             default:
-                var named = string.Join(", ", roles.Take(Shown)) + (roles.Count > Shown ? " and others" : "");
-                return $"Layer {layer}: the roles {named} may create objects in schema {quoted}, which holds PostGIS. "
-                    + "Each of them could add a function there that stops this layer. If you do not trust one of them, "
+                var named =
+                    string.Join(", ", roles.Take(Shown).Select(SqlName.Quote))
+                    + (roles.Count > Shown ? " and others" : "");
+                return $"Layer {layer}: {InspectionWarnings.SomeRoles}{named} may create objects in schema {quoted}, "
+                    + "which holds PostGIS. Each of them could add a function there that stops this layer. If you do "
+                    + "not trust one of them, "
                     + $"run REVOKE CREATE ON SCHEMA {quoted} FROM that role.";
         }
     }
@@ -359,7 +366,7 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
         }
 
         warnings.Add(
-            $"Table {table.Schema}.{table.Name} has no spatial index, so every map reads the whole table. "
+            $"{InspectionWarnings.NoSpatialIndex}{table.QuotedName}: every map reads the whole table. "
                 + $"Run CREATE INDEX ON {table.QuotedName} USING gist ({SqlName.Quote(table.GeometryColumn.Name)})."
         );
     }
@@ -396,10 +403,14 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             return (chosen.Columns, !mayRepeat);
         }
 
-        warnings.Add(
-            $"{table.Schema}.{table.Name} has no key, so it cannot be offered over WFS. "
-                + "Name one with key, or create a primary key."
-        );
+        if (layer.Services.HasFlag(LayerServices.Wfs))
+        {
+            warnings.Add(
+                $"{InspectionWarnings.NoKey}{table.QuotedName}: WFS does not offer this layer. Name one with key, or "
+                    + "create a primary key."
+            );
+        }
+
         return ([], false);
     }
 
