@@ -21,19 +21,24 @@ internal sealed class FakeConfiguration : IVectorSources, IVectorSource, IAsyncD
 
     /// <summary>The document of <see cref="LoopRig"/> with a title that tells the revision.</summary>
     /// <param name="off">Layers whose table does not answer when the snapshot is compiled.</param>
+    /// <param name="answer">What the other tables answer. Null: they fit.</param>
+    /// <param name="ask">What the loop is told to ask. Null: what the compile could not check.</param>
     public static async Task<FakeConfiguration> CreateAsync(
         long revision,
         TimeProvider? clock = null,
         ILoggerFactory? log = null,
         int deadline = 10,
-        string[]? off = null
+        string[]? off = null,
+        Func<LayerDefinition, Task<LayerFacts>>? answer = null,
+        string[]? ask = null
     )
     {
         var text = $"server: {{ title: Revision {revision} }}\nlimits: {{ deadline: {deadline}s }}\n{LoopRig.Document}";
         var parsed = ConfigurationDocument.Parse(text);
         Assert.True(parsed.IsValid, "The document is refused:\n" + string.Join("\n", parsed.Errors));
         var it = new FakeConfiguration();
-        it.Inspect = (layer, _) => off?.Contains(layer.Name) == true ? LoopRig.Silent(layer) : LoopRig.Fits(layer);
+        it.Inspect = (layer, _) =>
+            off?.Contains(layer.Name) == true ? LoopRig.Silent(layer) : (answer ?? LoopRig.Fits)(layer);
         var state = new ServerState();
         var sources = new ObservedSources(it, state, time: clock);
         var ct = TestContext.Current.CancellationToken;
@@ -57,7 +62,7 @@ internal sealed class FakeConfiguration : IVectorSources, IVectorSource, IAsyncD
             SnapshotLoader.RetryEvery,
             clock
         );
-        loop.Adopt(result.Unchecked);
+        loop.Adopt(ask is null ? result.Unchecked : [.. ask], result.Warnings);
         it.Live = new LiveConfiguration(
             parsed.Document!,
             state,
@@ -69,6 +74,15 @@ internal sealed class FakeConfiguration : IVectorSources, IVectorSource, IAsyncD
         it.Sources = sources;
         return it;
     }
+
+    /// <summary>What the loop said after the lines that every load writes.</summary>
+    public static string[] AfterLoad(CapturedLog log) =>
+        [
+            .. log
+                .Lines.Select(l => l.Text)
+                .SkipWhile(l => !l.StartsWith("Configuration loaded", StringComparison.Ordinal))
+                .Skip(1),
+        ];
 
     private static MemoryBudget Budget { get; } = new(1L << 30);
     private static CpuSlots Slots { get; } = new(4);
