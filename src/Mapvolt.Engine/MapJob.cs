@@ -440,7 +440,7 @@ internal sealed class MapJob : IDisposable
             return atOnce;
         }
         // By content, so a polygon that can never fit gets the same answer whatever others do at the moment.
-        if (_waitingBytes + bytes > memory.Most || memory.IsAlone)
+        if (_waitingBytes + bytes > memory.Most || memory.IsTooLarge(bytes))
         {
             throw Limit();
         }
@@ -448,7 +448,8 @@ internal sealed class MapJob : IDisposable
         var booking = await memory.BookAsync(bytes, _parts.Rules.Patience, _ct).ConfigureAwait(false);
         if (booking is null)
         {
-            throw memory.IsAlone ? Limit() : Texts.Busy("memory for a polygon");
+            // It would have fitted alone when it asked, so others are the reason, whatever the reader took meanwhile.
+            throw Texts.Busy("memory for a polygon");
         }
         try
         {
