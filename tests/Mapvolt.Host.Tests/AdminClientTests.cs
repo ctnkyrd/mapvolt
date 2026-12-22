@@ -13,7 +13,7 @@ namespace Mapvolt.Host.Tests;
 [Trait("Package", "Admin")]
 public sealed partial class AdminClientTests : IDisposable
 {
-    private const string Ended =
+    internal const string Ended =
         "mapvolt: The connection to the server ended, or it took too long to answer. This command changes nothing. Try "
         + "again.\n";
     private const string NotReadable =
@@ -129,6 +129,14 @@ public sealed partial class AdminClientTests : IDisposable
             Assert.Equal(Ended, await command);
         }
     }
+
+    /// <summary>The sentence is the one of the command: what the server sends is for programs.</summary>
+    [Fact]
+    public Task A_server_that_is_busy_with_another_command() =>
+        FailsAsync(
+            "mapvolt: Another command is running on this server. Try again in a moment. Nothing was changed.\n",
+            Http("""{"error":"another command is running"}""", "503 Service Unavailable")
+        );
 
     [Theory]
     [InlineData("302 Found")]
