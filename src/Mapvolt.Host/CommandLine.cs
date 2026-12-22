@@ -11,6 +11,7 @@ namespace Mapvolt.Host;
 /// <param name="KeyClient">The client of <c>key new</c>.</param>
 /// <param name="Init">What <c>init</c> is asked to do.</param>
 /// <param name="DataDirectory">The directory of revisions, as it was given.</param>
+/// <param name="Revision">The number after <c>show</c>.</param>
 /// <param name="IsDataDirectoryGiven">The option named the directory, so a command that is printed names it too.</param>
 internal sealed partial record CommandLine(
     CommandKind Command,
@@ -19,7 +20,8 @@ internal sealed partial record CommandLine(
     string? KeyClient = null,
     InitOptions? Init = null,
     string DataDirectory = CommandLine.DefaultDataDirectory,
-    bool IsDataDirectoryGiven = false
+    bool IsDataDirectoryGiven = false,
+    long? Revision = null
 )
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
@@ -99,7 +101,7 @@ internal sealed partial record CommandLine(
                     const string Data = "--data-dir /var/lib/mapvolt";
                     data = NonEmpty(ValueOnce(args, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
                     break;
-                case "status" when !commandSeen && inline is null:
+                case "status" or "show" or "history" when !commandSeen && inline is null:
                     var ofServe =
                         config is not null ? "--config"
                         : listen is not null ? "--listen"
@@ -124,7 +126,10 @@ internal sealed partial record CommandLine(
         return new CommandLine(kind, config, listen, DataDirectory: data);
     }
 
-    /// <summary>A command for a running server. It takes the data directory. The variables of <c>serve</c> do not concern it.</summary>
+    /// <summary>
+    /// A command for a running server. It takes the data directory, and <c>show</c> a number. The variables of
+    /// <c>serve</c> do not concern it.
+    /// </summary>
     /// <param name="foreign">An option of serve that stood before the word.</param>
     private static CommandLine ServerCommandOf(
         string word,
@@ -143,6 +148,7 @@ internal sealed partial record CommandLine(
             throw NotOfServerCommand(word, foreign);
         }
 
+        long? revision = null;
         for (var i = 0; i < rest.Length; i++)
         {
             var (name, inline) = Split(rest[i]);
@@ -155,24 +161,39 @@ internal sealed partial record CommandLine(
                 case "--config" or "--listen":
                     throw NotOfServerCommand(word, name);
                 default:
-                    throw new ArgumentException($"{word} takes --data-dir only.");
+                    if (word != "show")
+                    {
+                        throw new ArgumentException($"{word} takes --data-dir only.");
+                    }
+                    revision =
+                        revision is null
+                        && long.TryParse(rest[i], NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                        && number > 0
+                            ? number
+                            : throw new ArgumentException(
+                                $"show takes the number of one revision, for example {new ProgramName().Of("show 41")}. List them with {new ProgramName().Of("history")}."
+                            );
+                    break;
             }
         }
 
         var given = data is not null;
         data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
-        return new CommandLine(
-            CommandKind.Status,
-            null,
-            DefaultListen,
-            DataDirectory: data,
-            IsDataDirectoryGiven: given
-        );
+        var kind =
+            word == "status" ? CommandKind.Status
+            : word == "show" ? CommandKind.Show
+            : CommandKind.History;
+        return new CommandLine(kind, null, DefaultListen, DataDirectory: data)
+        {
+            IsDataDirectoryGiven = given,
+            Revision = revision,
+        };
     }
 
     private static ArgumentException NotOfServerCommand(string word, string option)
     {
-        var takes = $"{word} takes --data-dir only.";
+        var takes =
+            word == "show" ? "show takes --data-dir and the number of one revision." : $"{word} takes --data-dir only.";
         return new ArgumentException(
             option == "--config"
                 ? $"--config is an option of serve. {takes} A server started with --config takes no commands."
@@ -422,4 +443,6 @@ internal enum CommandKind
     KeyNew,
     Init,
     Status,
+    Show,
+    History,
 }
