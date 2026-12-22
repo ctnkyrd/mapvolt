@@ -118,6 +118,16 @@ internal sealed class Database : IAsyncDisposable
     }
 
     /// <summary>
+    /// Whether the database still takes a connection: a new one, not of the pool. <c>Busy</c>: no place was free, which
+    /// says nothing about the database.
+    /// </summary>
+    public async Task ProbeAsync(CancellationToken ct)
+    {
+        _connections.Clear();
+        await using var lease = await OpenAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Our own text for an error of the driver. Its message can name the host, the user or the database, so it
     /// stays in <see cref="Exception.InnerException"/> and is for the log only. A statement that ran out of time is
     /// <c>Busy</c>: the database answered, so it must not count as down.
