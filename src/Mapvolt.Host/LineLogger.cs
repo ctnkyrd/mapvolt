@@ -46,7 +46,7 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         line.Append(IsOurs(category) ? message : secrets.Clean(message));
         if (error is not null)
         {
-            line.Append(" | ").Append(secrets.Clean(Mask(KeyMask.Of(Describe(error, 0)))));
+            line.Append(" | ").Append(secrets.Clean(MaskAddresses(KeyMask.Of(Describe(error, 0)))));
         }
         return OneLine(line.ToString());
     }
@@ -80,7 +80,7 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
     private static bool IsOurs(string category) => category == ListeningCategory;
 
     // The loopback addresses are no secret. Every other address that a driver names stays masked.
-    private static string Mask(string text) =>
+    internal static string MaskAddresses(string text) =>
         Address()
             .Replace(text, match =>
                 match.Value is "127.0.0.1" or "[::1]" or "::1"

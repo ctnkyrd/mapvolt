@@ -222,7 +222,7 @@ internal sealed record DraftWords(
 
     private static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(PostGisSurvey.Quote));
 
-    private static string Counted(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
+    internal static string Counted(int count, string noun) => $"{count:N0} {noun}{(count == 1 ? "" : "s")}";
 
     private static IEnumerable<DraftSection> SectionsOf(
         ILookup<TableProblemKind?, SurveyedTable> places,
