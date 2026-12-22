@@ -20,8 +20,9 @@ internal sealed partial class HostProcess : IAsyncDisposable
 
     private readonly TaskCompletionSource<int> _port = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private HostProcess(Process process, string folder)
+    private HostProcess(Process process, string folder, string file)
     {
+        File = file;
         _process = process;
         _folder = folder;
         // One handler from before the start: no line is lost and every append holds the lock.
@@ -32,6 +33,9 @@ internal sealed partial class HostProcess : IAsyncDisposable
     public HttpClient Client { get; private set; } = null!;
 
     public int Port { get; private set; }
+
+    /// <summary>The document, as the command line names it.</summary>
+    public string File { get; }
 
     /// <summary>The number of the process, to look at it from outside.</summary>
     public int Id => _process.Id;
@@ -48,15 +52,18 @@ internal sealed partial class HostProcess : IAsyncDisposable
         }
     }
 
+    /// <param name="place">Where the document lies below the folder of this process.</param>
     public static async Task<HostProcess> StartAsync(
         string document,
         IReadOnlyDictionary<string, string> environment,
-        bool untilReady = true
+        bool untilReady = true,
+        string place = "mapvolt.yaml"
     )
     {
         var folder = Directory.CreateTempSubdirectory("mapvolt-host-process-").FullName;
-        var file = Path.Combine(folder, "mapvolt.yaml");
-        await File.WriteAllTextAsync(file, document);
+        var file = Path.Combine(folder, place);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await System.IO.File.WriteAllTextAsync(file, document);
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "mapvolt"))
         {
             ArgumentList = { "serve", "--config", file, "--listen", "127.0.0.1:0" },
@@ -68,7 +75,7 @@ internal sealed partial class HostProcess : IAsyncDisposable
         {
             start.Environment[name] = value;
         }
-        var host = new HostProcess(new Process { StartInfo = start }, folder);
+        var host = new HostProcess(new Process { StartInfo = start }, folder, file);
         try
         {
             await host.RunAsync(untilReady);
@@ -126,6 +133,16 @@ internal sealed partial class HostProcess : IAsyncDisposable
             // The time is over.
         }
         return answer.ToString();
+    }
+
+    /// <summary>Waits until the program has written this, and returns everything so far.</summary>
+    public async Task<string> UntilWrittenAsync(string text)
+    {
+        for (var end = DateTime.UtcNow + Limit; !Output.Contains(text, StringComparison.Ordinal); await Task.Delay(20))
+        {
+            Assert.True(DateTime.UtcNow < end, $"The program did not write \"{text}\". Its output:\n{Output}");
+        }
+        return Output;
     }
 
     /// <summary>
