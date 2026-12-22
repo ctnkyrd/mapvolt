@@ -25,6 +25,9 @@ internal sealed class ZoneProjection(IProjection inner) : IProjection
     /// <summary>The systems and extents that were connected.</summary>
     public ConcurrentQueue<(string Id, Box? Extent)> Connected { get; } = new();
 
+    /// <summary>Makes another operation of the usual one, which is exact, covers its layer and misses no grid.</summary>
+    public Func<CrsOperation, CrsOperation> Change { get; set; } = operation => operation;
+
     public Crs Resolve(string id) =>
         new[] { Zone, Country, NoWay }.FirstOrDefault(crs => crs.Id == id) ?? inner.Resolve(id);
 
@@ -41,7 +44,7 @@ internal sealed class ZoneProjection(IProjection inner) : IProjection
         return IsOwn(table)
             ? table with
             {
-                Operations = [new CrsOperation("EPSG:4326", shift, $"shift {shift}", null, 1, false, true, [])],
+                Operations = [Change(new CrsOperation("EPSG:4326", shift, $"shift {shift}", null, 1, false, true, []))],
             }
             : inner.Connect(table, extent, others);
     }
