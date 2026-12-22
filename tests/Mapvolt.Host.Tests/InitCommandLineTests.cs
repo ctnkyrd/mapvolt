@@ -1,0 +1,148 @@
+namespace Mapvolt.Host.Tests;
+
+/// <summary>
+/// The arguments of <c>mapvolt init</c>. Whoever forgets that <c>--source</c> takes a reference types the connection
+/// itself, so a refusal never repeats an argument: each text below is the whole output.
+/// </summary>
+[Trait("Package", "Draft")]
+public sealed class InitCommandLineTests
+{
+    private const string NoSource =
+        "init needs --source, for example --source env:CITY_DB. Set the variable first, with the quotes: export "
+        + "CITY_DB=\"Host=...;Port=5432;Database=...;Username=...;Password=...\"";
+    private const string NoReference =
+        "--source is not a reference. The value is not shown, because it may hold a password. Write env:NAME to read the "
+        + "connection from the variable NAME, or file:/path to read it from a file. If you typed a password, remove it "
+        + "from the history of your shell and change the password.";
+    private const string LongName =
+        "The name of the variable in --source is longer than 1,024 characters. Use a shorter name.";
+    private const string Config =
+        "--config is not an option of init. To write the draft to a file, use --output <file>.";
+    private const string Listen =
+        "The option '--listen' does not belong to init. Remove it. Run mapvolt --help to see the options.";
+    private const string DataDir =
+        "The option '--data-dir' does not belong to init. Remove it. Run mapvolt --help to see the options.";
+    private const string Unknown =
+        "init does not know one of its arguments. It is not shown, because it may hold a password. Write --source "
+        + "env:NAME, and run mapvolt --help to see the options.";
+    private const string SourceValue =
+        "--source needs a value, for example --source env:CITY_DB. Add the value after --source.";
+    private const string SchemaValue =
+        "--schema needs a value, for example --schema osm. Add the value after --schema.";
+    private const string OutputValue =
+        "--output needs a value, for example --output mapvolt.yaml. Add the value after --output.";
+    private const string NoCommand = "This command is not known. Run mapvolt --help to see the commands.";
+
+    private const string Help = """
+        Usage: mapvolt [serve] [--config <file>] [--listen <host:port>]
+               mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
+               mapvolt health [--listen <host:port>]
+               mapvolt key new <client>
+               mapvolt --help | --version
+
+        Commands:
+          serve     Starts the server. This is the default command.
+          init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
+                    Use a database user that can only read what may be public. A superuser is refused.
+          health    Asks a running server on this machine whether it answers; exit code 0 or 1.
+          key new   Prints a new access key for a client, once, and the line for the file of keys. It writes nothing.
+                    Run it with docker exec, not docker run, so that the key is not in the log of the container.
+
+        Options:
+          --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server has no layers.
+          --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
+          --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
+          --schema <name>     For init: reads this schema only. Without it, all schemas.
+          --output <file>     For init: writes the draft to a new file that only you can read, never over one.
+                              Without it, to standard output.
+          --help              Shows this text.
+          --version           Shows the version.
+
+        Exit codes: 0 done. 1 failed: serve cannot run, health got no answer, or init wrote nothing.
+                    2 init wrote a draft with no layers. 64 wrong use.
+        """;
+
+    private static async Task<(int Code, string Output, string Error)> RunAsync(params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        return (await Cli.RunAsync(args, output, error), output.ToString(), error.ToString());
+    }
+
+    private static async Task RefusesAsync(string text, params string[] args) =>
+        Assert.Equal((64, "", $"mapvolt: {text}\n"), await RunAsync(args));
+
+    /// <summary>The arguments stand between bars, because a connection holds spaces and semicolons.</summary>
+    [Theory]
+    [InlineData(NoSource, "init")]
+    [InlineData(NoSource, "init|--schema|osm")]
+    [InlineData(NoSource, "init|--output=a.yaml")]
+    [InlineData(Config, "init|--config|hunter2")]
+    [InlineData(Config, "init|--source|env:A|--config=hunter2")]
+    [InlineData(Config, "init|--source|env:A|--config")]
+    [InlineData(Config, "--config|hunter2|init|--source|env:A")]
+    [InlineData(Config, "--config=hunter2|init")]
+    [InlineData(Listen, "init|--listen|hunter2")]
+    [InlineData(Listen, "init|--source|env:A|--listen=hunter2")]
+    [InlineData(Listen, "--listen|hunter2|init|--source|env:A")]
+    [InlineData(DataDir, "init|--source|env:A|--data-dir|hunter2")]
+    [InlineData(DataDir, "init|--data-dir=hunter2")]
+    [InlineData(Unknown, "init|hunter2")]
+    [InlineData(Unknown, "init|Host=db;Password=hunter2")]
+    [InlineData(Unknown, "init|-Password=hunter2")]
+    [InlineData(Unknown, "init|--Password=hunter2")]
+    [InlineData(Unknown, "init|--hunter2")]
+    [InlineData(Unknown, "init|--source|env:A|hunter2")]
+    [InlineData(Unknown, "init|--source|env:A|")]
+    [InlineData(Unknown, "init|--source|env:A|--version")]
+    [InlineData(Unknown, "init|--SOURCE|env:A")]
+    [InlineData(Unknown, "init|serve")]
+    [InlineData(SourceValue, "init|--source")]
+    [InlineData(SchemaValue, "init|--source|env:A|--schema")]
+    [InlineData(OutputValue, "init|--source|env:A|--output")]
+    [InlineData(NoCommand, "hunter2")]
+    [InlineData(NoCommand, "Host=db;Password=hunter2")]
+    [InlineData(NoCommand, "Init|--source|env:A")]
+    public Task A_wrong_use_says_what_to_write_and_repeats_nothing(string text, string args) =>
+        RefusesAsync(text, args.Split('|'));
+
+    [Theory]
+    [InlineData("Host=db;Username=u;Password=hunter2")]
+    [InlineData("postgresql://u:hunter2@db/city")]
+    [InlineData("hunter2")]
+    [InlineData("")]
+    [InlineData("env:")]
+    [InlineData("env:MY-DB")]
+    [InlineData("env:Host=db;Password=hunter2")]
+    [InlineData("ENV:CITY_DB")]
+    [InlineData("file:relative")]
+    [InlineData("file:/a\nmapvolt: b")]
+    [InlineData("env:{key}")]
+    public async Task A_source_that_is_no_reference_is_refused_and_not_shown(string value)
+    {
+        value = value.Replace("{key}", "mvk1_" + new string('a', 43), StringComparison.Ordinal);
+
+        await RefusesAsync(NoReference, "init", "--source", value);
+        await RefusesAsync(NoReference, "init", "--schema", "osm", "--source=" + value);
+    }
+
+    [Fact]
+    public async Task The_name_of_a_variable_has_at_most_1024_characters()
+    {
+        var longest = new string('A', 1024);
+
+        await RefusesAsync(LongName, "init", "--source", $"env:{longest}A");
+        await RefusesAsync(LongName, "init", "--source", $"env:Password={longest}");
+        Assert.Equal(1, (await RunAsync("init", "--source", $"env:{longest}")).Code); // it has no value
+    }
+
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("init", "--help")]
+    [InlineData("init", "-h")]
+    [InlineData("init", "-?")]
+    [InlineData("init", "--source", "hunter2", "--nonsense", "--help")]
+    [InlineData("--config", "a.yaml", "init", "-h")]
+    public async Task The_help_comes_before_every_complaint(params string[] args) =>
+        Assert.Equal((0, Help + "\n", ""), await RunAsync(args));
+}
