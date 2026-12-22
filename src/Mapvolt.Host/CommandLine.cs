@@ -107,7 +107,9 @@ internal sealed partial record CommandLine(
 
     /// <summary>An option is named only if it has the form of a name of an option.</summary>
     private static string Unknown(string name) =>
-        !name.StartsWith('-') ? "This command is not known. Run mapvolt --help to see the commands."
+        name is "--source" or "--schema" or "--output"
+            ? $"{name} is an option of init. Write it after the word: mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]"
+        : !name.StartsWith('-') ? "This command is not known. Run mapvolt --help to see the commands."
         : OptionName().IsMatch(name) ? $"The option '{name}' is not known. Run mapvolt --help to see the options."
         : "This option is not known. It is not shown, because it may hold a password. Run mapvolt --help to see the options.";
 
@@ -130,29 +132,37 @@ internal sealed partial record CommandLine(
         string? source = null;
         string? schema = null;
         string? output = null;
+        string? last = null; // the option whose value stands directly before the next argument
         for (var i = 0; i < rest.Length; i++)
         {
             var (name, inline) = Split(rest[i]);
             switch (name)
             {
                 case "--source":
-                    source = Value(rest, ref i, name, inline, "--source env:CITY_DB");
+                    source = InitValue(rest, ref i, name, inline, source, "--source env:CITY_DB");
                     break;
                 case "--schema":
                     const string Schema = "--schema osm";
-                    schema = NonEmpty(Value(rest, ref i, name, inline, Schema)) ?? throw NeedsValue(name, Schema);
+                    schema = NonEmpty(InitValue(rest, ref i, name, inline, schema, Schema))
+                        ?? throw NeedsValue(name, Schema);
                     break;
                 case "--output":
                     const string Output = "--output mapvolt.yaml";
-                    output = NonEmpty(Value(rest, ref i, name, inline, Output)) ?? throw NeedsValue(name, Output);
+                    output = NonEmpty(InitValue(rest, ref i, name, inline, output, Output))
+                        ?? throw NeedsValue(name, Output);
+                    if (output == "-")
+                    {
+                        throw new ArgumentException(
+                            "--output does not take -. Leave --output out: the draft then goes to standard output."
+                        );
+                    }
                     break;
                 case "--config" or "--listen" or "--data-dir":
                     throw NotOfInit(name);
                 default:
-                    throw new ArgumentException(
-                        "init does not know one of its arguments. It is not shown, because it may hold a password. Write --source env:NAME, and run mapvolt --help to see the options."
-                    );
+                    throw new ArgumentException(NotKnown(rest[i], i + 1, source, output, last));
             }
+            last = name;
         }
 
         if (source is null)
@@ -172,6 +182,68 @@ internal sealed partial record CommandLine(
             : throw new ArgumentException(
                 "--source is not a reference. The value is not shown, because it may hold a password. Write env:NAME to read the connection from the variable NAME, or file:/path to read it from a file. If you typed a password, remove it from the history of your shell and change the password."
             );
+    }
+
+    /// <summary>
+    /// The value of an option of <c>init</c>, which is given once. A next argument that starts with a hyphen is another
+    /// option, so the value was forgotten.
+    /// </summary>
+    private static string InitValue(
+        string[] rest,
+        ref int i,
+        string name,
+        string? inline,
+        string? before,
+        string example
+    )
+    {
+        if (before is not null)
+        {
+            throw new ArgumentException(
+                name == "--schema"
+                    ? "--schema is given more than once. init reads one schema, or all of them without --schema. Give it once, or leave it out."
+                    : $"{name} is given more than once. init takes it once: remove all but one."
+            );
+        }
+
+        // A lone hyphen after --output has a text of its own.
+        var isForgotten =
+            inline is null
+            && i + 1 < rest.Length
+            && rest[i + 1].StartsWith('-')
+            && (name, rest[i + 1]) is not ("--output", "-");
+        return isForgotten ? throw NeedsValue(name, example) : Value(rest, ref i, name, inline, example);
+    }
+
+    /// <summary>
+    /// The refusal of an argument that <c>init</c> does not know: the first rule that fits counts. The argument is never
+    /// shown, only the name of an option in the safe form.
+    /// </summary>
+    /// <param name="n">Its place after the word <c>init</c>, from 1.</param>
+    private static string NotKnown(string argument, int n, string? source, string? output, string? last)
+    {
+        var (name, _) = Split(argument);
+        var isWord = !argument.StartsWith('-');
+        var at = $"Argument {n} after init";
+        return argument switch
+        {
+            _ when OptionName().IsMatch(name) =>
+                $"The option '{name}' is not known. init takes --source, --schema and --output.",
+            "-o" => $"{at} is not known. To write the draft to a file, use --output <file>.",
+            _ when isWord && output is null && (Ends(".yaml") || Ends(".yml")) =>
+                $"{at} stands without an option. If it is the file for the draft, put --output in front of it.",
+            _ when isWord && source is null && (Starts("env:") || Starts("file:")) =>
+                $"{at} stands without an option. If it says where the connection is, put --source in front of it.",
+            _ when isWord && last == "--schema" =>
+                $"{at} is one too many. --schema takes one name. Without --schema, init reads all schemas.",
+            _ when isWord && last == "--output" =>
+                $"{at} is one too many. --output takes one file. Put a path with spaces in quotes.",
+            _ =>
+                $"{at} is not known. It is not shown, because it may hold a password. init takes --source, --schema and --output, each with a value.",
+        };
+
+        bool Starts(string start) => argument.StartsWith(start, StringComparison.Ordinal);
+        bool Ends(string end) => argument.EndsWith(end, StringComparison.Ordinal);
     }
 
     private static ArgumentException NotOfInit(string option) =>

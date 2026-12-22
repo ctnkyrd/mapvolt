@@ -18,6 +18,8 @@ internal sealed record InitOptions(string Source, string? Schema, string? Output
 /// </summary>
 internal static class InitCommand
 {
+    private const string AsBug = "This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues.";
+
     private const string ByHand =
         "init cannot draft this schema: write the layers you need into the document by hand. A layer needs only source and table.";
 
@@ -38,71 +40,91 @@ internal static class InitCommand
     )
     {
         error = TextWriter.Synchronized(error); // the progress writes from another thread
-        if (options.Output is { } taken && IsThere(taken)) // before the database is asked
-        {
-            Say(error, Exists(taken));
-            return 1;
-        }
-
-        var connection = ConnectionReference.Resolve(options.Source);
-        var name = Draft.SourceName(options.Source);
-        // The source as the server will read it from the draft, with the defaults of the document.
-        var source = new SourceDefinition(name, options.Source, GeometryEncoding.Twkb, RandomPageCost: 1.1);
-        Survey found;
+        var isWritten = false;
         try
         {
-            await using var progress = new Progress(error, time, options.Schema);
-            // Nothing is written before the end, so Ctrl+C needs no token: it may end the program at once.
-            found = await survey(
-                source,
-                _ => connection,
-                new ClosedFormProjection(),
-                new SurveyOptions(options.Schema),
-                progress.Tell,
-                CancellationToken.None
-            );
+            if (options.Output is { } planned && Unusable(planned) is { } refusal)
+            {
+                Say(error, refusal);
+                return 1;
+            }
+
+            var connection = ConnectionReference.Resolve(options.Source);
+            var name = Draft.SourceName(options.Source);
+            // The source as the server will read it from the draft, with the defaults of the document.
+            var source = new SourceDefinition(name, options.Source, GeometryEncoding.Twkb, RandomPageCost: 1.1);
+            Survey found;
+            try
+            {
+                await using var progress = new Progress(error, time, options.Schema);
+                // Nothing is written before the end, so Ctrl+C needs no token: it may end the program at once.
+                found = await survey(
+                    source,
+                    _ => connection,
+                    new ClosedFormProjection(),
+                    new SurveyOptions(options.Schema),
+                    progress.Tell,
+                    CancellationToken.None
+                );
+            }
+            catch (SurveyException why)
+            {
+                Say(error, Stopped(why, options, connection));
+                return 1;
+            }
+
+            if (found.WideRights)
+            {
+                Say(
+                    error,
+                    "The user of the connection has rights that a reader does not need (BYPASSRLS, pg_read_all_data or pg_maintain). With BYPASSRLS or pg_read_all_data, closed tables and rows can end up in public layers. A view that somebody else made can also read them during init and pass them on. Better use a user with SELECT on only what may be public."
+                );
+            }
+
+            var words = DraftWords.Of(found, options.Schema, options.Source);
+            string? text;
+            try
+            {
+                text = Draft.Write(options.Source, words.Header, words.Layers, words.LeftOut);
+            }
+            catch (Exception bug)
+            {
+                Say(
+                    error,
+                    $"The draft that init made is not valid. The error is of the type {bug.GetType().Name}. Nothing was written. {AsBug}"
+                );
+                return 1;
+            }
+
+            var failure =
+                text is null ? TooLarge(options.Schema)
+                : options.Output is { } file ? await SaveAsync(file, Encoding.UTF8.GetBytes(text))
+                : await SendAsync(draft, Encoding.UTF8.GetBytes(text));
+            if (failure is not null)
+            {
+                Say(error, failure);
+                return 1;
+            }
+
+            isWritten = true;
+            Report(error, options, found.Tables.Length, words);
+            return words.Layers.IsEmpty ? 2 : 0;
         }
-        catch (SurveyException why)
+        catch (Exception bug) // its message and its trace can hold a value of the connection
         {
-            Say(error, Stopped(why, options, connection));
+            var (after, then) = isWritten
+                ? (" after it wrote the draft", "Read the draft before you use it.")
+                : ("", "Nothing was written.");
+            try
+            {
+                Say(
+                    error,
+                    $"init stopped on an unexpected error{after}. The error is of the type {bug.GetType().Name}. {then} {AsBug}"
+                );
+            }
+            catch (Exception) { } // the error stream is gone, so only the exit code is left
             return 1;
         }
-
-        if (found.WideRights)
-        {
-            Say(
-                error,
-                "The user of the connection has rights that a reader does not need (BYPASSRLS, pg_read_all_data or pg_maintain). With BYPASSRLS or pg_read_all_data, closed tables and rows can end up in public layers. A view that somebody else made can also read them during init and pass them on. Better use a user with SELECT on only what may be public."
-            );
-        }
-
-        var words = DraftWords.Of(found, options.Schema, options.Source);
-        string? text;
-        try
-        {
-            text = Draft.Write(options.Source, words.Header, words.Layers, words.LeftOut);
-        }
-        catch (Exception)
-        {
-            Say(
-                error,
-                "The draft that init made is not valid. Nothing was written. This is a bug: please report it at https://github.com/ctnkyrd/mapvolt/issues."
-            );
-            return 1;
-        }
-
-        var failure =
-            text is null ? TooLarge(options.Schema)
-            : options.Output is { } file ? await SaveAsync(file, Encoding.UTF8.GetBytes(text))
-            : await SendAsync(draft, Encoding.UTF8.GetBytes(text));
-        if (failure is not null)
-        {
-            Say(error, failure);
-            return 1;
-        }
-
-        Report(error, options, found.Tables.Length, words);
-        return words.Layers.IsEmpty ? 2 : 0;
     }
 
     /// <summary>One message. Each line is made safe as a whole, so no name in it can start a line of its own.</summary>
@@ -266,6 +288,17 @@ internal static class InitCommand
     private static string Exists(string file) =>
         $"{file} already exists, and init never replaces a file. Name another one with --output, or move the old one away.";
 
+    private static string CannotWrite(string file) =>
+        $"init cannot write {file}. Check that the folder exists and that this user may write there.";
+
+    /// <summary>
+    /// What can be told before the database is asked, which can take minutes. Opening the file decides again.
+    /// </summary>
+    private static string? Unusable(string path) =>
+        IsThere(path) ? Exists(path)
+        : Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path))) ? null
+        : CannotWrite(path);
+
     /// <summary>
     /// A new file that only its owner can read. Null: it is written. Else the message, and nothing of the file is left,
     /// also when the program is stopped meanwhile.
@@ -284,6 +317,7 @@ internal static class InitCommand
 
         using var interrupted = PosixSignalRegistration.Create(PosixSignal.SIGINT, Remove);
         using var terminated = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Remove);
+        using var hungUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Remove);
         try
         {
             // CreateNew never follows a link. No buffer, so closing writes nothing that could fail a second time.
@@ -310,14 +344,17 @@ internal static class InitCommand
         }
         catch (Exception) // .NET does not report every failed write with an IOException
         {
-            if (isMade)
+            if (!isMade)
+            {
+                return IsThere(path) ? Exists(path) : CannotWrite(path);
+            }
+
+            try
             {
                 File.Delete(path);
             }
-
-            return !isMade && IsThere(path)
-                ? Exists(path)
-                : $"init cannot write {path}. Check that the folder exists and that this user may write there.";
+            catch (Exception) { } // the message asks to delete what is still there
+            return $"init could not finish writing {path}. Check the free space on that disk, delete the file if it is still there, and run mapvolt init again.";
         }
     }
 
