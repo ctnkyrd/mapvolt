@@ -57,8 +57,8 @@ public static partial class SnapshotCompiler
         var keeps =
             kept == 1
                 ? "1 layer keeps what is known about its table."
-                : $"{kept} layers keep what is known about their tables.";
-        var off = unavailable == 1 ? "1 layer is unavailable." : $"{unavailable} layers are unavailable.";
+                : $"{kept:N0} layers keep what is known about their tables.";
+        var off = unavailable == 1 ? "1 layer is unavailable." : $"{unavailable:N0} layers are unavailable.";
         return $"sources.{source}: {(kept > 0 ? keeps + " " : "")}{(unavailable > 0 ? off + " " : "")}{message}";
     }
 
@@ -113,6 +113,7 @@ public static partial class SnapshotCompiler
             var first = FirstMessages(layers, outcomes);
             var kept = new Dictionary<string, int>(StringComparer.Ordinal);
             var off = new Dictionary<string, int>(StringComparer.Ordinal);
+            var refused = new HashSet<int>();
 
             for (var i = 0; i < layers.Length; i++)
             {
@@ -157,11 +158,13 @@ public static partial class SnapshotCompiler
                     var message =
                         $"{path}: this layer is new or changed, and its table cannot be checked now. {outcome.Failure?.Message ?? first[source]}";
                     late.Add(new LayerError(layer.At, path, message));
+                    refused.Add(i);
                 }
             }
 
             // Before the warnings of the layers: the list ends at 100 entries.
             var silent = ImmutableArray.CreateBuilder<string>();
+            var lines = new List<SourceLines>();
             for (var s = 0; s < _model.Sources.Length; s++)
             {
                 var name = _model.Sources[s].Name;
@@ -173,13 +176,21 @@ public static partial class SnapshotCompiler
                 silent.Add(name);
                 if (keeps + off[name] > 0)
                 {
-                    warnings.Add(
-                        _model.SourcePositions[s],
-                        $"sources.{name}",
-                        SourceWarning(name, keeps, off[name], first[name])
+                    var text = LinesOf(
+                        name,
+                        keeps,
+                        off[name],
+                        first[name],
+                        layers,
+                        outcomes,
+                        i => !refused.Contains(i),
+                        isTriedAgain: false // a refused document is not tried again
                     );
+                    lines.Add(new SourceLines(_model.SourcePositions[s], name, text));
                 }
             }
+
+            AddSourceLines(lines, warnings);
 
             return silent.ToImmutable();
         }
