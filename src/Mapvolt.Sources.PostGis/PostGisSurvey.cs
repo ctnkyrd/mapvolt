@@ -293,6 +293,11 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
             + "may read its geometry column. What is missing lies behind it: a right on a table or function that it "
             + "uses, or USAGE on the schema that holds PostGIS. The PostgreSQL log names it. Check who may see that "
             + "data before you give a right.";
+        const string NoKey =
+            "It has no key, and the user of the connection may read single columns only, so a map cannot tell its rows "
+            + "apart. Add it under layers with source, table, geometry and key: <column>, a column that is unique and "
+            + "never NULL. If the user may not read that column, grant SELECT on that one column only, never on the "
+            + "whole table.";
         var known = error as MapvoltException;
         var text = known?.Message ?? "";
         text = text.StartsWith(Prefix, StringComparison.Ordinal) ? text[Prefix.Length..] : text;
@@ -301,6 +306,7 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
             (ErrorKind.Busy, _) => _timedOut,
             (_, SridException { Srid: 0 }) => new(TableProblemKind.NoSrid, text),
             (_, SridException other) => new(TableProblemKind.OtherSrid, text, other.Srid),
+            (_, NoKeyException) => new(TableProblemKind.Other, NoKey),
             // Any view can raise this code, so it never leads to advice to grant. NoRight comes from the listing alone.
             (ErrorKind.InvalidParameter, PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege }) =>
                 new(TableProblemKind.Other, Refused),

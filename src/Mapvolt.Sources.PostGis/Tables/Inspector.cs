@@ -11,6 +11,9 @@ internal sealed class SridException(int srid) : Exception
     public int Srid => srid;
 }
 
+/// <summary>The cause of a refusal, for a survey: no key, and rights on single columns only.</summary>
+internal sealed class NoKeyException : Exception;
+
 /// <summary>Compares a layer of the document with its table and collects the facts for it.</summary>
 internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 {
@@ -265,7 +268,8 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
                 layer,
                 $"{table.Schema}.{table.Name} has no key, so a map reads the place of each row, and the database does "
                     + "not let this server read it with rights on single columns. Name a key, or grant the user of "
-                    + $"the connection SELECT on {table.QuotedName}"
+                    + $"the connection SELECT on {table.QuotedName}",
+                cause: new NoKeyException()
             );
         }
     }
