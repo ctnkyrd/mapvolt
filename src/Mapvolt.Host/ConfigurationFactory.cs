@@ -41,11 +41,11 @@ internal sealed class ConfigurationFactory(
         if (choice.IsUnreadable)
         {
             ready.State.MarkUnreadable(); // alive, and never ready
-            return Complete(ready, choice.Label, choice.Revision, null, compiles: false);
+            return Complete(ready, choice.Label, choice.Revision, null, compiles: false, choice.Facts);
         }
         if (!stored || choice.Revision > SnapshotLoader.NotStored)
         {
-            return Complete(ready, choice.Label, choice.Revision, null);
+            return Complete(ready, choice.Label, choice.Revision, null, facts: choice.Facts);
         }
         var empty = new Snapshot(
             SnapshotLoader.NotStored,
@@ -55,7 +55,14 @@ internal sealed class ConfigurationFactory(
             [],
             FrozenDictionary<string, CompiledLayer>.Empty
         );
-        return Complete(ready, choice.Label, choice.Revision, new Compiled(empty, [], []), compiles: false);
+        return Complete(
+            ready,
+            choice.Label,
+            choice.Revision,
+            new Compiled(empty, [], []),
+            compiles: false,
+            choice.Facts
+        );
     }
 
     /// <summary>
@@ -111,15 +118,18 @@ internal sealed class ConfigurationFactory(
     /// <param name="revision">The snapshot gets this number too: it was compiled before the number was known.</param>
     /// <param name="compiled">The loop goes on from there. Null: it compiles the first snapshot itself.</param>
     /// <param name="compiles">False: there is nothing to compile, so there is no loop.</param>
+    /// <param name="facts">When the revision was stored, for the status. Null: the document is not a stored one.</param>
     public LiveConfiguration Complete(
         PreparedConfiguration ready,
         string label,
         long revision,
         Compiled? compiled,
-        bool compiles = true
+        bool compiles = true,
+        RevisionFacts? facts = null
     )
     {
         var (document, state, sources) = (ready.Document, ready.State, ready.Sources);
+        state.Facts = facts;
         if (compiled is not null)
         {
             state.Activate(compiled.Snapshot with { Revision = revision });

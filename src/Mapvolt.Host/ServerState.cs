@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using Mapvolt.Config;
 using Mapvolt.Core;
 
 namespace Mapvolt.Host;
@@ -41,6 +42,9 @@ internal sealed class ServerState : ISnapshotProvider
     private volatile bool _closed;
 
     public Snapshot? Current => Volatile.Read(ref _snapshot);
+
+    /// <summary>Of the stored revision that the document of this configuration is. Null: it is none.</summary>
+    public RevisionFacts? Facts { get; set; } // set once, before anybody can read it
 
     /// <summary>The connections of its configuration are closed or about to be: no read may begin.</summary>
     public bool IsClosed => _closed;

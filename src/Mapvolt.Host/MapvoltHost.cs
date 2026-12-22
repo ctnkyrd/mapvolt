@@ -147,6 +147,7 @@ public static class MapvoltHost
         {
             builder.Services.AddHostedService(services => new AdminServer(
                 choice,
+                new AdminAnswers(() => services.GetRequiredService<LiveConfigurations>().Active),
                 services.GetRequiredService<ILogger<AdminServer>>()
             ));
         }
