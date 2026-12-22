@@ -194,6 +194,36 @@ public sealed class InitOutputTests : IDisposable
         );
     }
 
+    /// <summary>The name can be right, so the partitions come before the advice to check it, as in the draft.</summary>
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(2, " 2 partitions are not listed, because each is part of a partitioned table.")]
+    public async Task Where_only_partitions_are_found_the_message_says_so_before_its_advice(int count, string said)
+    {
+        var survey = Of() with { Partitions = count };
+        const string None = "The draft has no layers: no table or view";
+        const string Has = "a geometry or geography column.";
+
+        await TellsAsync(
+            survey,
+            2,
+            [
+                $"Found no table or view in schema \"s\" with {Has}",
+                $"{None} in schema \"s\" has {Has}{said} Check the name of the schema.",
+            ],
+            "--schema",
+            "s"
+        );
+        await TellsAsync(
+            survey,
+            2,
+            [
+                $"Found no table or view with {Has}",
+                $"{None} has {Has}{said} Check that {_rig.Reference} names the right database.",
+            ]
+        );
+    }
+
     [Fact]
     public async Task What_was_not_checked_in_time_is_the_last_line()
     {
