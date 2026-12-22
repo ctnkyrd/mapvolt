@@ -21,10 +21,11 @@ internal sealed partial class WfsHandler
         var request = _reader.Read(parameters, snapshot, client);
         var layer = request.Type.Layer!; // the reader refuses a layer that is away
         var limits = snapshot.Server.Limits;
+        var features = featuresOf(snapshot); // one for the boxes, the page and the count
         var ct = context.RequestAborted;
         try
         {
-            var (box, filter) = await ToTableAsync(request, layer, limits, ct);
+            var (box, filter) = await ToTableAsync(features, request, layer, limits, ct);
             var address = options.PublicAddress(context, snapshot.Server);
             var (next, previous) = PageLinks.Of(address, context.Request.QueryString.Value, request);
             var layout = new PageLayout(
@@ -171,6 +172,7 @@ internal sealed partial class WfsHandler
     /// becomes an empty Or, which no row meets; nothing left of a box in the filter: that box becomes one.
     /// </summary>
     private async ValueTask<(Box? Box, RowFilter? Filter)> ToTableAsync(
+        FeatureReader features,
         GetFeature request,
         CompiledLayer layer,
         LimitSettings limits,
