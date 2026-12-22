@@ -15,7 +15,7 @@
     <PackageVersion Include="SkiaSharp" Version="4.159.0" />
     <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" />
     <!-- Reads the configuration document. Licence: MIT. Used by Mapvolt.Config only. -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Hashes and checksums from the .NET team. Licence: MIT. -->
     <PackageVersion Include="System.IO.Hashing" Version="10.0.16" />
   </ItemGroup>
