@@ -94,27 +94,24 @@ internal static class DraftReader
                     or UnicodeCategory.OtherNotAssigned
             || code is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180D) or 0x180F or 0x2800
             || code is 0x3164 or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xE0100 and <= 0xE01EF)
+            || code is 0x13441 or 0x13442 or 0x16FE4 or 0x1D159
         );
 
     /// <summary>
     /// What a document can hold, by the rules of the document and not by our own reader: 1 to 63 bytes, no control
-    /// character, no key, and in schema and table no dot and no quote in front. Null: not decided (half a surrogate pair).
+    /// character, no half of a surrogate pair, no key, and in schema and table no dot and no quote in front.
     /// </summary>
-    public static bool? CanHold(string schema, string table, string geometry)
+    public static bool CanHold(string schema, string table, string geometry)
     {
         string[] parts = [schema, table, geometry];
-        var refused =
+        return !(
             parts.Any(p => Encoding.UTF8.GetByteCount(p) is 0 or > 63 || p.Any(char.IsControl))
+            || parts.Any(p => Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(p)) != p) // UTF-8 has no half of a pair
             || (schema + table).Contains('.')
             || schema.StartsWith('"')
             || table.StartsWith('"')
-            || KeyForm.Find($"{schema} {table} {geometry}").Any();
-        if (refused)
-        {
-            return false;
-        }
-
-        return parts.Any(p => p.EnumerateRunes().Contains(Rune.ReplacementChar)) ? null : true;
+            || KeyForm.Find($"{schema} {table} {geometry}").Any()
+        );
     }
 
     /// <summary>A text for an error message: everything outside of ASCII as \uXXXX.</summary>

@@ -35,6 +35,69 @@ public sealed class DraftTests
         Assert.Equal(text, Write(layers)); // the same bytes each time
     }
 
+    /// <summary>
+    /// A whole draft, so that nobody changes its form unseen. Both names have the same place in the list of colours, so
+    /// the second one has the next colour.
+    /// </summary>
+    [Fact]
+    public void A_draft_looks_like_this()
+    {
+        DraftLayer[] layers =
+        [
+            new("public", "landuse", "geom", 3857, GeometryKind.Polygon, ["First note.", "Second note."]),
+            new("public", "buildings", "the geom", null, null, []),
+        ];
+        DraftSection[] leftOut = [new(["Reason one:", "what to do."], ["osm.a", "osm.b"]), new(["Reason two:"], ["c"])];
+        const string Expected = """
+            # A header
+            # of two lines.
+
+            version: 1
+
+            sources:
+              city_db: { type: postgis, connection: "env:CITY_DB" }
+
+            layers:
+              landuse:
+                # First note.
+                # Second note.
+                title: landuse
+                source: city_db
+                table: "public.landuse"
+                geometry: geom
+                srid: 3857
+                styles:
+                  default:
+                    rules:
+                      - fill: "#eecadc"
+                        stroke: { color: "#d06a9c", width: 1 }
+              buildings:
+                title: buildings
+                source: city_db
+                table: "public.buildings"
+                geometry: "the geom"
+                styles:
+                  default:
+                    rules:
+                      - fill: "#cbd0d7"
+                        stroke: { color: "#6b7a8f", width: 1.5 }
+                        symbol: { shape: circle, size: 6, fill: "#6b7a8f" }
+
+            # Reason one:
+            # what to do.
+            #   osm.a
+            #   osm.b
+
+            # Reason two:
+            #   c
+
+            """;
+
+        var text = Draft.Write(Connection, ["A header", "of two lines."], [.. layers], [.. leftOut]);
+
+        Assert.Equal(Expected, text);
+    }
+
     [Theory]
     [InlineData("null|~|true|no|0|-1|1e3|.nan|0x10|2026-12-22|<<|=")]
     [InlineData("&a|*a|!x|!!str a|- a|? a|%YAML 1.1|@a|`a`|{a: b}|[a]|---|...|>|#d05040")]
@@ -66,6 +129,8 @@ public sealed class DraftTests
             most + "a",
             AccessKey,
             "x" + AccessKey,
+            "\uDBFF\uDAF7\uDD82", // half a surrogate pair before a whole one
+            "\uD800\uD9F7\uDE26",
         ];
         foreach (var name in bad)
         {
