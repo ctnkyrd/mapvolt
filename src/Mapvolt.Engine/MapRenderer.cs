@@ -28,8 +28,8 @@ internal sealed record MapRules
 }
 
 /// <summary>
-/// Draws maps from live queries. One instance for the server. It owns neither the budget nor the slots; the host
-/// disposes the slots after the last request.
+/// Draws maps from live queries. One instance for each configuration. It owns neither the budget nor the slots;
+/// the host disposes the slots after the last request.
 /// </summary>
 public sealed class MapRenderer : IMapRenderer
 {
