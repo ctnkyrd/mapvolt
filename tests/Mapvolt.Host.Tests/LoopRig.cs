@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Mapvolt.Config;
 using Mapvolt.Config.Tests;
 using Mapvolt.Core;
@@ -26,7 +27,7 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     private static readonly ClosedFormProjection _projection = new();
     private readonly ApplicationLifetime _life = new(NullLogger<ApplicationLifetime>.Instance);
     private readonly ConcurrentQueue<(string Layer, double At)> _asked = new();
-    private readonly StringWriter _log = new();
+    private readonly LineLog _log = new();
 
     public LoopRig(
         Func<LayerDefinition, Task<LayerFacts>> answer,
@@ -99,7 +100,7 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     /// </summary>
     public string[] Lines => [.. AllLines.Where(l => !l.Contains(": Public layers: ", StringComparison.Ordinal))];
 
-    public string[] AllLines => _log.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    public string[] AllLines => [.. _log.Lines];
     public int Asked => _asked.Count;
     public string[] Drawn => [.. State.Current!.InOrder.Select(l => l.Definition.Name)];
     public string[] Off => [.. State.Current!.Unavailable.Select(l => l.Definition.Name)];
@@ -177,4 +178,16 @@ internal sealed class LoopRig : IVectorSources, IVectorSource
     public DecodeResult Decode(RawChunk chunk, IMemoryLease memory) => throw new NotSupportedException();
 
     public ValueTask<DataFingerprint?> PollAsync(CompiledLayer layer, CancellationToken ct) => default;
+
+    /// <summary>A test reads the lines while the loop writes the next one, which a <see cref="StringWriter"/> does not allow.</summary>
+    private sealed class LineLog : TextWriter
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void WriteLine(string? value) => Lines.Enqueue(value ?? "");
+
+        public override void Write(char value) => throw new NotSupportedException("The log is written in whole lines.");
+    }
 }
