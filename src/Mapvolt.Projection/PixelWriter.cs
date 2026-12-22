@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Mapvolt.Core;
 
 namespace Mapvolt.Projection;
@@ -36,13 +37,50 @@ internal static class PixelWriter
     ) =>
         formula switch
         {
-            PointFormula.ToMercator => Write<ToMercatorFormula>(batch, view, thinning, memory),
-            PointFormula.FromMercator => Write<FromMercatorFormula>(batch, view, thinning, memory),
-            _ => Write<LinearFormula>(batch, view, thinning, memory),
+            PointFormula.ToMercator => Write<ToMercatorFormula, StoredRings>(batch, view, thinning, memory, default),
+            PointFormula.FromMercator => Write<FromMercatorFormula, StoredRings>(
+                batch,
+                view,
+                thinning,
+                memory,
+                default
+            ),
+            _ => Write<LinearFormula, StoredRings>(batch, view, thinning, memory, default),
         };
 
-    private static PixelStore Write<T>(GeometryBatch batch, MapView view, float thinning, IMemoryLease memory)
+    /// <summary>
+    /// Through the grid. One ring after the other goes to map units, in a block as large as the longest ring, and from
+    /// there on like a table in the system of the map.
+    /// </summary>
+    public static PixelStore Write(
+        GeometryBatch batch,
+        PointGrid grid,
+        MapView view,
+        float thinning,
+        IMemoryLease memory
+    )
+    {
+        var firstVertex = batch.FirstVertex;
+        var longest = 1;
+        for (var ring = 1; ring < firstVertex.Length; ring++)
+        {
+            longest = Math.Max(longest, firstVertex[ring] - firstVertex[ring - 1]);
+        }
+
+        using var block = memory.Rent(checked(longest * 2 * sizeof(double)));
+        var moved = MemoryMarshal.Cast<byte, double>(block.Span);
+        return Write<LinearFormula, MovedRings>(batch, view, thinning, memory, new(batch, grid, view, moved));
+    }
+
+    private static PixelStore Write<T, TRings>(
+        GeometryBatch batch,
+        MapView view,
+        float thinning,
+        IMemoryLease memory,
+        TRings source
+    )
         where T : struct, IPointFormula
+        where TRings : struct, IRings, allows ref struct
     {
         var kinds = batch.Kinds;
         var hasShapes = kinds.ContainsAnyExcept(GeometryKind.Point, GeometryKind.Empty);
@@ -59,7 +97,7 @@ internal static class PixelWriter
         try
         {
             var tolerance = Math.Max(0, thinning - RoundingReserve);
-            var used = Fill<T>(batch, new Frame(view), tolerance * tolerance, store);
+            var used = Fill<T, TRings>(batch, new Frame(view), tolerance * tolerance, store, source);
             return store.Finish(used, memory);
         }
         catch
@@ -69,14 +107,21 @@ internal static class PixelWriter
         }
     }
 
-    private static PixelStore.Capacity Fill<T>(GeometryBatch batch, Frame frame, double thinning2, PixelStore store)
+    private static PixelStore.Capacity Fill<T, TRings>(
+        GeometryBatch batch,
+        Frame frame,
+        double thinning2,
+        PixelStore store,
+        TRings source
+    )
         where T : struct, IPointFormula
+        where TRings : struct, IRings, allows ref struct
     {
         var kinds = batch.Kinds;
         var firstPart = batch.FirstPart;
         var firstRing = batch.FirstRing;
         var firstVertex = batch.FirstVertex;
-        var source = batch.Xy;
+        var xy = batch.Xy;
 
         var outKinds = store.WriteKinds;
         var outFirstPart = store.WriteFirstPart;
@@ -97,11 +142,20 @@ internal static class PixelWriter
             var (keepParts, keepRings, keepVertices) = (parts, rings, vertices);
             var measure = new Measure();
             var finite = true;
+            var isBeyond = false;
+            source.Next(feature);
             for (var part = firstPart[feature]; finite && part < firstPart[feature + 1]; part++)
             {
                 for (var ring = firstRing[part]; finite && ring < firstRing[part + 1]; ring++)
                 {
-                    var from = source[(firstVertex[ring] * 2)..(firstVertex[ring + 1] * 2)];
+                    var stored = xy[(firstVertex[ring] * 2)..(firstVertex[ring + 1] * 2)];
+                    var from = source.Take(stored, kind, ring == firstRing[part], out var leftOut);
+                    if (leftOut)
+                    {
+                        isBeyond = true; // the other rings are still asked: one that is not beyond is an error
+                        continue;
+                    }
+
                     var target = outXy.Slice(vertices * 2, from.Length);
                     var before = measure.Area;
                     var kept = AddRing<T>(from, target, kind, frame, thinning2, ref measure);
@@ -123,6 +177,12 @@ internal static class PixelWriter
                 // Somewhere beyond a pole or too large for a float. The feature stays in its place, without a shape.
                 (parts, rings, vertices) = (keepParts, keepRings, keepVertices);
                 kind = GeometryKind.Empty;
+            }
+            else if (isBeyond)
+            {
+                // Nothing of it is in the picture and nothing is lost. So it keeps its kind, without parts, and its box
+                // touches nothing: no ring was measured.
+                (parts, rings, vertices) = (keepParts, keepRings, keepVertices);
             }
 
             outKinds[feature] = kind;
@@ -191,8 +251,9 @@ internal static class PixelWriter
             (keptX, keptY) = (x, y);
         }
 
-        // A dropped point may be NaN without reaching Put, but the length and the box then are not finite.
-        if (!finite || !double.IsFinite(length))
+        // Put has seen each point that is not finite: thinning drops a point only if its distance is below the limit, and
+        // NaN and infinity never are. So the length is finite here as well.
+        if (!finite)
         {
             return -1;
         }
@@ -286,6 +347,57 @@ internal static class PixelWriter
     }
 
     private static float Round(double pixels) => (float)(Math.Round(pixels * Steps) / Steps);
+
+    /// <summary>
+    /// How the rings of a batch come to the formula. Structs, like the formulas: a table that needs no grid does not pay
+    /// for one.
+    /// </summary>
+    private interface IRings
+    {
+        void Next(int feature);
+
+        /// <summary>The ring to draw. <paramref name="isBeyond"/>: see <see cref="Longitudes.IsBeyond"/>; there is none then.</summary>
+        ReadOnlySpan<double> Take(ReadOnlySpan<double> ring, GeometryKind kind, bool isFirst, out bool isBeyond);
+    }
+
+    private readonly struct StoredRings : IRings
+    {
+        public void Next(int feature) { }
+
+        public ReadOnlySpan<double> Take(ReadOnlySpan<double> ring, GeometryKind kind, bool isFirst, out bool isBeyond)
+        {
+            isBeyond = false;
+            return ring;
+        }
+    }
+
+    /// <summary>In map units. The ring that was taken is valid until the next one.</summary>
+    private ref struct MovedRings(GeometryBatch batch, PointGrid grid, MapView view, Span<double> moved) : IRings
+    {
+        private readonly ReadOnlySpan<int> _rows = batch.SourceRow;
+        private readonly Span<double> _moved = moved;
+        private readonly Longitudes _longitudes = new(grid, view);
+        private readonly double _middle = (view.Box.MinX + view.Box.MaxX) / 2;
+        private double _shell;
+
+        public readonly void Next(int feature)
+        {
+            // A row with several shapes counts as one at a pole.
+            if (feature == 0 || _rows[feature] != _rows[feature - 1])
+            {
+                _longitudes.NextRow();
+            }
+        }
+
+        public ReadOnlySpan<double> Take(ReadOnlySpan<double> ring, GeometryKind kind, bool isFirst, out bool isBeyond)
+        {
+            var target = _moved[..ring.Length];
+            var middle = _longitudes.Apply(ring, target, kind, isFirst ? _middle : _shell);
+            _shell = isFirst ? middle : _shell; // a hole stays in its shell
+            isBeyond = _longitudes.IsBeyond;
+            return target;
+        }
+    }
 
     /// <summary>Map units times scale, minus the top left corner, gives pixels. The y scale is negative: y grows downwards.</summary>
     private readonly struct Frame(MapView view)
