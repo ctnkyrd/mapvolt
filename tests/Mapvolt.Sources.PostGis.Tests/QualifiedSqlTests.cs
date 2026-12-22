@@ -248,7 +248,7 @@ public sealed partial class QualifiedSqlTests
             + "pg_catalog.count(*) FILTER (WHERE a.x IS NULL) FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY k(attnum, position) "
             + "JOIN (VALUES ('a', $1)) AS w (name, value) ON NOT w.name AND w.value OR true LIMIT 1 OFFSET 2"
     )]
-    [InlineData("EXPLAIN (FORMAT JSON) SELECT 1 FROM \"osm\".\"roads\"")]
+    [InlineData("EXPLAIN SELECT 1 FROM \"osm\".\"roads\" LIMIT 9223372036854775807")]
     [InlineData("WITH RECURSIVE base AS (SELECT 1 AS x) SELECT b.x FROM base b")]
     [InlineData("SELECT 1 WHERE c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p}'::pg_catalog.\"char\"[])")]
     [InlineData("SELECT (a OPERATOR(pg_catalog.+) b) OPERATOR(pg_catalog.=) c AND d OPERATOR(pg_catalog.~~) $1")]
