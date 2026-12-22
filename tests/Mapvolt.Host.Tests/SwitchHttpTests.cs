@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Mapvolt.Sources.PostGis;
 using Mapvolt.Sources.PostGis.Tests;
 using Mapvolt.Testing;
 using static Mapvolt.Host.Tests.SwitchHost;
@@ -12,6 +13,7 @@ namespace Mapvolt.Host.Tests;
 /// </summary>
 public sealed class SwitchHttpTests(ITestOutputHelper output) : IClassFixture<SwitchDatabase>
 {
+    private static int Limit => new PostGisLimits().MaxConnections;
     private const string Changed = "The configuration changed while this request was waiting. Send it again.";
 
     /// <summary>What tells the schema in a page, in hits and in Capabilities.</summary>
@@ -164,16 +166,15 @@ public sealed class SwitchHttpTests(ITestOutputHelper output) : IClassFixture<Sw
     [Fact]
     public async Task The_connections_are_never_more_than_twice_the_limit_and_then_the_limit_again()
     {
-        const int Limit = 4;
         using var proxy = new StallingProxy(TestDatabase.ConnectionString());
         await using var host = await StartAsync(file => Document('a', file), proxy.ConnectionString);
-        await host.SwitchAsync(2, Document('b', host.Reference, slow: true), Limit);
+        await host.SwitchAsync(2, Document('b', host.Reference, slow: true));
         await host.All.UntilSettledAsync(TestContext.Current.CancellationToken);
         for (var revision = 3; revision < 6; revision++)
         {
             var old = Enumerable.Range(0, 2 * Limit).Select(_ => host.GetAsync(Slow)).ToArray();
             await UntilAsync(() => Task.FromResult(proxy.Live == Limit), "the old one uses all of its connections");
-            await host.SwitchAsync(revision, Document('b', host.Reference, slow: true), Limit);
+            await host.SwitchAsync(revision, Document('b', host.Reference, slow: true));
             var @new = Enumerable.Range(0, 2 * Limit).Select(_ => host.GetAsync(Slow)).ToArray();
             await host.All.UntilSettledAsync(TestContext.Current.CancellationToken);
             await UntilAsync(() => Task.FromResult(proxy.Live <= Limit), "the old connections are closed");

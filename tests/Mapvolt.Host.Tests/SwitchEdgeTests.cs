@@ -139,7 +139,7 @@ public sealed class SwitchEdgeTests
 
         Assert.Single(first.Asked);
         Assert.Same(before, first.Live.State.Current);
-        Assert.Empty(oldLog.Lines);
+        Assert.Empty(FakeConfiguration.AfterLoad(oldLog));
         await all.StopAsync(Ct);
         await all.DisposeAsync();
         Assert.Empty(log.Lines);
