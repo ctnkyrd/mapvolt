@@ -37,6 +37,12 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
         _database = new Database(definition, resolve, limits);
     }
 
+    /// <summary>For a survey, which lists tables and asks for a new connection in the one pool of this source.</summary>
+    internal Database Database => _database;
+
+    /// <summary>Drops what an inspection found, so that a survey of many tables does not keep them all.</summary>
+    internal void Forget(LayerDefinition layer) => _tables.TryRemove((layer.Table, layer.Geometry), out _);
+
     /// <summary>
     /// <c>SourceUnavailable</c> and <c>Busy</c> may pass by themselves. Every other error says that the document
     /// and the database do not fit together, and a second attempt will not help.

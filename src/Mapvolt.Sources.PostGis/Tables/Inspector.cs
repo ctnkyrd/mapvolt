@@ -5,6 +5,12 @@ using Npgsql;
 
 namespace Mapvolt.Sources.PostGis.Tables;
 
+/// <summary>The cause of a refusal, for a survey: the SRID of the table, or 0 if neither column nor rows say one.</summary>
+internal sealed class SridException(int srid) : Exception
+{
+    public int Srid => srid;
+}
+
 /// <summary>Compares a layer of the document with its table and collects the facts for it.</summary>
 internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 {
@@ -305,7 +311,8 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
             srid = layer.Srid
                 ?? throw Catalog.Refuse(
                     layer,
-                    $"column {column} of {layer.Table} has SRID 0, so its place on the earth is unknown. Set srid for this layer"
+                    $"column {column} of {layer.Table} has SRID 0, so its place on the earth is unknown. Set srid for this layer",
+                    cause: new SridException(srid)
                 );
         }
         else if (layer.Srid is { } wanted && wanted != srid)
@@ -322,7 +329,8 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
                 layer,
                 $"{layer.Table} has SRID {srid}. This version reads 3857 and 4326 only. Create a view with "
                     + $"ST_Transform({SqlName.Quote(column)}, 3857) and an index on the same expression, and use the view as table",
-                ErrorKind.UnsupportedOperation
+                ErrorKind.UnsupportedOperation,
+                new SridException(srid)
             );
     }
 
