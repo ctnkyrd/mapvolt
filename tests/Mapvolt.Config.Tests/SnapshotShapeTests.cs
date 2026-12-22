@@ -52,22 +52,26 @@ public sealed class SnapshotShapeTests
         Assert.Equal(expected.MaxY, actual.MaxY, tolerance);
     }
 
-    private static Box Published(CompiledLayer layer) => Assert.Single(layer.Extent.Published).Box;
+    private static readonly Crs[] _offered = [FakeProjection.Mercator, FakeProjection.Wgs84, FakeProjection.Crs84];
+
+    private static Box Published(CompiledLayer layer, string crs = "EPSG:3857") =>
+        Assert.Single(layer.Extent.Published, published => published.Crs.Id == crs).Box;
 
     [Fact]
-    public async Task Only_EPSG_3857_is_published_and_it_is_the_default()
+    public async Task Three_systems_are_published_and_EPSG_3857_is_the_default()
     {
         var (result, _) = await Compile(Head + Layer("a"), Source());
 
-        Assert.Equal([FakeProjection.Mercator], result.Snapshot!.PublishedCrs);
+        Assert.Equal(_offered, result.Snapshot!.PublishedCrs);
+        Assert.Equal(_offered, result.Snapshot.Layers["a"].Extent.Published.Select(published => published.Crs));
     }
 
     [Fact]
-    public async Task A_document_without_layers_still_publishes_EPSG_3857()
+    public async Task A_document_without_layers_still_publishes_them()
     {
         var (result, _) = await Compile("version: 1\n", Source());
 
-        Assert.Equal([FakeProjection.Mercator], result.Snapshot!.PublishedCrs);
+        Assert.Equal(_offered, result.Snapshot!.PublishedCrs);
         Assert.Empty(result.Snapshot.InOrder);
     }
 
@@ -102,6 +106,11 @@ public sealed class SnapshotShapeTests
             Near(new Box(-Edge, -Edge, Edge, Edge), Published(layers[name]), 1e-6);
         }
 
+        foreach (var crs in new[] { "EPSG:4326", "CRS:84" })
+        {
+            Near(new Box(-180, -90, 180, 90), Published(layers["world"], crs), 0);
+            Near(new Box(-180, -85.0511287798066, 180, 85.0511287798066), Published(layers["unknown"], crs), 1e-10);
+        }
         Near(new Box(-180, -90, 180, 90), layers["world"].Extent.Geographic, 0);
         Near(new Box(-180, -85.0511287798066, 180, 85.0511287798066), layers["unknown"].Extent.Geographic, 1e-10);
     }
@@ -115,7 +124,6 @@ public sealed class SnapshotShapeTests
 
         var layer = result.Snapshot!.Layers["a"];
         Near(new Box(3200000, 4800000, 3300000, 5050000), Published(layer), 0);
-        Assert.Equal(FakeProjection.Mercator, Assert.Single(layer.Extent.Published).Crs);
         Near(
             new Box(
                 FakeProjection.Lon(3200000),
@@ -140,11 +148,12 @@ public sealed class SnapshotShapeTests
 
         var layers = result.Snapshot!.Layers;
         Near(new Box(100, 200, 100, 200), Published(layers["metres"]), 0);
+        Near(new Box(30, 40, 30, 41), Published(layers["degrees"], "EPSG:4326"), 0);
         Near(new Box(30, 40, 30, 41), layers["degrees"].Extent.Geographic, 0);
     }
 
     [Fact]
-    public async Task A_layer_that_does_not_touch_the_area_of_use_has_no_published_box()
+    public async Task A_layer_that_does_not_touch_the_area_of_use_of_a_system_has_no_box_in_it()
     {
         // North of 85.05 degrees there is no EPSG:3857.
         var source = Source(("pole", FakeProjection.Wgs84, new Box(0, 89, 10, 90)));
@@ -152,7 +161,7 @@ public sealed class SnapshotShapeTests
         var (result, _) = await Compile(Head + Layer("pole"), source);
 
         var layer = result.Snapshot!.Layers["pole"];
-        Assert.Empty(layer.Extent.Published);
+        Assert.Equal(_offered[1..], layer.Extent.Published.Select(published => published.Crs));
         Near(new Box(0, 89, 10, 90), layer.Extent.Geographic, 0);
     }
 

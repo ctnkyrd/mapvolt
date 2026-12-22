@@ -79,7 +79,7 @@ class ConfiguredServer(unittest.TestCase):
             with self.subTest(layer=name):
                 self.assertTrue(layer.title)
                 self.assertIn("default", layer.styles)
-                self.assertEqual(layer.crsOptions, ["EPSG:3857"])
+                self.assertCountEqual(layer.crsOptions, ["EPSG:3857", "EPSG:4326", "CRS:84"])  # OWSLib keeps no order
                 west, south, east, north = layer.boundingBoxWGS84
                 self.assertTrue(-180 < west < east < 180 and -90 < south < north < 90)
                 minx, miny, maxx, maxy, crs = layer.boundingBox
@@ -129,6 +129,20 @@ class ConfiguredServer(unittest.TestCase):
         self.assertEqual(colour_at(picture, 190, 211), "#d02010")  # the south-east rectangle: columns 160..219, rows 196..225
         self.assertEqual(colour_at(picture, 120, 120), "#ffffff")
 
+    def test_maps_in_degrees_show_the_same_place(self):
+        # 3600000,4800000,3600256,4800256 by ST_Transform of PostGIS 3.7.0. OWSLib is given the box east first and puts
+        # north first by itself where version 1.3.0 wants that.
+        box = (32.33935022830277, 39.5447121794509, 32.34164991543012, 39.54648550985632)
+        old = WebMapService(CONFIGURED + "/wms", version="1.1.1")
+        for wms, crs in ((self.wms, "EPSG:4326"), (self.wms, "CRS:84"), (old, "EPSG:4326")):
+            with self.subTest(version=wms.identification.version, crs=crs):
+                picture = read_png(wms.getmap(layers=["compass"], styles=[""], srs=crs, bbox=box, size=(256, 256),
+                                              format="image/png").read())
+                self.assertEqual(colour_at(picture, 60, 36), "#d02010")
+                self.assertEqual(colour_at(picture, 190, 211), "#d02010")
+                self.assertEqual(colour_at(picture, 120, 120), "#ffffff")
+                self.assertEqual(colour_at(picture, 60, 219), "#ffffff")  # red if the map were upside down
+
     def test_error_text_is_readable(self):
         with self.assertRaises(ServiceException) as caught:
             self.wms.getmap(layers=["nosuch"], styles=[""], srs="EPSG:3857", bbox=(3600000, 4800000, 3600256, 4800256),
@@ -156,7 +170,7 @@ class ConfiguredServer(unittest.TestCase):
                     other = self.wms.contents[name]
                     self.assertEqual(layer.title, other.title)
                     self.assertEqual(list(layer.styles), list(other.styles))
-                    self.assertEqual(layer.crsOptions, other.crsOptions)
+                    self.assertCountEqual(layer.crsOptions, ["EPSG:3857", "EPSG:4326"])  # CRS:84 came with 1.3.0
                     self.assertEqual(layer.boundingBox, other.boundingBox)
                     self.assertEqual(layer.boundingBoxWGS84, other.boundingBoxWGS84)
 

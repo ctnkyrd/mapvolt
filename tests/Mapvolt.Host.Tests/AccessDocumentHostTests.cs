@@ -70,11 +70,14 @@ public sealed partial class AccessDocumentHostTests
             )
         );
 
-    private static async Task<Snapshot> CompiledAsync(string document)
+    private static async Task<Snapshot> CompiledAsync(
+        string document,
+        Func<LayerDefinition, Task<LayerFacts>>? answer = null
+    )
     {
         var parsed = ConfigurationDocument.Parse(document);
         Assert.True(parsed.IsValid, "The document is refused:\n" + string.Join("\n", parsed.Errors));
-        await using var rig = await LoadRig.StartAsync(document, answer: Polygons);
+        await using var rig = await LoadRig.StartAsync(document, answer: answer ?? Polygons);
         return rig.State.Current ?? throw new InvalidOperationException("The loader activated nothing.");
     }
 
@@ -244,6 +247,61 @@ public sealed partial class AccessDocumentHostTests
         Assert.Contains("LayerNotDefined", hidden.Body, StringComparison.Ordinal);
         Assert.Equal((unknown.Status, unknown.Body.Replace("nope", "parcels")), (feature.Status, feature.Body));
         Assert.Equal(400, feature.Status);
+    }
+
+    /// <summary>
+    /// The layer permits lies far from the others. In every system the box around all layers is that of the layers a
+    /// client sees, and a map of permits is refused like one of a layer that does not exist.
+    /// </summary>
+    [Theory]
+    [InlineData("1.3.0", "CRS", new[] { "EPSG:3857", "EPSG:4326", "CRS:84" })]
+    [InlineData("1.1.1", "SRS", new[] { "EPSG:3857", "EPSG:4326" })]
+    public async Task A_restricted_layer_shows_in_no_coordinate_system(string version, string name, string[] systems)
+    {
+        var far = new Box(-9000000, -4000000, -8000000, -3000000);
+        var compiled = await CompiledAsync(CityMaps, async layer =>
+            layer.Name == "permits" ? await Polygons(layer) with { Extent = far } : await Polygons(layer)
+        );
+        await using var host = await StartAsync();
+        host.Activate(compiled);
+        var surveyors = Basic(host.SurveyorsKey);
+
+        var seen = await Boxes(surveyors);
+        var all = await Boxes(Bearer(host.PlanningKey));
+
+        Assert.Equal(systems, seen[0].Keys);
+        Assert.Equal(seen[1], seen[0]); // the root and roads
+        Assert.All(systems, system => Assert.NotEqual(all[1][system], all[0][system]));
+        foreach (var system in systems)
+        {
+            var map =
+                $"/wms?SERVICE=WMS&VERSION={version}&REQUEST=GetMap&LAYERS=permits&STYLES=&{name}={system}"
+                + "&BBOX=30,30,31,31&WIDTH=64&HEIGHT=64&FORMAT=image/png";
+            var hidden = await host.GetAsync(map, surveyors);
+            var missing = await host.GetAsync(map.Replace("permits", "nope"), surveyors);
+
+            Assert.Contains("LayerNotDefined", hidden.Body, StringComparison.Ordinal);
+            Assert.Equal((missing.Status, missing.Body.Replace("nope", "permits")), (hidden.Status, hidden.Body));
+        }
+
+        // Of each layer in the order of the document, the root first.
+        async Task<Dictionary<string, string>[]> Boxes(string key)
+        {
+            var answer = await host.GetAsync($"/wms?SERVICE=WMS&VERSION={version}&REQUEST=GetCapabilities", key);
+            return
+            [
+                .. XDocument
+                    .Parse(answer.Body)
+                    .Descendants()
+                    .Where(e => e.Name.LocalName == "Layer")
+                    .Select(layer =>
+                        layer
+                            .Elements()
+                            .Where(e => e.Name.LocalName == "BoundingBox")
+                            .ToDictionary(b => b.Attribute(name)!.Value, b => string.Join(' ', b.Attributes().Skip(1)))
+                    ),
+            ];
+        }
     }
 
     /// <summary>The key file names the client planning. The layer for Planning is not its layer.</summary>

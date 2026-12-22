@@ -91,6 +91,26 @@ public sealed class ErrorTests
         }
     }
 
+    /// <summary>The name came with 1.3.0 (OGC 06-042, annex B). What 1.1.1 refuses, its text must not offer either.</summary>
+    [Theory]
+    [InlineData(Samples.Map111, "SRS=CRS:84", "InvalidSRS", "Use one of: EPSG:3857, EPSG:4326.")]
+    [InlineData(Samples.Map111, "SRS=EPSG:5254", "InvalidSRS", "Use one of: EPSG:3857, EPSG:4326.")]
+    [InlineData(Samples.Map130, "CRS=EPSG:5254", "InvalidCRS", "Use one of: EPSG:3857, EPSG:4326, CRS:84.")]
+    public async Task CRS_84_is_neither_accepted_nor_named_in_1_1_1(string query, string asked, string code, string end)
+    {
+        await using var server = TestServer.Start();
+        Crs[] published = [FakeProjection.Mercator, FakeProjection.Wgs84, FakeProjection.Crs84];
+        server.Snapshots.Current = Samples.WithCrs(Samples.Snapshot(), published);
+
+        var (actual, text) = await server.GetErrorAsync(
+            query.Replace($"{asked[..3]}=EPSG:3857", asked, StringComparison.Ordinal)
+        );
+
+        Assert.Equal(code, actual);
+        Assert.EndsWith(end, text, StringComparison.Ordinal);
+        Assert.Null(server.Renderer.Last);
+    }
+
     [Fact]
     public async Task More_than_50_layers_or_a_very_long_box_are_refused_before_they_are_read()
     {

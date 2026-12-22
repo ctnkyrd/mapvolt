@@ -137,15 +137,40 @@ public sealed class Criterion05_CapabilitiesTests(TestDatabase database, Criteri
         );
     }
 
-    /// <summary>The MVP draws EPSG:3857 only, so nothing else may be announced. CRS is inherited from outer layers.</summary>
+    /// <summary>EPSG:3857 comes first, because clients take the first one. CRS is inherited from outer layers.</summary>
     [Fact]
-    public async Task Only_EPSG_3857_is_announced()
+    public async Task Three_systems_are_announced_and_each_has_one_box()
     {
-        var layer = Named(await ReadAsync())["compass"];
+        string[] systems = ["EPSG:3857", "EPSG:4326", "CRS:84"];
 
-        var announced = layer.AncestorsAndSelf(W + "Layer").Elements(W + "CRS").Select(crs => crs.Value).Distinct();
+        Assert.All(Named(await ReadAsync()).Values, layer =>
+        {
+            var announced = layer.AncestorsAndSelf(W + "Layer").Elements(W + "CRS").Select(crs => crs.Value);
+            Assert.Equal(systems, announced.Distinct());
+            Assert.Equal(systems, layer.Elements(W + "BoundingBox").Select(box => (string?)box.Attribute("CRS")));
+        });
+    }
 
-        Assert.Equal(["EPSG:3857"], announced);
+    /// <summary>
+    /// OGC 06-042, 6.7.4: EPSG:4326 is north first, CRS:84 is east first. The corners are from ST_Transform of PostGIS
+    /// 3.7.0. The box of the second table is an estimate, see the test below.
+    /// </summary>
+    [Fact]
+    public async Task The_boxes_in_degrees_have_the_axis_order_of_their_system()
+    {
+        var layers = Named(await ReadAsync());
+
+        foreach (
+            var (name, west, south, east, north, outside) in new[]
+            {
+                ("compass", 32.33935022830277, 39.5447121794509, 32.34164991543012, 39.54648550985632, 1e-5),
+                ("degrees", 32.339709554416, 39.544919993952, 32.341326521928, 39.546374678034, 42 / 85_000.0),
+            }
+        )
+        {
+            AssertBox(Box(layers[name], "EPSG:4326"), [south, west, north, east], outside, rounding: 1e-6);
+            AssertBox(Box(layers[name], "CRS:84"), [west, south, east, north], outside, rounding: 1e-6);
+        }
     }
 
     /// <summary>The box of the document, and the same box in degrees by the formula of the sphere.</summary>
@@ -317,9 +342,9 @@ public sealed class Criterion05_CapabilitiesTests(TestDatabase database, Criteri
             .Where(layer => layer.Element(W + "Name") is not null)
             .ToDictionary(layer => layer.Element(W + "Name")!.Value);
 
-    private static double[] Box(XElement layer)
+    private static double[] Box(XElement layer, string crs = "EPSG:3857")
     {
-        var box = Assert.Single(layer.Elements(W + "BoundingBox"), b => (string?)b.Attribute("CRS") == "EPSG:3857");
+        var box = Assert.Single(layer.Elements(W + "BoundingBox"), b => (string?)b.Attribute("CRS") == crs);
         return [.. new[] { "minx", "miny", "maxx", "maxy" }.Select(name => (double)box.Attribute(name)!)];
     }
 

@@ -184,31 +184,32 @@ public sealed class Criterion05_Capabilities111Tests(TestDatabase database, Crit
 
     /// <summary>SRS is inherited from outer layers. CRS:84 is not a name of 1.1.1.</summary>
     [Fact]
-    public async Task Only_EPSG_3857_is_announced_as_SRS()
+    public async Task EPSG_3857_and_EPSG_4326_are_announced_as_SRS_and_CRS_84_is_not()
     {
+        string[] systems = ["EPSG:3857", "EPSG:4326"];
         var document = await ReadAsync();
 
         Assert.All(Named(document), layer =>
-            Assert.Equal(["EPSG:3857"], Outwards(layer).Elements("SRS").Select(srs => srs.Value).Distinct())
-        );
-        Assert.All(document.Descendants("BoundingBox"), box =>
-            Assert.Equal("EPSG:3857", (string?)box.Attribute("SRS"))
-        );
+        {
+            Assert.Equal(systems, Outwards(layer).Elements("SRS").Select(srs => srs.Value).Distinct());
+            Assert.Equal(systems, layer.Elements("BoundingBox").Select(box => (string?)box.Attribute("SRS")));
+        });
+        Assert.DoesNotContain("CRS:84", document.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>East is x, also in degrees. West is 32.34 and south 39.5 here, so a swap cannot go unnoticed.</summary>
     [Fact]
-    public async Task Both_boxes_are_east_first()
+    public async Task Every_box_is_east_first()
     {
         var layer = Named(await ReadAsync())[0];
+        double[] degrees = [Longitude(3600000), Latitude(4800000), Longitude(3600256), Latitude(4800256)];
 
-        var box = Assert.Single(layer.Elements("BoundingBox"));
-        AssertNear([3600000, 4800000, 3600256, 4800256], box, 1);
-        AssertNear(
-            [Longitude(3600000), Latitude(4800000), Longitude(3600256), Latitude(4800256)],
-            Outwards(layer).Elements("LatLonBoundingBox").First(),
-            1e-4
-        );
+        AssertNear([3600000, 4800000, 3600256, 4800256], BoxOf("EPSG:3857"), 1);
+        AssertNear(degrees, BoxOf("EPSG:4326"), 1e-5); // OGC 01-068r3, 6.5.5.1
+        AssertNear(degrees, Outwards(layer).Elements("LatLonBoundingBox").First(), 1e-4);
+
+        XElement BoxOf(string srs) =>
+            Assert.Single(layer.Elements("BoundingBox"), box => (string?)box.Attribute("SRS") == srs);
     }
 
     /// <summary>

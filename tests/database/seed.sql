@@ -60,6 +60,16 @@ insert into mapvolt_acceptance.compass_degrees values
         32.340787532757 39.545127807831,
         32.340787532757 39.544919993952))');
 
+-- Rectangles many degrees wide, for maps in degrees. The third one lies beyond the end of EPSG:3857 at 85.05 degrees.
+create table mapvolt_acceptance.wide_degrees (id int primary key, geom geometry(Polygon, 4326));
+insert into mapvolt_acceptance.wide_degrees values
+    (1, ST_MakeEnvelope(24, 40, 28, 44, 4326)),
+    (2, ST_MakeEnvelope(40, 32, 48, 34, 4326)),
+    (3, ST_MakeEnvelope(100, 86, 110, 89, 4326));
+create table mapvolt_acceptance.wide_metres (id int primary key, geom geometry(Polygon, 3857));
+insert into mapvolt_acceptance.wide_metres
+select id, ST_Transform(geom, 3857) from mapvolt_acceptance.wide_degrees where id < 3;
+
 -- Squares of 16 pixels on a grid of 32: square n has its left edge at 8 + 32 * (n % 8) and its
 -- top edge at 8 + 32 * (n / 8).
 create table mapvolt_acceptance.swatches (

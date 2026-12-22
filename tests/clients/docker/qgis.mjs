@@ -61,6 +61,13 @@ try {
     check("the map has the size 256 x 256", p.width === 256 && p.height === 256);
     check("the north-west square and the south-east rectangle are red (#d02010)", at(60, 36) === "#d02010" && at(190, 211) === "#d02010", `${at(60, 36)} ${at(190, 211)}`);
     check("the place between them is white, and so are the two places that mirror them (north is up)", at(120, 120) === "#ffffff" && at(60, 219) === "#ffffff" && at(190, 36) === "#ffffff", `${at(120, 120)} ${at(60, 219)} ${at(190, 36)}`);
+    // QGIS gives a degree the same length on both axes. So in 256 x 256 pixels a row lies cos(39.5456) = 0.7711 times as
+    // far from the middle as above: 36 becomes 128 - 92 x 0.7711 = 57, 211 becomes 192, and 219 becomes 198.
+    for (const [name, layer] of Object.entries(result.degrees)) {
+      const q = decodePng(readFileSync(path.join(work, `${name.replace(":", "")}.png`)));
+      const colours = [[60, 57], [190, 192], [120, 120], [60, 198], [190, 57]].map(([x, y]) => hex(pixel(q, x, y)));
+      check(`${name}: QGIS draws the two shapes in their place, north up`, layer.valid && colours.join() === "#d02010,#d02010,#ffffff,#ffffff,#ffffff", `${colours} ${JSON.stringify(layer)}`);
+    }
     check("QGIS reported no error while it drew", (result.draw_errors ?? []).length === 0, JSON.stringify(result.draw_errors));
 
     check("an unknown layer makes an invalid layer in QGIS, which checks the names itself", result.wrong_valid === false, JSON.stringify(result));
