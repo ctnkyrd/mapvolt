@@ -11,13 +11,15 @@ namespace Mapvolt.Host;
 /// <param name="KeyClient">The client of <c>key new</c>.</param>
 /// <param name="Init">What <c>init</c> is asked to do.</param>
 /// <param name="DataDirectory">The directory of revisions, as it was given.</param>
+/// <param name="IsDataDirectoryGiven">The option named the directory, so a command that is printed names it too.</param>
 internal sealed partial record CommandLine(
     CommandKind Command,
     string? ConfigFile,
     string Listen,
     string? KeyClient = null,
     InitOptions? Init = null,
-    string DataDirectory = CommandLine.DefaultDataDirectory
+    string DataDirectory = CommandLine.DefaultDataDirectory,
+    bool IsDataDirectoryGiven = false
 )
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
@@ -97,6 +99,12 @@ internal sealed partial record CommandLine(
                     const string Data = "--data-dir /var/lib/mapvolt";
                     data = NonEmpty(ValueOnce(args, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
                     break;
+                case "status" when !commandSeen && inline is null:
+                    var ofServe =
+                        config is not null ? "--config"
+                        : listen is not null ? "--listen"
+                        : null;
+                    return ServerCommandOf(name, args[(i + 1)..], ofServe, data, environment);
                 case "key" when !commandSeen && inline is null:
                     return new CommandLine(CommandKind.KeyNew, null, DefaultListen, KeyClientOf(args[(i + 1)..]));
                 case "serve" or "health" when !commandSeen && inline is null:
@@ -114,6 +122,62 @@ internal sealed partial record CommandLine(
         CheckListen(listen, isFromOption);
         data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
         return new CommandLine(kind, config, listen, DataDirectory: data);
+    }
+
+    /// <summary>A command for a running server. It takes the data directory. The variables of <c>serve</c> do not concern it.</summary>
+    /// <param name="foreign">An option of serve that stood before the word.</param>
+    private static CommandLine ServerCommandOf(
+        string word,
+        string[] rest,
+        string? foreign,
+        string? data,
+        Func<string, string?> environment
+    )
+    {
+        if (rest.Any(a => a is "--help" or "-h" or "-?"))
+        {
+            return new CommandLine(CommandKind.Help, null, DefaultListen);
+        }
+        if (foreign is not null)
+        {
+            throw NotOfServerCommand(word, foreign);
+        }
+
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var (name, inline) = Split(rest[i]);
+            switch (name)
+            {
+                case "--data-dir":
+                    const string Data = "--data-dir /var/lib/mapvolt";
+                    data = NonEmpty(ValueOnce(rest, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
+                    break;
+                case "--config" or "--listen":
+                    throw NotOfServerCommand(word, name);
+                default:
+                    throw new ArgumentException($"{word} takes --data-dir only.");
+            }
+        }
+
+        var given = data is not null;
+        data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
+        return new CommandLine(
+            CommandKind.Status,
+            null,
+            DefaultListen,
+            DataDirectory: data,
+            IsDataDirectoryGiven: given
+        );
+    }
+
+    private static ArgumentException NotOfServerCommand(string word, string option)
+    {
+        var takes = $"{word} takes --data-dir only.";
+        return new ArgumentException(
+            option == "--config"
+                ? $"--config is an option of serve. {takes} A server started with --config takes no commands."
+                : $"--listen is an option of serve and health. {takes}"
+        );
     }
 
     /// <summary>An option is named only if it has the form of a name of an option.</summary>
@@ -357,4 +421,5 @@ internal enum CommandKind
     Version,
     KeyNew,
     Init,
+    Status,
 }
