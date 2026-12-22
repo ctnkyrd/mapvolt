@@ -33,6 +33,9 @@ internal sealed class InitRig : IDisposable
 
     public ManualClock Clock { get; } = new();
 
+    /// <summary>Makes the standard output of each run.</summary>
+    public Func<MemoryStream> StandardOutput { get; set; } = () => new MemoryStream();
+
     /// <summary>What the last survey was asked for. Null: there was none.</summary>
     public SurveyOptions? Asked { get; private set; }
 
@@ -62,7 +65,7 @@ internal sealed class InitRig : IDisposable
     {
         // Variables of serve do not concern init, so a wrong address in one of them does no harm.
         var line = CommandLine.Parse(["init", "--source", Reference, .. args], _ => "no address");
-        using var draft = new MemoryStream();
+        using var draft = StandardOutput();
         _error = new LockedWriter();
         Asked = null;
 

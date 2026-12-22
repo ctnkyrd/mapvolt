@@ -73,6 +73,44 @@ public sealed class InitOutputTests : IDisposable
         Assert.Equal(new SurveyOptions(), _rig.Asked); // all schemas, with the limits of the survey
     }
 
+    /// <summary>Takes so many bytes and then fails, as a full disk behind a shell does.</summary>
+    private sealed class FullDisk(int bytes, Exception error) : MemoryStream
+    {
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            var most = Math.Min(count, bytes - (int)Length);
+            base.Write(buffer, offset, most);
+            _ = most == count ? 0 : throw error;
+        }
+
+        public override void Flush() => throw error;
+    }
+
+    /// <summary>Another tool may take a part of a draft for the whole, so nothing here may sound like success.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(500)]
+    [InlineData(int.MaxValue)] // only the flush fails
+    public async Task A_draft_that_does_not_arrive_is_no_success(int bytes)
+    {
+        const string Failed =
+            "mapvolt: The draft could not be written to standard output, so it is missing or incomplete. Do not use what "
+            + "arrived. Free space or check the program that reads the output, or write a new file with --output <file>.";
+        var survey = Of(Layer("s", "a"), LeftOut(TimedOut, "s", "b"));
+        // .NET gives the second one when a file may not grow any more.
+        foreach (var error in new Exception[] { new IOException("full"), new ArgumentOutOfRangeException() })
+        {
+            _rig.StandardOutput = () => new FullDisk(bytes, error);
+
+            var run = await _rig.RunAsync(survey);
+
+            Assert.Equal([$"mapvolt: {Found(2)}", Failed], run.Lines);
+            Assert.Equal((1, Math.Min(bytes, DraftOf(survey).Length)), (run.Code, run.Draft.Length));
+            var file = Path.Combine(_rig.Folder, error.GetType().Name);
+            Assert.Equal(0, (await _rig.RunAsync(survey, "--output", file)).Code); // it does not touch standard output
+        }
+    }
+
     [Fact]
     public async Task With_a_file_nothing_goes_to_standard_output()
     {

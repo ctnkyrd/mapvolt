@@ -192,18 +192,29 @@ public sealed class InitErrorTests : IDisposable
         Assert.StartsWith("The driver says: a", run.Lines[1], StringComparison.Ordinal);
     }
 
-    /// <summary>Its message alone can say nothing, for example when a file of a certificate holds none.</summary>
+    /// <summary>Its message can hold any setting, for example the path of a certificate, so only its type is told.</summary>
     [Fact]
     public async Task An_error_that_is_not_of_the_driver_shows_its_type()
     {
-        var error = new CryptographicException("hidden_reader: no certificate in 10.20.30.40");
+        const string Type =
+            "The error is of the type {type}. Its message is not shown. Check the settings in {reference}, for example "
+            + "the certificate files.";
+        Exception[] errors =
+        [
+            new CryptographicException("no key"),
+            new IOException("no key"),
+            new NotSupportedException(),
+        ];
+        foreach (var error in errors)
+        {
+            var type = "\n" + Type.Replace("{type}", error.GetType().Name, StringComparison.Ordinal);
+            await StopsAsync(ConnectionFailed, "The connection of {reference} failed." + type, error);
+        }
 
-        var run = await _rig.RunAsync(_ => throw new SurveyException(ConnectionFailed, inner: error));
-
-        Assert.Equal((1, 2), (run.Code, run.Lines.Length));
-        Assert.StartsWith("The driver says: ", run.Lines[1], StringComparison.Ordinal);
-        Assert.Contains(nameof(CryptographicException), run.Lines[1], StringComparison.Ordinal);
-        Assert.DoesNotContain("10.20.30.40", run.Lines[1], StringComparison.Ordinal);
+        // An error of the driver stays one, whatever caused it.
+        var known = new NpgsqlException("Exception while connecting", errors[0]);
+        const string Says = "\nThe driver says: Exception while connecting";
+        await StopsAsync(ConnectionFailed, "The connection of {reference} failed." + Says, known);
     }
 
     [Theory]
