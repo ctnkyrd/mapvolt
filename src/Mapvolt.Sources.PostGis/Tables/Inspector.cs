@@ -522,9 +522,10 @@ internal sealed class Inspector(IProjection projection, PostGisLimits limits)
 
         if (layer.Services.HasFlag(LayerServices.Wfs))
         {
+            // PostgreSQL gives a primary key to tables only, not to views or foreign tables.
+            var orCreate = table.Kind is TableKind.Table or TableKind.Partitioned ? ", or create a primary key" : "";
             warnings.Add(
-                $"{InspectionWarnings.NoKey}{table.QuotedName}: WFS does not offer this layer. Name one with key, or "
-                    + "create a primary key."
+                $"{InspectionWarnings.NoKey}{table.QuotedName}: WFS does not offer this layer. Name one with key{orCreate}."
             );
         }
 

@@ -179,12 +179,8 @@ internal sealed record DraftWords(
         if (facts.Key.IsEmpty)
         {
             yield return "No key: maps work, WFS does not offer this layer.";
-            yield return "For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL.";
-            if (table.KeyCandidates is { Length: > 0 and var count } columns)
-            {
-                var more = count <= 5 ? "Columns that may fit" : "Columns that may fit, the first 5";
-                yield return $"{(count == 1 ? "Column that may fit" : more)}: {Quoted(columns.Take(5))}.";
-            }
+            // No column is named: a column that is known to fit is the key already.
+            yield return "For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL. init did not check any column for this.";
         }
 
         if (table.SridFromRows is { } srid)
