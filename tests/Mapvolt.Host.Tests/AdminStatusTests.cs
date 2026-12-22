@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Mapvolt.Config.Tests;
 using Mapvolt.Engine;
@@ -147,6 +148,89 @@ public sealed class AdminStatusTests : IClassFixture<WfsDatabase>, IDisposable
             await _rig.AnswerAsync("status"),
             StringComparison.Ordinal
         );
+    }
+
+    /// <summary>
+    /// A database that refuses a statement or a connection does answer, so nobody should look for it in the network. Here a
+    /// row breaks the view of one layer, and the database of the other source does not exist.
+    /// </summary>
+    [Fact]
+    public async Task A_source_that_answers_with_errors_is_not_called_silent()
+    {
+        const string Notes = WfsDatabase.Schema + ".status_notes";
+        const string View = WfsDatabase.Schema + ".status_readings";
+        await WfsDatabase.RunAsync(
+            $"""
+            CREATE TABLE {Notes} (id integer PRIMARY KEY, note text, geom geometry(Point, 3857));
+            INSERT INTO {Notes} VALUES (1, '1', 'SRID=3857;POINT(5 5)');
+            CREATE VIEW {View} AS SELECT id, geom FROM {Notes} WHERE note::integer > 0;
+            """
+        );
+        using var proxy = new StallingProxy(TestDatabase.ConnectionString());
+        _rig.Folder.WriteRevision(
+            1,
+            null,
+            $$"""
+            version: 1
+            limits: { deadline: 2s }
+            sources:
+              city: { type: postgis, connection: "env:ADMIN_TESTS_CITY" }
+              lost: { type: postgis, connection: "env:ADMIN_TESTS_LOST" }
+            layers:
+              readings: { source: city, table: {{View}}, key: id }
+              wells: { source: lost, table: t.wells }
+            """
+        );
+        _rig.Folder.Write("active", "1\n");
+        await using var host = await _rig.ServeAsync(
+            new Dictionary<string, string>
+            {
+                ["ADMIN_TESTS_CITY"] = proxy.ConnectionString,
+                ["ADMIN_TESTS_LOST"] = TestDatabase.ConnectionString() + ";Database=mapvolt_no_such_database",
+            }
+        );
+        const string OnlyErrors = "has answered only with errors since [0-9]{2}:[0-9]{2}:[0-9]{2} UTC\\.";
+        await SaysAsync("answers", OnlyErrors);
+
+        await WfsDatabase.RunAsync($"UPDATE {Notes} SET note = 'no number'");
+        Assert.Equal(503, await MapAsync());
+        await SaysAsync(OnlyErrors, OnlyErrors);
+        var first = await SourceAsync();
+        Assert.Equal(503, await MapAsync());
+        Assert.Equal(first, await SourceAsync()); // the time of the first error
+
+        proxy.Freeze();
+        Assert.Equal(503, await MapAsync());
+        await SaysAsync("(did not answer a request|does not answer since) .*", OnlyErrors);
+
+        await WfsDatabase.RunAsync($"UPDATE {Notes} SET note = '1'");
+        proxy.Thaw();
+        for (var watch = Stopwatch.StartNew(); await MapAsync() != 200; )
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), await _rig.AnswerAsync("status"));
+        }
+        await SaysAsync("answers", OnlyErrors);
+        Assert.NotEqual(first.State, (await SourceAsync()).State);
+
+        async Task<int> MapAsync() =>
+            (
+                await StartTexts.GetAsync(
+                    host.Client,
+                    "/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=readings&STYLES=&CRS=EPSG:3857&BBOX=0,0,10,10"
+                        + "&WIDTH=64&HEIGHT=64&FORMAT=image/png"
+                )
+            ).Status;
+
+        async Task SaysAsync(string city, string lost) =>
+            Assert.Matches($"\n  city  {city}\n  lost  {lost}\n", await _rig.AnswerAsync("status"));
+
+        async Task<(string? State, string? Since)> SourceAsync()
+        {
+            using var http = _rig.Http();
+            using var json = JsonDocument.Parse(await http.GetStringAsync("/v1/status", Ct));
+            var source = json.RootElement.GetProperty("sources")[0];
+            return (source.GetProperty("state").GetString(), source.GetProperty("since").GetString());
+        }
     }
 
     /// <summary>The socket is open before the first look at a database, which here takes the connection and says nothing.</summary>
