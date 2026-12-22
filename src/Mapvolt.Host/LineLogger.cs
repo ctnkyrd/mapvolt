@@ -103,7 +103,8 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         return text.ToString();
     }
 
-    private string Message(Exception error) =>
+    /// <summary>What may be shown of the message of this error, without its type and without its causes.</summary>
+    internal string Message(Exception error) =>
         error switch
         {
             // Data exception, broken constraint, error raised by a function: these classes often quote a value.
@@ -180,7 +181,7 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
     private static bool IsOurs(string category) => category == ListeningCategory;
 
     // The loopback addresses are no secret. Every other address that a driver names stays masked.
-    internal static string MaskAddresses(string text) =>
+    private static string MaskAddresses(string text) =>
         Address()
             .Replace(text, match =>
                 match.Value is "127.0.0.1" or "[::1]" or "::1"

@@ -5,6 +5,7 @@ using Mapvolt.Config;
 using Mapvolt.Core;
 using Mapvolt.Projection;
 using Mapvolt.Sources.PostGis;
+using Npgsql;
 
 namespace Mapvolt.Host;
 
@@ -243,7 +244,7 @@ internal static class InitCommand
             : [message];
     }
 
-    /// <summary>Only the driver is quoted, and without the values of the connection and the addresses it adds.</summary>
+    /// <summary>Only the driver is quoted, by the rules of the log for a message that others wrote.</summary>
     private static string Cause(Exception cause, string reference, string? connection)
     {
         if (cause is not DbException)
@@ -251,9 +252,14 @@ internal static class InitCommand
             return $"The error is of the type {cause.GetType().Name}. Its message is not shown. Check the settings in {reference}, for example the certificate files.";
         }
 
-        var secrets = new Secrets(connection is null ? [] : [connection]);
-        var said = LineLoggerProvider.MaskAddresses(secrets.Clean(KeyMask.Of(cause.Message)));
-        return $"The driver says: {said}";
+        // A function that runs at the login can raise this code with any text, so the message stays out.
+        if (cause is PostgresException { SqlState: PostgresErrorCodes.InvalidParameterValue })
+        {
+            return $"PostgreSQL reported error 22023. Often a setting of the connection is wrong: check Options and Timezone in {reference}. The PostgreSQL log has the message.";
+        }
+
+        using var log = new LineLoggerProvider(new Secrets(connection is null ? [] : [connection]), TextWriter.Null);
+        return $"The driver says: {log.Message(cause)}";
     }
 
     /// <summary>The lines after the first have no prefix, so that the SQL can be pasted.</summary>
