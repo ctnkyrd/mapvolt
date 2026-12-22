@@ -143,11 +143,16 @@ public static class MapvoltHost
 
         // Before every other hosted service: a start that it refuses has opened nothing, and commands are answered while
         // the first configuration is compiled. With --config there is no directory and no socket.
-        if (choice.DataDirectory is not null)
+        if (choice.DataDirectory is { } data)
         {
+            builder.Services.AddSingleton(services => new AdminAnswers(
+                data,
+                () => services.GetRequiredService<LiveConfigurations>().Active,
+                secrets
+            ));
             builder.Services.AddHostedService(services => new AdminServer(
                 choice,
-                new AdminAnswers(() => services.GetRequiredService<LiveConfigurations>().Active),
+                services.GetRequiredService<AdminAnswers>(),
                 services.GetRequiredService<ILogger<AdminServer>>()
             ));
         }

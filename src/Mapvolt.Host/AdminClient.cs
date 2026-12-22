@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using Mapvolt.Config;
 
@@ -12,6 +13,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
 {
     private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HistoryTime = TimeSpan.FromSeconds(60); // every revision is read for it
 
     private const string Ended =
         "The connection to the server ended, or it took too long to answer. This command changes nothing. Try again.";
@@ -22,16 +24,23 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
     /// <summary>Ends the command with exit code 1 and this message.</summary>
     private sealed class Refusal(string message) : Exception(message);
 
-    public async Task<int> RunAsync()
+    /// <param name="document">Where <c>show</c> writes the bytes. Null: to a terminal.</param>
+    public async Task<int> RunAsync(Stream? document = null)
     {
         try
         {
-            var (code, body) = await AskAsync("/v1/status").ConfigureAwait(false);
-            if (code != 200)
+            switch (line.Command)
             {
-                throw Defect();
+                case CommandKind.Show:
+                    await ShowAsync(document).ConfigureAwait(false);
+                    break;
+                case CommandKind.History:
+                    await PrintAsync("/v1/revisions", HistoryTime, AdminText.History).ConfigureAwait(false);
+                    break;
+                default:
+                    await PrintAsync("/v1/status", AnswerTime, AdminText.Status).ConfigureAwait(false);
+                    break;
             }
-            await output.WriteAsync(Read(body, root => AdminText.Status(root, _program))).ConfigureAwait(false);
             return 0;
         }
         catch (Refusal refusal)
@@ -41,7 +50,70 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
     }
 
-    private async Task<(int Code, byte[] Body)> AskAsync(string path)
+    private async Task PrintAsync(string path, TimeSpan time, Func<JsonElement, ProgramName, string> text)
+    {
+        var (code, body) = await AskAsync(path, time).ConfigureAwait(false);
+        var printed = code switch
+        {
+            200 => Read(body, root => text(root, _program)),
+            409 => throw new Refusal(
+                $"The revisions cannot be listed: {Read(body, root => AdminText.Text(root, "error"))}."
+            ),
+            _ => throw Failed(code),
+        };
+        await output.WriteAsync(printed).ConfigureAwait(false);
+    }
+
+    private async Task ShowAsync(Stream? document)
+    {
+        var (code, body) = await AskAsync($"/v1/revisions/{line.Revision?.ToString() ?? "active"}", AnswerTime)
+            .ConfigureAwait(false);
+        switch (code)
+        {
+            case 200:
+                await WriteAsync(body, document).ConfigureAwait(false);
+                break;
+            case 404 when line.Revision is null:
+                throw new Refusal(
+                    $"No revision is active, so there is nothing to show. {_program.Of("history")} lists the stored ones."
+                );
+            case 404:
+                throw new Refusal($"There is no revision {line.Revision}. List them with {_program.Of("history")}.");
+            case 409:
+                throw new Refusal(Read(body, root => AdminText.NotShown(root, _program)));
+            default:
+                throw Failed(code);
+        }
+    }
+
+    /// <summary>Into a file or a pipe the bytes of the document, so that it has the same hash there.</summary>
+    private async Task WriteAsync(byte[] body, Stream? document)
+    {
+        if (document is null)
+        {
+            var lines = Encoding.UTF8.GetString(body).Split('\n').Select(l => Draft.Visible(l.TrimEnd('\r')));
+            await output.WriteAsync(string.Join('\n', lines)).ConfigureAwait(false);
+            return;
+        }
+        try
+        {
+            await document.WriteAsync(body).ConfigureAwait(false);
+            await document.FlushAsync().ConfigureAwait(false);
+        }
+        catch (Exception) // .NET does not report every failed write with an IOException
+        {
+            throw new Refusal(
+                "The document could not be written to standard output, so what arrived is incomplete. Do not use it."
+            );
+        }
+    }
+
+    private Refusal Failed(int code) =>
+        code == 503
+            ? new Refusal("Another command is running on this server. Try again in a moment. Nothing was changed.")
+            : Defect();
+
+    private async Task<(int Code, byte[] Body)> AskAsync(string path, TimeSpan time)
     {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await ConnectAsync(socket).ConfigureAwait(false);
@@ -56,7 +128,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         try
         {
-            using var limit = new CancellationTokenSource(AnswerTime);
+            using var limit = new CancellationTokenSource(time);
             using var answer = await client
                 .GetAsync(new Uri("http://mapvolt" + path), HttpCompletionOption.ResponseHeadersRead, limit.Token)
                 .ConfigureAwait(false);
