@@ -102,7 +102,7 @@ public sealed partial class LogFilterTests
     /// with 64 (section 1.4 of the specification); a document that cannot be read with 1.
     /// </summary>
     [Theory]
-    [InlineData(1, "serve", "--config", "/nonexistent-mapvolt/{key}.yaml")]
+    [InlineData(1, "serve", "--data-dir", "/nonexistent-mapvolt/data", "--config", "/nonexistent-mapvolt/{key}.yaml")]
     [InlineData(64, "{key}")]
     [InlineData(64, "--{key}")]
     [InlineData(64, "--listen", "{key}")]

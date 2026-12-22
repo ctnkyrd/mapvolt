@@ -154,9 +154,9 @@ public sealed class EnvironmentCannotOpenHolesTests
     [Fact]
     public async Task The_framework_reads_no_settings_from_files_or_variables()
     {
-        await using var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0"]);
+        await using var host = await RunningHost.StartAsync();
 
-        var settings = (IConfigurationRoot)app.Services.GetRequiredService<IConfiguration>();
+        var settings = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
 
         Assert.NotEmpty(settings.Providers);
         Assert.All(settings.Providers, provider => Assert.IsType<MemoryConfigurationProvider>(provider));

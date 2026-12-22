@@ -16,18 +16,34 @@ internal sealed partial class HostProcess : IAsyncDisposable
 
     private readonly Process _process;
     private readonly StringBuilder _output = new();
+    private readonly StringBuilder _error = new();
     private readonly string _folder;
 
     private readonly TaskCompletionSource<int> _port = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private HostProcess(Process process, string folder, string file)
+    /// <param name="args">What follows <c>serve</c>, besides the address.</param>
+    private HostProcess(string[] args, IReadOnlyDictionary<string, string>? environment, string folder)
     {
-        File = file;
-        _process = process;
         _folder = folder;
-        // One handler from before the start: no line is lost and every append holds the lock.
-        process.OutputDataReceived += Collect;
-        process.ErrorDataReceived += Collect;
+        var start = new ProcessStartInfo(
+            Path.Combine(AppContext.BaseDirectory, "mapvolt"),
+            ["serve", .. args, "--listen", "127.0.0.1:0"]
+        )
+        {
+            WorkingDirectory = folder,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment.Remove("MAPVOLT_CONFIG");
+        start.Environment.Remove("MAPVOLT_DATA_DIR");
+        foreach (var (name, value) in environment ?? new Dictionary<string, string>())
+        {
+            start.Environment[name] = value;
+        }
+        _process = new Process { StartInfo = start };
+        // From before the start: no line is lost and every append holds the lock.
+        _process.OutputDataReceived += (_, line) => Collect(line.Data, isError: false);
+        _process.ErrorDataReceived += (_, line) => Collect(line.Data, isError: true);
     }
 
     public HttpClient Client { get; private set; } = null!;
@@ -35,10 +51,13 @@ internal sealed partial class HostProcess : IAsyncDisposable
     public int Port { get; private set; }
 
     /// <summary>The document, as the command line names it.</summary>
-    public string File { get; }
+    public string File { get; private init; } = "";
 
     /// <summary>The number of the process, to look at it from outside.</summary>
     public int Id => _process.Id;
+
+    /// <summary>The exit code, once <see cref="StopAsync"/> has returned.</summary>
+    public int ExitCode => _process.ExitCode;
 
     /// <summary>Everything the program wrote so far, standard output and error together.</summary>
     public string Output
@@ -60,22 +79,42 @@ internal sealed partial class HostProcess : IAsyncDisposable
         string place = "mapvolt.yaml"
     )
     {
-        var folder = Directory.CreateTempSubdirectory("mapvolt-host-process-").FullName;
+        var folder = NewFolder();
         var file = Path.Combine(folder, place);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         await System.IO.File.WriteAllTextAsync(file, document);
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "mapvolt"))
-        {
-            ArgumentList = { "serve", "--config", file, "--listen", "127.0.0.1:0" },
-            WorkingDirectory = folder,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        foreach (var (name, value) in environment)
-        {
-            start.Environment[name] = value;
-        }
-        var host = new HostProcess(new Process { StartInfo = start }, folder, file);
+        string[] args = ["--config", file, "--data-dir", Path.Combine(folder, "data")];
+        return await StartAsync(new HostProcess(args, environment, folder) { File = file }, untilReady);
+    }
+
+    /// <summary>Starts the program with these arguments after <c>serve</c>, in a folder of its own.</summary>
+    public static Task<HostProcess> StartWithAsync(
+        string[] args,
+        IReadOnlyDictionary<string, string>? environment = null,
+        bool untilReady = true
+    ) => StartAsync(new HostProcess(args, environment, NewFolder()), untilReady);
+
+    /// <summary>
+    /// A start that must be refused. The program has to end by itself with exit code 1 before it opens a port. Returns
+    /// its error stream; nothing is on standard output.
+    /// </summary>
+    public static async Task<string> RefusedAsync(
+        string[] args,
+        IReadOnlyDictionary<string, string>? environment = null
+    )
+    {
+        await using var host = new HostProcess(args, environment, NewFolder());
+        var error = await Assert.ThrowsAsync<TimeoutException>(() => host.RunAsync(untilReady: false));
+        Assert.True(host._process.HasExited, error.Message);
+        await host._process.WaitForExitAsync(); // until both streams are read
+        Assert.Equal((1, host._error.ToString()), (host.ExitCode, host.Output));
+        return host.Output;
+    }
+
+    private static string NewFolder() => Directory.CreateTempSubdirectory("mapvolt-host-process-").FullName;
+
+    private static async Task<HostProcess> StartAsync(HostProcess host, bool untilReady)
+    {
         try
         {
             await host.RunAsync(untilReady);
@@ -161,29 +200,36 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return Output;
     }
 
+    /// <summary>Ends the program with SIGKILL, which it cannot see coming.</summary>
+    public async Task KillAsync()
+    {
+        _process.Kill(entireProcessTree: true);
+        await _process.WaitForExitAsync();
+    }
+
     public async ValueTask DisposeAsync()
     {
         Client?.Dispose();
         if (!_process.HasExited)
         {
-            _process.Kill(entireProcessTree: true);
-            await _process.WaitForExitAsync();
+            await KillAsync();
         }
         _process.Dispose();
         Directory.Delete(_folder, recursive: true);
     }
 
-    private void Collect(object _, DataReceivedEventArgs line)
+    private void Collect(string? line, bool isError)
     {
-        if (line.Data is null)
+        if (line is null)
         {
             return;
         }
         lock (_output)
         {
-            _output.Append(line.Data).Append('\n');
+            _output.Append(line).Append('\n');
+            _ = isError ? _error.Append(line).Append('\n') : null;
         }
-        if (Listening().Match(line.Data) is { Success: true } found)
+        if (Listening().Match(line) is { Success: true } found)
         {
             _port.TrySetResult(int.Parse(found.Groups[1].Value, CultureInfo.InvariantCulture));
         }
