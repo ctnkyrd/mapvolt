@@ -80,14 +80,15 @@ public sealed class ReaderDatabase : IAsyncLifetime
     public static PostGisSources Sources(
         GeometryEncoding transfer = GeometryEncoding.Twkb,
         PostGisLimits? limits = null,
-        string? connection = null
+        string? connection = null,
+        IProjection? projection = null
     )
     {
         var text = connection ?? TestDatabase.ConnectionString();
         return new PostGisSources(
             [new SourceDefinition("city", "env:CITY_DB", transfer, 1.1)],
             reference => reference == "env:CITY_DB" ? text : null,
-            new ClosedFormProjection(),
+            projection ?? new ClosedFormProjection(),
             limits ?? new PostGisLimits()
         );
     }
