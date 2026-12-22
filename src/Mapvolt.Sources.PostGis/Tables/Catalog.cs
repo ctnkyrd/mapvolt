@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text.Json;
+using System.Text.RegularExpressions;
 using Mapvolt.Core;
 using Npgsql;
 
@@ -12,7 +12,7 @@ internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<s
 /// Reads the catalogs of PostgreSQL. Names of the document travel only as parameters here. Each statement runs in a
 /// transaction of its own that begins READ ONLY, sent with it in one batch, so a function of a view cannot write.
 /// </summary>
-internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
+internal sealed partial class Catalog(NpgsqlConnection connection, CancellationToken ct)
 {
     /// <summary>The last statement failed and left its transaction open, so the next batch ends it first.</summary>
     private bool _aborted;
@@ -126,15 +126,29 @@ internal sealed class Catalog(NpgsqlConnection connection, CancellationToken ct)
         return found.ToImmutable();
     }
 
-    /// <summary>The planner's estimate. Good enough for views, foreign tables and tables that were never analysed.</summary>
-    public async Task<long> EstimateRowsAsync(TableInfo table)
+    /// <summary>
+    /// The planner's estimate, or -1 if its answer is not understood. Good enough for views, foreign tables and tables
+    /// that were never analysed.
+    /// </summary>
+    public async Task<long> EstimateRowsAsync(TableInfo table) =>
+        RowsOf(await ScalarAsync<string>(CatalogSql.EstimateRows(table)).ConfigureAwait(false));
+
+    /// <summary>The rows in the first line of a plan. Only its end counts: an extension can name the node as it likes.</summary>
+    internal static long RowsOf(string? line)
     {
-        var json = await ScalarAsync<string>(CatalogSql.EstimateRows(table)).ConfigureAwait(false);
-        using var plan = JsonDocument.Parse(json ?? "[]");
-        return plan.RootElement.GetArrayLength() > 0
-            ? (long)plan.RootElement[0].GetProperty("Plan").GetProperty("Plan Rows").GetDouble()
-            : -1;
+        var match = NodeEnd().Match(line ?? "");
+        if (!match.Success)
+        {
+            return -1;
+        }
+
+        // The planner counts in double, and a large join has more rows than a long can hold.
+        var rows = double.Parse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+        return rows >= long.MaxValue ? long.MaxValue : (long)rows;
     }
+
+    [GeneratedRegex(@"\(cost=[0-9.]+ rows=([0-9]+) width=[0-9]+\)\z", RegexOptions.CultureInvariant)]
+    private static partial Regex NodeEnd();
 
     /// <summary>
     /// False: the type of a column has no order, as json, xml and point have none. PostgreSQL answers for the order that a

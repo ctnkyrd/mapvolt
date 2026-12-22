@@ -144,7 +144,12 @@ internal static class CatalogSql
         return $"EXPLAIN SELECT {named}{postgis}.ST_AsBinary({Geometry(table)}) FROM {table.QuotedName}";
     }
 
-    public static string EstimateRows(TableInfo table) => $"EXPLAIN (FORMAT JSON) SELECT 1 FROM {table.QuotedName}";
+    /// <summary>
+    /// Plans a read of the table, which also checks the right to read. The LIMIT never cuts. It puts a node without a
+    /// name on the first line: the name of a table can hold a line end and false numbers.
+    /// </summary>
+    public static string EstimateRows(TableInfo table) =>
+        $"EXPLAIN SELECT 1 FROM {table.QuotedName} LIMIT {long.MaxValue}";
 
     /// <summary>Plans the order of a page, which fails if the type of a column has none. It reads no row.</summary>
     public static string KeyOrder(TableInfo table, ImmutableArray<string> key) =>
