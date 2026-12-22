@@ -1,3 +1,6 @@
+using System.Collections.Immutable;
+using Mapvolt.Core;
+
 namespace Mapvolt.Protocols.Wms;
 
 /// <summary>The two versions that are spoken, for maps and for Capabilities.</summary>
@@ -19,6 +22,15 @@ internal static class WmsVersions
         asked is not null && TryRead(asked, out var version) && version.CompareTo((1, 3, 0)) < 0
             ? WmsVersion.V111
             : WmsVersion.V130;
+
+    /// <summary>
+    /// The published systems that have a name in this version, in their order. 1.1.1 defines names of EPSG and AUTO only
+    /// (OGC 01-068r3, 6.5.5). CRS:84 is defined by 1.3.0 (OGC 06-042, 6.7.3.2 and B.3).
+    /// </summary>
+    public static ImmutableArray<Crs> Offered(this WmsVersion version, ImmutableArray<Crs> published) =>
+        version == WmsVersion.V130 ? published : published.RemoveAll(crs => !IsEpsg(crs));
+
+    public static bool IsEpsg(Crs crs) => crs.Id.StartsWith("EPSG:", StringComparison.Ordinal);
 
     /// <summary>One to three numbers between points; a missing one is 0. Compared as numbers: 1.10.0 is above 1.3.0.</summary>
     private static bool TryRead(string text, out (int, int, int) version)
