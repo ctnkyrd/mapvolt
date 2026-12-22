@@ -121,6 +121,26 @@ public sealed class ReadRefusedLayersTests : IAsyncLifetime
         AssertStale(second, "b", "42703");
     }
 
+    /// <summary>The inspection finds the table of b as it was, so the next refusal is held. It names b, not a.</summary>
+    [Fact]
+    public async Task A_held_refusal_names_the_layer_of_the_refused_statement()
+    {
+        await using var sources = ReaderDatabase.Sources();
+        var (source, query) = await TwoTablesAsync(sources);
+        await ToEnumAsync(TableB);
+        var (_, first) = await RefusedAsync(source, query("a"), query("b"));
+        AssertStale(first, "b", "42883");
+        await ReaderDatabase.RunAsync($"ALTER TABLE {TableB} ALTER COLUMN kind TYPE text USING kind::text");
+        await source.InspectAsync(Styled(KindIsA, "b", TableB), Ct);
+        await ToEnumAsync(TableB);
+
+        var (_, held) = await RefusedAsync(source, query("a"), query("b"));
+
+        Assert.Equal((ErrorKind.SourceUnavailable, Missing("b")), (held.Kind, held.Message));
+        Assert.Equal("42883", Assert.IsType<PostgresException>(held.InnerException).SqlState);
+        Assert.Null(held.StaleLayer);
+    }
+
     // ---- ownership ----
 
     /// <summary>

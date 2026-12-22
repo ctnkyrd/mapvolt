@@ -23,6 +23,12 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
         $"Source city, layer {layer}: the table has changed since the configuration was loaded. "
         + "Ask the operator to check it.";
 
+    /// <summary>The text while a refusal is held, after an inspection found the table unchanged.</summary>
+    private static string Missing(string layer) =>
+        $"Source city, layer {layer}: the database says that a function or operator for this layer is missing or not "
+        + "visible to this server. The table has not changed. Trying again does not help until the operator has fixed "
+        + "it. Ask the operator to check the log.";
+
     private const string Off =
         "Layer parcels cannot be drawn now, so no map was drawn. It does not fit its table any more; the operator has "
         + "to check it. Try again later, or ask without this layer.";
@@ -102,6 +108,28 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
         Assert.Equal(["5"], map.Values("Retry-After"));
         Assert.Equal(["no-store"], map.Values("Cache-Control"));
         Assert.Matches($"^{Regex.Escape(Changed(layer))} Request id: [^ ]+$", ServiceException(map.Text));
+    }
+
+    /// <summary>
+    /// 503 with the text of a missing function and the id of the request. The one warning since <paramref name="from"/>
+    /// has the same id and the message of PostgreSQL, which names the operator and its types. The client sees neither.
+    /// </summary>
+    private static void AssertHeld(Server host, int from, ConditionRefusedHttpTests.Answer answer, string category)
+    {
+        Assert.True(answer.Status == 503, $"The refusal that is held: {answer}");
+        Assert.Equal(["5"], answer.Values("Retry-After"));
+        Assert.Equal(["no-store"], answer.Values("Cache-Control"));
+        var text = category == Wms ? ServiceException(answer.Text) : ExceptionText(answer.Text);
+        var match = Regex.Match(text, $"^{Regex.Escape(Missing("parcels"))} Request id: ([^ ]+)$");
+        Assert.True(match.Success, $"The text of the refusal that is held: {text}");
+
+        var warning = Assert.Single(Lines(host, from, category, LogLevel.Warning));
+        Assert.Contains(match.Groups[1].Value, warning.Text, StringComparison.Ordinal);
+        var cause = Cause(warning);
+        Assert.Equal("42883", cause.SqlState);
+        Assert.Contains($"{Schema}.kind", cause.MessageText, StringComparison.Ordinal);
+        Assert.DoesNotContain("kind", answer.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not exist", answer.Text, StringComparison.Ordinal);
     }
 
     /// <summary>The colour of a pixel in the west square and one in the east square.</summary>
@@ -382,7 +410,8 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
             {
                 host.Clock.Advance(TimeSpan.FromSeconds(5));
             }
-            AssertChanged(await host.GetAsync(GetMap()));
+            var from = host.Log.Lines.Length;
+            AssertHeld(host, from, await host.GetAsync(GetMap()), Wms);
             await AssertHealthAsync(host, """{"status":"degraded","sources":["city"]}""");
             var page = await host.GetAsync(GetFeature());
             Assert.True(page.Status == 200, $"GetFeature at {second} s: {page}");
@@ -399,6 +428,40 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
         Assert.Equal(2, Reports());
         Assert.Equal((Blue, Red), Colours(await host.GetAsync(GetMap())));
         await AssertHealthAsync(host, Ready);
+    }
+
+    /// <summary>The same for pages, whose layer filter compares the column: changed, held for 60 s, and changed again.</summary>
+    [Fact]
+    public async Task A_page_that_is_refused_again_after_an_unchanged_inspection_says_that_the_table_has_not_changed()
+    {
+        await CreateAsync();
+        var layer = Parcels($$"""filter: { kind: a }, {{Rules($"{{ fill: \"{Blue}\" }}")}}""");
+        await using var host = await Server.StartAsync(Document(layer));
+        Assert.Equal(200, (await host.GetAsync(GetFeature())).Status);
+
+        await ToEnumAsync();
+        AssertChangedPage(await host.GetAsync(GetFeature())); // reported at 0 s
+        await Database.RunAsync($"ALTER TABLE {Schema}.parcels ALTER COLUMN kind TYPE text USING kind::text");
+        await RoundAsync(host, () => host.InspectionsEnded("parcels") == 2, "parcels is inspected at 5 s");
+        await ToEnumAsync();
+
+        foreach (var more in new[] { "", "&RESULTTYPE=hits" })
+        {
+            var from = host.Log.Lines.Length;
+            AssertHeld(host, from, await host.GetAsync(GetFeature(more: more)), Wfs);
+        }
+        Assert.Equal([0.0, 5.0], host.InspectedAt("parcels"));
+
+        host.Clock.Advance(TimeSpan.FromSeconds(55));
+        AssertChangedPage(await host.GetAsync(GetFeature())); // 60 s after the report: reported again
+        await LoopRig.UntilAsync(() => host.InspectionsEnded("parcels") == 3, "parcels is inspected at 60 s");
+        Assert.Equal(200, (await host.GetAsync(GetFeature())).Status);
+
+        static void AssertChangedPage(ConditionRefusedHttpTests.Answer page)
+        {
+            Assert.True(page.Status == 503, $"GetFeature after the table changed: {page}");
+            Assert.Matches($"^{Regex.Escape(Changed("parcels"))} Request id: [^ ]+$", ExceptionText(page.Text));
+        }
     }
 
     /// <summary>
