@@ -79,7 +79,7 @@ public sealed class CommandLineTests
     }
 
     [Theory]
-    [InlineData("frobnicate", "The command 'frobnicate' is not known")]
+    [InlineData("frobnicate", "This command is not known")]
     [InlineData("--frobnicate", "The option '--frobnicate' is not known")]
     [InlineData("--config", "--config needs a value")]
     [InlineData("--listen", "--listen needs a value")]
