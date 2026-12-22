@@ -1,16 +1,20 @@
 using System.Net.Sockets;
+using Mapvolt.Sources.PostGis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Mapvolt.Host;
 
-/// <summary>The program: the commands and their exit codes. 0 done, 1 the server cannot run, 64 wrong use.</summary>
+/// <summary>
+/// The program: the commands and their exit codes. 0 done, 1 failed, 2 a draft without layers, 64 wrong use.
+/// </summary>
 internal static class Cli
 {
     /// <summary>EX_USAGE: a typo is not the "valid with warnings" of <c>plan</c>, which will be 2.</summary>
     public const int WrongUse = 64;
 
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error)
+    /// <param name="draft">Where <c>init</c> writes its draft. Null: standard output, as bytes.</param>
+    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Stream? draft = null)
     {
         CommandLine line;
         try
@@ -31,6 +35,17 @@ internal static class Cli
             case CommandKind.Version:
                 await output.WriteLineAsync($"mapvolt {MapvoltHost.Version}");
                 return 0;
+            case CommandKind.Init:
+                await using (var standard = Console.OpenStandardOutput())
+                {
+                    return await InitCommand.RunAsync(
+                        line.Init!,
+                        draft ?? standard,
+                        error,
+                        TimeProvider.System,
+                        PostGisSurvey.RunAsync
+                    );
+                }
             case CommandKind.Health:
                 return await HealthProbe.RunAsync(line, error);
             case CommandKind.KeyNew:
