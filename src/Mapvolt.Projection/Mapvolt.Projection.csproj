@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="Mapvolt.Projection.Tests" />
     <ProjectReference Include="..\Mapvolt.Core\Mapvolt.Core.csproj" />
   </ItemGroup>
 </Project>
