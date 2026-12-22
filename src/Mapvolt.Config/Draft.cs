@@ -103,6 +103,18 @@ public static partial class Draft
         return KeyForm.Mask(Escape(text, quoted: false));
     }
 
+    /// <summary>
+    /// The name of the source of a draft, as it stands in the text: the variable of the reference in lower case, or
+    /// <c>database</c> for a file, in quotes where YAML needs them.
+    /// </summary>
+    public static string SourceName(string connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        // Only ASCII letters, digits and _ are left in the variable of a reference.
+        var variable = connection.StartsWith("env:", StringComparison.Ordinal) ? connection[4..] : "database";
+        return Value(variable.ToLowerInvariant());
+    }
+
     // The reader takes "a".b, but a source reads the table as SQL does and would look for a.b.
     private static bool StartsWithQuote(string schema, string table) => schema.StartsWith('"') || table.StartsWith('"');
 
@@ -120,9 +132,7 @@ public static partial class Draft
             Comment(text, "", line);
         }
 
-        // Only ASCII letters, digits and _ are left in the variable of a reference.
-        var variable = connection.StartsWith("env:", StringComparison.Ordinal) ? connection[4..] : "database";
-        var source = Value(variable.ToLowerInvariant());
+        var source = SourceName(connection);
         text.Append(header.IsEmpty ? "" : "\n").Append("version: 1\n\nsources:\n");
         text.Append("  ").Append(source).Append(": { type: postgis, connection: ").Append(Value(connection));
         text.Append(" }\n\nlayers:\n");
