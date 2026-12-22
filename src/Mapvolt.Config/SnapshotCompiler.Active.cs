@@ -56,12 +56,14 @@ public static partial class SnapshotCompiler
         var layers = model.Layers;
         bool[] asked = [.. layers.Select(l => ask?.Contains(l.Definition.Name) ?? true)];
         var outcomes = await AskRoundAsync(layers, asked, model.Sources, sources, time ?? TimeProvider.System, ct);
+        var published = Published(projection);
+        Connect(projection, layers, outcomes, published, ct);
         Fate[] fates = [.. layers.Select((layer, i) => Decide(layer, outcomes[i], asked[i], known))];
 
         var warnings = new ErrorList();
         WarnAboutSources(model, outcomes, fates, warnings);
         var offered = CheckCrs(model, warnings);
-        var result = Compose(document, revision, projection, outcomes, fates, offered, warnings);
+        var result = Compose(document, revision, projection, published, outcomes, fates, offered, warnings);
 
         var errors = new ErrorList();
         foreach (var problem in fates.Where(f => f.IsMisfit).SelectMany(f => f.Problems))
@@ -186,6 +188,7 @@ public static partial class SnapshotCompiler
         ConfigurationDocument document,
         long revision,
         IProjection projection,
+        ImmutableArray<Crs> published,
         LayerOutcome[] outcomes,
         Fate[] fates,
         ImmutableArray<string> offered,
@@ -198,7 +201,6 @@ public static partial class SnapshotCompiler
             warnings.Add(new Position(warning.Line, warning.Column), warning.Path, warning.Message);
         }
 
-        ImmutableArray<Crs> published = [.. OfferedCrs.Select(projection.Resolve)];
         using var slot = new BorrowedSlot();
         var extents = new LayerExtents(projection, slot, published);
         var colours = new DefaultStyle.Colours();
@@ -229,7 +231,7 @@ public static partial class SnapshotCompiler
             }
             else
             {
-                unavailable.Add(Unavailable(i, layer, fate, projection, extents, colours));
+                unavailable.Add(Unavailable(i, layer, fate, extents, colours));
             }
 
             if (fate.Use is null || IsSilent(outcomes[i]))
@@ -249,7 +251,6 @@ public static partial class SnapshotCompiler
         int index,
         LayerModel layer,
         Fate fate,
-        IProjection projection,
         LayerExtents extents,
         DefaultStyle.Colours colours
     )
@@ -262,7 +263,7 @@ public static partial class SnapshotCompiler
                 Rules = [.. style.Rules.Select(rule => rule with { Condition = -1 })],
             }
         );
-        var extent = fate.Extent ?? ExtentOf(layer.Definition, fate.Seen, projection, extents);
+        var extent = fate.Extent ?? ExtentOf(layer.Definition, fate.Seen, extents);
         return new UnavailableLayer(index, layer.Definition, [.. unbound], extent, fate.Reason!);
     }
 
@@ -343,12 +344,7 @@ public static partial class SnapshotCompiler
     }
 
     /// <summary>The extent that is known of an unavailable layer: from the facts, else from the document, else none.</summary>
-    private static LayerExtent? ExtentOf(
-        LayerDefinition layer,
-        LayerFacts? seen,
-        IProjection projection,
-        LayerExtents extents
-    )
+    private static LayerExtent? ExtentOf(LayerDefinition layer, LayerFacts? seen, LayerExtents extents)
     {
         if (seen is not null)
         {
@@ -357,13 +353,11 @@ public static partial class SnapshotCompiler
 
         try
         {
-            return layer is { Extent: { } given, Srid: { } srid }
-                ? extents.Of(projection.Resolve($"EPSG:{srid}"), given)
-                : null;
+            return layer is { Extent: { } given, Srid: { } srid } ? extents.OfUnconnected($"EPSG:{srid}", given) : null;
         }
         catch (MapvoltException ex) when (ex.Kind == ErrorKind.UnknownCrs)
         {
-            return null; // the coordinate system of the document is not one that this server knows
+            return null; // this server does not know the coordinate system of the document, or no way out of it
         }
     }
 }

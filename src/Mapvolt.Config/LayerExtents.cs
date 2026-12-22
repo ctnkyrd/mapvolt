@@ -6,7 +6,7 @@ namespace Mapvolt.Config;
 /// <summary>
 /// Extents from the CRS of the table to longitude and latitude and to each published CRS, cut to the area of
 /// use of each (section 5). <see cref="Crs.AreaOfUse"/> is read as a <see cref="Box"/> says: in the units of
-/// the CRS, east first.
+/// the CRS, east first. A table in a system that needs operations has them already.
 /// </summary>
 internal sealed class LayerExtents
 {
@@ -27,12 +27,23 @@ internal sealed class LayerExtents
 
     public LayerExtent Of(LayerFacts facts) => Of(facts.Crs, facts.Extent);
 
-    /// <summary>A box that is missing or not usable is the area of use.</summary>
+    /// <summary>For a system that no table has told: its operations are looked up first.</summary>
+    /// <exception cref="MapvoltException"><see cref="ErrorKind.UnknownCrs"/>: not known, or no way out of it.</exception>
+    public LayerExtent OfUnconnected(string id, Box extent) =>
+        Of(_projection.Connect(_projection.Resolve(id), Usable(extent), _published), extent);
+
+    /// <summary>
+    /// A box that is missing or not usable, or of which nothing has a place, is the area of use. The world is the last
+    /// resort, for an area of use that has no place either.
+    /// </summary>
     public LayerExtent Of(Crs crs, Box? extent)
     {
-        var known = extent is { } given && IsBox(given) ? given : crs.AreaOfUse;
-        var stored = Cut(known, crs.AreaOfUse) ?? crs.AreaOfUse;
-        var geographic = ToGeographic(crs, stored) ?? _world;
+        var stored = CutToLimits(crs, Usable(extent) ?? crs.AreaOfUse) ?? crs.AreaOfUse;
+        if (ToGeographic(crs, stored) is not { } geographic)
+        {
+            stored = crs.AreaOfUse;
+            geographic = ToGeographic(crs, stored) ?? _world;
+        }
 
         var published = ImmutableArray.CreateBuilder<PublishedBox>(_published.Length);
         foreach (var target in _published)
@@ -44,6 +55,18 @@ internal sealed class LayerExtents
         }
         return new LayerExtent(geographic, published.ToImmutable());
     }
+
+    /// <summary>The box if it is finite and no minimum lies above its maximum. It is not cut.</summary>
+    public static Box? Usable(Box? box) => box is { } given && IsBox(given) ? given : null;
+
+    /// <summary>
+    /// Many tables hold a whole country in one zone, or data beyond the area that a system was made for. So only the
+    /// ends of the world cut a box in the units of its table.
+    /// </summary>
+    private static Box? CutToLimits(Crs table, Box box) =>
+        table.IsGeographic ? Cut(box, _world)
+        : SnapshotCompiler.OfferedCrs.Contains(table.Id) ? Cut(box, table.AreaOfUse)
+        : box;
 
     private Box? ToGeographic(Crs from, Box box) => Cut(Transform(from, _geographic, box), _world);
 
@@ -61,7 +84,7 @@ internal sealed class LayerExtents
     private Box? Transform(Crs from, Crs to, Box box)
     {
         var result = from.Id == to.Id ? box : _projection.TransformBounds(_slot, from, to, box);
-        return result is { } found && IsBox(found) ? found : null;
+        return Usable(result);
     }
 
     private static bool IsBox(Box box) =>

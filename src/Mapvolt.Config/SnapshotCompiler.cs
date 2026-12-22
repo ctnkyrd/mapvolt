@@ -76,11 +76,13 @@ public static partial class SnapshotCompiler
             new ParallelOptions { MaxDegreeOfParallelism = InspectParallelism, CancellationToken = ct },
             async (i, token) => outcomes[i] = await CompileLayerAsync(layers[i], sources, silence?.Dead, token)
         );
+        var published = Published(projection);
+        Connect(projection, layers, outcomes, published, ct);
         var late = new List<LayerError>();
         Fate[] fates = [.. outcomes.Select(o => new Fate(o.Facts, null, null, o.Errors))];
         var silent = silence?.Settle(layers, outcomes, fates, late, warnings) ?? [];
         var offered = CheckCrs(model, warnings); // after the warnings of the sources: the list ends at 100 entries
-        var result = Compose(document, revision, projection, outcomes, fates, offered, warnings);
+        var result = Compose(document, revision, projection, published, outcomes, fates, offered, warnings);
 
         // Mistakes first, "cannot be checked now" last: 100 of them must not hide a real mistake.
         foreach (var error in fates.Where(f => f.Refuses).SelectMany(f => f.Problems).Concat(late))
@@ -149,7 +151,11 @@ public static partial class SnapshotCompiler
         MapvoltException? Failure = null,
         bool Skipped = false,
         LayerFacts? Rejected = null
-    );
+    )
+    {
+        /// <summary>What the source said about the table, whether it fits the layer or not.</summary>
+        public LayerFacts? Answer => Facts ?? Rejected;
+    }
 
     /// <summary>The systems a map can be drawn in, in the order of the Capabilities. The first one is the default.</summary>
     public static ImmutableArray<string> OfferedCrs { get; } = ["EPSG:3857", "EPSG:4326", "CRS:84"];
@@ -251,6 +257,60 @@ public static partial class SnapshotCompiler
                 TaskScheduler.Default
             );
             throw;
+        }
+    }
+
+    // ---- coordinate systems ----
+
+    private static ImmutableArray<Crs> Published(IProjection projection) => [.. OfferedCrs.Select(projection.Resolve)];
+
+    /// <summary>
+    /// Gives the system of each table that answered its operations. It changes what becomes of a layer: one without a
+    /// way does not fit. So it runs before that is decided, and after all inspections: the projection keeps what it
+    /// found for one system at a time, so the layers of one system come together, and the time of a round belongs to
+    /// the sources.
+    /// </summary>
+    private static void Connect(
+        IProjection projection,
+        ImmutableArray<LayerModel> layers,
+        LayerOutcome[] outcomes,
+        ImmutableArray<Crs> published,
+        CancellationToken ct
+    )
+    {
+        var answered = Enumerable
+            .Range(0, layers.Length)
+            .Where(i => outcomes[i].Answer is not null)
+            .OrderBy(i => outcomes[i].Answer!.Crs.Id, StringComparer.Ordinal);
+        foreach (var i in answered)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (outcome, facts) = (outcomes[i], outcomes[i].Answer!);
+            try
+            {
+                var crs = projection.Connect(facts.Crs, LayerExtents.Usable(facts.Extent), published);
+                facts = facts with { Crs = crs };
+                outcomes[i] = outcome.Facts is null
+                    ? outcome with
+                    {
+                        Rejected = facts,
+                    }
+                    : outcome with
+                    {
+                        Facts = facts,
+                    };
+            }
+            catch (MapvoltException ex) when (ex.Kind == ErrorKind.UnknownCrs)
+            {
+                // What else does not fit is said alone: it was found first, and the operator repairs the same layer.
+                var path = $"layers.{layers[i].Definition.Name}";
+                outcomes[i] = new LayerOutcome(
+                    null,
+                    outcome.Errors.Count > 0
+                        ? outcome.Errors
+                        : [new LayerError(layers[i].At, path, $"{path}: {ex.Message}")]
+                );
+            }
         }
     }
 
