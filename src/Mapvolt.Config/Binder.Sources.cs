@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Text.RegularExpressions;
 using Mapvolt.Core;
 
 namespace Mapvolt.Config;
@@ -95,18 +94,9 @@ internal sealed partial class Binder
             return null;
         }
 
-        if (node is ScalarNode scalar)
+        if (node is ScalarNode scalar && Draft.HasReferenceForm(scalar.Value))
         {
-            var text = scalar.Value;
-            if (text.StartsWith("env:", StringComparison.Ordinal) && EnvironmentName().IsMatch(text.AsSpan(4)))
-            {
-                return text;
-            }
-
-            if (text.StartsWith("file:/", StringComparison.Ordinal) && text.Length > 6 && !text.Any(char.IsControl))
-            {
-                return text;
-            }
+            return scalar.Value;
         }
 
         errors.Add(
@@ -134,7 +124,4 @@ internal sealed partial class Binder
         );
         return false;
     }
-
-    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z")]
-    private static partial Regex EnvironmentName();
 }

@@ -32,37 +32,40 @@ internal static class DefaultStyle
     /// </summary>
     internal sealed class Colours
     {
-        private readonly bool[] _taken = new bool[Palette.Length];
+        private readonly Rgba[] _taken = new Rgba[Palette.Length];
         private int _count;
 
         public Rgba Next(string layerName)
         {
             if (_count == Palette.Length)
             {
-                Array.Clear(_taken);
                 _count = 0;
             }
 
-            var start = (int)(XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(layerName)) % (uint)Palette.Length);
-            var at = start;
-            while (_taken[at])
-            {
-                at = (at + 1) % Palette.Length;
-            }
-
-            _taken[at] = true;
-            _count++;
-            return Palette[at];
+            var colour = Choose(layerName, _taken.AsSpan(0, _count));
+            _taken[_count++] = colour;
+            return colour;
         }
+    }
+
+    /// <summary>The first colour that is not in <paramref name="taken"/>, from the hash of the name on.</summary>
+    public static Rgba Choose(string layerName, ReadOnlySpan<Rgba> taken)
+    {
+        var at = (int)(XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(layerName)) % (uint)Palette.Length);
+        while (taken.Contains(Palette[at]))
+        {
+            at = (at + 1) % Palette.Length;
+        }
+
+        return Palette[at];
     }
 
     /// <summary>
     /// One rule that fits the kind of the layer: polygons with a light fill and a 1 px outline, lines of 1.5 px,
     /// points as circles of 6 px. When the layer holds several kinds, or the kind is not known, the rule has all three.
     /// </summary>
-    public static CompiledStyle Create(string layerName, GeometryKind? kind, Colours colours)
+    public static CompiledStyle Create(Rgba colour, GeometryKind? kind)
     {
-        var colour = colours.Next(layerName);
         Rgba? fill = null;
         Stroke? line = null;
         Symbol? symbol = null;
