@@ -502,7 +502,11 @@ internal sealed partial class Binder(ErrorList errors)
                 node,
                 path,
                 "is not a table name",
-                "A name with a dot is not supported. Write name or schema.name, with one dot at most, or make a view with another name."
+                "A name with a dot is not supported. Write name or schema.name, with one dot at most. If the table itself has "
+                    + "a dot in its name, create a view with another name WITH (security_invoker = true) and only the columns "
+                    + "that may be public, and grant the user of the connection SELECT on the view. Keep security_invoker. "
+                    + "PostgreSQL 14 and older do not know it. Leave WITH (...) out there, and name only columns whose every "
+                    + "row may be public, because the view then also shows what is closed to that user."
             );
             return null;
         }
