@@ -22,7 +22,7 @@ public sealed class FuzzTests
     public void Arguments_end_in_a_command_or_in_an_ArgumentException_and_nothing_else()
     {
         var random = new Random(4711);
-        string[] pieces = ["serve", "health", "--config", "--listen", "--help", "--version", "-h", "--listen=", "x:1"];
+        string[] pieces = ["serve", "health", "--config", "--listen", "--data-dir", "--help", "-h", "--listen=", "x:1"];
         for (var round = 0; round < Rounds; round++)
         {
             var args = Enumerable

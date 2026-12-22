@@ -11,9 +11,9 @@ public sealed class TestServer : IAsyncDisposable
     private static readonly TimeSpan ReadyLimit = TimeSpan.FromSeconds(30);
 
     private readonly WebApplication _app;
-    private readonly string? _folder;
+    private readonly string _folder;
 
-    private TestServer(WebApplication app, string? folder)
+    private TestServer(WebApplication app, string folder)
     {
         _app = app;
         _folder = folder;
@@ -30,16 +30,24 @@ public sealed class TestServer : IAsyncDisposable
     /// <summary>Starts the server and waits until it is ready. Without a document it starts with no layers.</summary>
     public static async Task<TestServer> StartAsync(string? document, bool waitUntilReady = true)
     {
-        string? folder = null;
-        List<string> args = ["serve", "--listen", "127.0.0.1:0"];
+        var folder = Directory.CreateTempSubdirectory("mapvolt-acceptance-").FullName;
+        List<string> args = ["serve", "--listen", "127.0.0.1:0", "--data-dir", Path.Combine(folder, "data")];
         if (document is not null)
         {
-            folder = Directory.CreateTempSubdirectory("mapvolt-acceptance-").FullName;
             var file = Path.Combine(folder, "mapvolt.yaml");
             await File.WriteAllTextAsync(file, document);
             args.InsertRange(1, ["--config", file]);
         }
-        var app = MapvoltHost.Build([.. args]);
+        WebApplication app;
+        try
+        {
+            app = MapvoltHost.Build([.. args]);
+        }
+        catch
+        {
+            Directory.Delete(folder, recursive: true);
+            throw;
+        }
         await app.StartAsync();
         var server = new TestServer(app, folder);
         try
@@ -85,10 +93,7 @@ public sealed class TestServer : IAsyncDisposable
             await _app.StopAsync(limit.Token);
         }
         await _app.DisposeAsync();
-        if (_folder is not null)
-        {
-            Directory.Delete(_folder, recursive: true);
-        }
+        Directory.Delete(_folder, recursive: true);
     }
 }
 

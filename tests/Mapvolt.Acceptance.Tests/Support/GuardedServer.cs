@@ -78,7 +78,14 @@ public sealed class GuardedServer : IAsyncDisposable
         }
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "mapvolt"))
         {
-            ArgumentList = { "serve", "--listen", string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{port}") },
+            ArgumentList =
+            {
+                "serve",
+                "--listen",
+                string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{port}"),
+                "--data-dir",
+                Path.Combine(folder, "data"),
+            },
             WorkingDirectory = folder,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

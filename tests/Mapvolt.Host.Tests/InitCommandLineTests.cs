@@ -54,7 +54,7 @@ public sealed class InitCommandLineTests
         "This option is not known. It is not shown, because it may hold a password. Run mapvolt --help to see the options.";
 
     private const string Help = """
-        Usage: mapvolt [serve] [--config <file>] [--listen <host:port>]
+        Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
                mapvolt health [--listen <host:port>]
                mapvolt key new <client>
@@ -69,7 +69,8 @@ public sealed class InitCommandLineTests
                     Run it with docker exec, not docker run, so that the key is not in the log of the container.
 
         Options:
-          --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server has no layers.
+          --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
+          --data-dir <folder>  The directory of revisions. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. Not used with --config.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
@@ -227,8 +228,6 @@ public sealed class InitCommandLineTests
     [InlineData("--password", "--password|hunter2")]
     [InlineData("--password", "--password=hunter2\nmapvolt: b")]
     [InlineData("--max-old-space", "serve|--max-old-space=Password=hunter2")]
-    [InlineData("--data-dir", "--data-dir=hunter2")]
-    [InlineData("--data-dir", "health|--data-dir|hunter2")]
     [InlineData(null, "-Password=hunter2")]
     [InlineData(null, "-password")]
     [InlineData(null, "serve|-Phunter2")]
