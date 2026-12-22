@@ -56,18 +56,27 @@ public sealed class DraftNotesTests
         Assert.Equal(noted ? expected : [], notes);
     }
 
+    /// <summary>
+    /// A column that is known to be unique and never NULL is the key already. So no other one is named: it would look
+    /// like advice, and nobody has checked it. A view cannot have a primary key, and the draft does not know views.
+    /// </summary>
     [Theory]
-    [InlineData(0, null)]
-    [InlineData(1, "Column that may fit: \"a\"\"1\".")]
-    [InlineData(2, "Columns that may fit: \"a\"\"1\", \"a\"\"2\".")]
-    [InlineData(5, "Columns that may fit: \"a\"\"1\", \"a\"\"2\", \"a\"\"3\", \"a\"\"4\", \"a\"\"5\".")]
-    [InlineData(6, "Columns that may fit, the first 5: \"a\"\"1\", \"a\"\"2\", \"a\"\"3\", \"a\"\"4\", \"a\"\"5\".")]
-    public void Without_a_key_the_columns_that_may_fit_are_named(int count, string? expected)
+    [InlineData]
+    [InlineData("name")]
+    [InlineData("gid", "class", "name", "usage", "kind", "note")]
+    public void Without_a_key_no_column_is_named_and_the_text_says_that_none_was_checked(params string[] columns)
     {
-        var table = Layer("s", "a") with { KeyCandidates = [.. Enumerable.Range(1, count).Select(i => $"a\"{i}")] };
+        var table = Layer("s", "a") with { KeyCandidates = [.. columns] };
 
         Assert.Empty(Notes(table));
-        Assert.Equal(expected, Notes(table with { Facts = Facts with { Key = [] } }).Skip(2).SingleOrDefault());
+        var notes = Notes(table with { Facts = Facts with { Key = [] } });
+
+        Assert.Equal(2, notes.Length);
+        Assert.All(columns, c => Assert.DoesNotContain($"\"{c}\"", string.Join('\n', notes), StringComparison.Ordinal));
+        Assert.Contains("add key: <column>", notes[1], StringComparison.Ordinal);
+        Assert.Contains("unique and never NULL", notes[1], StringComparison.Ordinal);
+        Assert.Matches("not check", notes[1]);
+        Assert.DoesNotContain("primary key", notes[1], StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
