@@ -8,6 +8,25 @@ namespace Mapvolt.Sources.PostGis.Tables;
 
 internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<string> Columns);
 
+/// <summary>What a survey asks first. See <see cref="CatalogSql.DraftCounts"/>.</summary>
+internal sealed record DraftCounts(bool IsPowerful, bool WideRights, bool HasSchema, bool HasPostGis, long Tables);
+
+/// <summary>One column of the listing of a survey. See <see cref="CatalogSql.DraftColumns"/>.</summary>
+internal sealed record DraftColumn(
+    string Schema,
+    string Table,
+    string Name,
+    bool IsGeography,
+    string PostGisSchema,
+    int Typmod,
+    bool IsReadable,
+    bool RightsOnColumns,
+    bool RowSecurity
+)
+{
+    public bool IsSurface => GeometryTypmod.Kind(Typmod) is "PolyhedralSurface" or "Triangle" or "Tin";
+}
+
 /// <summary>
 /// Reads the catalogs of PostgreSQL. Names of the document travel only as parameters here. Each statement runs in a
 /// transaction of its own that begins READ ONLY, sent with it in one batch, so a function of a view cannot write.
@@ -82,6 +101,39 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
             ChooseGeometry(layer, $"{foundSchema}.{name}", columns, typmods)
         );
     }
+
+    /// <summary>What a survey asks first. It reads only the catalogs, no table.</summary>
+    public Task<DraftCounts> DraftCountsAsync(string? schema) =>
+        RunAsync(
+            CatalogSql.DraftCounts,
+            async reader =>
+            {
+                await reader.ReadAsync(ct).ConfigureAwait(false);
+                bool Is(int column) => reader.GetBoolean(column);
+                return new DraftCounts(Is(0), Is(1), Is(2), Is(3), reader.GetInt64(4));
+            },
+            schema
+        );
+
+    /// <summary>In the order of the database: schema, table, place of the column. One more than the limit: it was cut.</summary>
+    public Task<List<DraftColumn>> DraftColumnsAsync(string? schema) =>
+        RunAsync(
+            CatalogSql.DraftColumns,
+            async reader =>
+            {
+                string Text(int column) => reader.GetString(column);
+                bool Is(int column) => reader.GetBoolean(column);
+                var found = new List<DraftColumn>();
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    var (isGeography, typmod) = (Text(3) == "geography", reader.GetInt32(5));
+                    found.Add(new(Text(0), Text(1), Text(2), isGeography, Text(4), typmod, Is(6), Is(7), Is(8)));
+                }
+
+                return found;
+            },
+            schema
+        );
 
     /// <summary>Usable indexes, the primary key first. Unique means here: usable as a key, so without NULL.</summary>
     public async Task<ImmutableArray<IndexInfo>> IndexesAsync(TableInfo table, HashSet<string> unreadable)

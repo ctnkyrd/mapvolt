@@ -114,6 +114,81 @@ internal static class CatalogSql
         """;
 
     /// <summary>
+    /// The tables and views of a survey, c, in their schemas, n. $1 is a schema, or NULL for all. Left out: the schemas
+    /// of the system and of sessions, partitions, and the members of extensions.
+    /// </summary>
+    private const string Surveyed = """
+        c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[]) AND NOT c.relispartition
+          AND n.nspname OPERATOR(pg_catalog.<>) 'information_schema'
+          AND NOT pg_catalog.starts_with(n.nspname::pg_catalog.text, 'pg_')
+          AND ($1 IS NULL OR n.nspname OPERATOR(pg_catalog.=) $1)
+          AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+                          WHERE d.classid OPERATOR(pg_catalog.=) 'pg_catalog.pg_class'::pg_catalog.regclass
+                            AND d.objid OPERATOR(pg_catalog.=) c.oid AND d.deptype OPERATOR(pg_catalog.=) 'e')
+        """;
+
+    /// <summary>
+    /// The first statement of a survey. $1 schema, or NULL. Whether the user is, or can become, a role that reaches
+    /// outside the database; whether one that reads closed rows; whether the schema and PostGIS exist; the number of
+    /// tables and views. The user of the session counts as well, because the code of a view can go back to it.
+    /// </summary>
+    public const string DraftCounts = $$"""
+        SELECT EXISTS (SELECT FROM pg_catalog.pg_roles r
+                       WHERE (r.rolsuper OR r.rolreplication
+                              OR r.rolname OPERATOR(pg_catalog.=) ANY ('{pg_execute_server_program,pg_read_server_files,pg_write_server_files}'::pg_catalog.name[]))
+                         AND (pg_catalog.pg_has_role(CURRENT_USER, r.oid, 'MEMBER')
+                              OR pg_catalog.pg_has_role(SESSION_USER, r.oid, 'MEMBER'))),
+               EXISTS (SELECT FROM pg_catalog.pg_roles r
+                       WHERE (r.rolbypassrls
+                              OR r.rolname OPERATOR(pg_catalog.=) ANY ('{pg_maintain,pg_read_all_data}'::pg_catalog.name[]))
+                         AND (pg_catalog.pg_has_role(CURRENT_USER, r.oid, 'MEMBER')
+                              OR pg_catalog.pg_has_role(SESSION_USER, r.oid, 'MEMBER'))),
+               $1 IS NULL OR EXISTS (SELECT FROM pg_catalog.pg_namespace n WHERE n.nspname OPERATOR(pg_catalog.=) $1),
+               EXISTS (SELECT FROM pg_catalog.pg_type t
+                       WHERE t.typname OPERATOR(pg_catalog.=) 'geometry' AND t.typtype OPERATOR(pg_catalog.=) 'b'),
+               (SELECT pg_catalog.count(*)
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+        WHERE {{Surveyed}})
+        """;
+
+    /// <summary>
+    /// $1 schema, or NULL. The columns of type geometry and geography, also through domains: the domain next to the base
+    /// type has the type modifier. Then the schema of PostGIS, whether the user may read the column, whether it has
+    /// rights on single columns only, and row level security. One row more than a survey takes, so that it sees a cut.
+    /// </summary>
+    public const string DraftColumns = $$"""
+        WITH RECURSIVE spatial AS (
+          SELECT t.oid AS oid, t.typname AS base, n.nspname AS postgis, '-1'::pg_catalog.int4 AS typmod, false AS is_domain
+          FROM pg_catalog.pg_type t
+          JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) t.typnamespace
+          WHERE t.typtype OPERATOR(pg_catalog.=) 'b'
+            AND t.typname OPERATOR(pg_catalog.=) ANY ('{geography,geometry}'::pg_catalog.name[])
+          UNION ALL
+          SELECT d.oid, s.base, s.postgis, CASE WHEN s.is_domain THEN s.typmod ELSE d.typtypmod END, true
+          FROM spatial s
+          JOIN pg_catalog.pg_type d ON d.typbasetype OPERATOR(pg_catalog.=) s.oid
+          WHERE d.typtype OPERATOR(pg_catalog.=) 'd'
+        )
+        SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text, a.attname::pg_catalog.text,
+               s.base::pg_catalog.text, s.postgis::pg_catalog.text,
+               CASE WHEN s.is_domain THEN s.typmod ELSE a.atttypmod END,
+               COALESCE(pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+                        AND pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT'), false),
+               COALESCE(pg_catalog.has_any_column_privilege(c.oid, 'SELECT')
+                        AND NOT pg_catalog.has_table_privilege(c.oid, 'SELECT'), false),
+               c.relrowsecurity
+        FROM spatial s
+        JOIN pg_catalog.pg_attribute a ON a.atttypid OPERATOR(pg_catalog.=) s.oid
+        JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+        WHERE a.attnum OPERATOR(pg_catalog.>) 0 AND NOT a.attisdropped
+          AND {{Surveyed}}
+        ORDER BY n.nspname, c.relname, a.attnum
+        LIMIT 20001
+        """;
+
+    /// <summary>
     /// The commands of the one batch that runs <c>ST_EstimatedExtent</c> with the schema of PostGIS in its search path,
     /// in its own transaction: PostGIS 3.7 finds its own type through the path there. $1 schema, $2 table, $3 column.
     /// The third command is the one with values. NULL without statistics.
