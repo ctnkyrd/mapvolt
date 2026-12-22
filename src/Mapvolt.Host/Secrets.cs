@@ -8,7 +8,8 @@ namespace Mapvolt.Host;
 /// is hidden in every case, also when it is "localhost".
 /// Removes the values of the resolved connections from any text. Every line of the log and every message of the
 /// command line passes through <see cref="Clean"/>, so a driver that puts the host or the password into the message
-/// of an exception, at any depth, cannot leak it. Immutable after it is made.
+/// of an exception, at any depth, cannot leak it. Only an <see cref="OperatorText"/> in a line stays as it is.
+/// Immutable after it is made.
 /// </summary>
 internal sealed class Secrets
 {
@@ -87,6 +88,18 @@ internal sealed class Secrets
             text = text.Replace(value, Replacement, StringComparison.Ordinal);
         }
         return text;
+    }
+
+    /// <summary>
+    /// <see cref="Clean(string)"/> for a line with a part that the operator wrote: that part stays, and what is before
+    /// and after it is cleaned. The caller has masked the keys of the whole line. A line without the part, or no part,
+    /// is cleaned as a whole.
+    /// </summary>
+    public string Clean(string line, OperatorText? kept)
+    {
+        var part = KeyMask.Of(kept?.ToString() ?? "");
+        var at = part.Length == 0 ? -1 : line.IndexOf(part, StringComparison.Ordinal);
+        return at < 0 ? Clean(line) : Clean(line[..at]) + part + Clean(line[(at + part.Length)..]);
     }
 
     /// <summary>

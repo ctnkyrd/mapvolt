@@ -23,8 +23,11 @@ internal static class ConfigFile
     }
 
     /// <summary>The form that editors and compilers know: <c>file:line:column: text</c>.</summary>
-    public static string Line(string file, ConfigurationError error) =>
-        $"{file}:{error.Line}:{error.Column}: {error.Message}";
+    public static string Line(string file, ConfigurationError error) => $"{Place(file, error)}{error.Message}";
+
+    /// <summary>The start of <see cref="Line"/>: the file of the command line and two numbers.</summary>
+    public static OperatorText Place(string file, ConfigurationError error) =>
+        new($"{file}:{error.Line}:{error.Column}: ");
 
     private static string Read(string file)
     {
