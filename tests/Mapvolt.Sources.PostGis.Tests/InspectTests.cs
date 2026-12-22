@@ -56,8 +56,8 @@ public sealed class InspectTests(ITestOutputHelper output)
         Assert.Equal(["code"], facts.Key);
         Assert.Equal(new Box(29, 36, 45, 41), facts.Extent);
         Assert.True(facts.EstimatedRows >= 0);
-        Assert.Contains(facts.Warnings, w => w.Contains("no statistics", StringComparison.Ordinal));
-        Assert.Contains(facts.Warnings, w => w.Contains("no spatial index", StringComparison.Ordinal));
+        Assert.Contains(facts.Warnings, w => w.Contains("No statistics", StringComparison.Ordinal));
+        Assert.Contains(facts.Warnings, w => w.Contains("No spatial index", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public sealed class InspectTests(ITestOutputHelper output)
 
         Assert.Empty(facts.Key);
         Assert.False(facts.KeyIsUnique);
-        Assert.Contains(facts.Warnings, w => w.Contains("no key", StringComparison.Ordinal));
+        Assert.Contains(facts.Warnings, w => w.Contains("No key", StringComparison.Ordinal));
     }
 
     [Fact]

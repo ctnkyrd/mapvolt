@@ -64,4 +64,18 @@ public sealed class Criterion13_DatabaseTests(TestDatabase database)
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
     }
+
+    /// <summary>The log of the program has the command, before the server is ready.</summary>
+    [Fact]
+    public async Task A_table_without_a_spatial_index_is_a_line_of_the_log()
+    {
+        _ = database.ConnectionString;
+        await using var server = await GuardedServer.StartAsync(Documents.WithLayers(Layers), TimeSpan.FromSeconds(20));
+
+        const string Warning =
+            " warn  Host.SnapshotLoader: Configuration: layers.c: No spatial index on \"mapvolt_acceptance\".\"swatches\": "
+            + "every map reads the whole table. Run CREATE INDEX ON \"mapvolt_acceptance\".\"swatches\" USING gist (\"geom\").\n";
+        Assert.Contains(Warning, server.Log.Split("Configuration loaded")[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("many_points\": every map reads", server.Log, StringComparison.Ordinal);
+    }
 }

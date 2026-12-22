@@ -276,7 +276,7 @@ public sealed class RefusalLoopTests
             {
                 Extent = new Box(0, 0, 1, 1),
                 EstimatedRows = 7,
-                Warnings = ["Table t.lakes has no spatial index."],
+                Warnings = ["No spatial index on \"t\".\"lakes\"."],
             }
         );
         await SettleAsync();
@@ -362,13 +362,16 @@ public sealed class RefusalLoopTests
             change switch
             {
                 "row estimate" => (await Fits(l)) with { EstimatedRows = 99 },
-                "warnings" => (await Fits(l)) with { Warnings = ["Table t.lakes has no spatial index."] },
+                "warnings" => (await Fits(l)) with { Warnings = ["No spatial index on \"t\".\"lakes\"."] },
                 _ => (await Fits(l)) with { Extent = box },
             };
         rig.Read = (_, _) => Answers();
         rig.Clock.Advance(TimeSpan.FromSeconds(5));
         await UntilAsync(() => CheckedAfterTheStart(rig).Length == 2, "the check of lakes and roads");
         await SettleAsync();
+        const string Said = "No spatial index on \"t\".\"lakes\".";
+        var lines = change == "warnings" ? 2 : 0; // one for lakes and one for roads, which answer alike
+        await UntilAsync(() => rig.Log.Lines.Count(l => l.Text.EndsWith(Said)) == lines, "the warnings in the log");
 
         Assert.False(rig.State.IsRefused("city"));
         Assert.Equal(swaps, !ReferenceEquals(snapshot, rig.State.Current));
