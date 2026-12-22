@@ -108,7 +108,7 @@ internal static class InitCommand
             }
 
             isWritten = true;
-            Report(error, options, found.Tables.Length, words);
+            Report(error, options, found, words);
             return words.Layers.IsEmpty ? 2 : 0;
         }
         catch (Exception bug) // its message and its trace can hold a value of the connection
@@ -137,9 +137,10 @@ internal static class InitCommand
         }
     }
 
-    private static void Report(TextWriter error, InitOptions options, int total, DraftWords words)
+    private static void Report(TextWriter error, InitOptions options, Survey found, DraftWords words)
     {
-        var (layers, schema) = (words.Layers.Length, options.Schema);
+        var (layers, total, schema) = (words.Layers.Length, found.Tables.Length, options.Schema);
+        var partitions = DraftWords.PartitionLine(found.Partitions) is { } line ? $" {line}" : "";
         var (left, reasons) = (total - layers, string.Join(", ", words.Reasons));
         var has = $"The draft has {DraftWords.Counted(layers, "layer")}.";
         Say(
@@ -150,9 +151,9 @@ internal static class InitCommand
                 (> 0, _) =>
                     $"{has} {DraftWords.Counted(left, "table")} {(left == 1 ? "is" : "are")} left out, with the reason at the end of the draft: {reasons}.",
                 (_, 0) when schema is null =>
-                    $"The draft has no layers: no table or view has a geometry or geography column. Check that {options.Source} names the right database.",
+                    $"The draft has no layers: no table or view has a geometry or geography column.{partitions} Check that {options.Source} names the right database.",
                 (_, 0) =>
-                    $"The draft has no layers: no table or view in schema \"{schema}\" has a geometry or geography column. Check the name of the schema.",
+                    $"The draft has no layers: no table or view in schema \"{schema}\" has a geometry or geography column.{partitions} Check the name of the schema.",
                 (_, 1) =>
                     $"The draft has no layers: the only table with a geometry or geography column did not become a layer ({reasons}). The end of the draft says why.",
                 _ =>

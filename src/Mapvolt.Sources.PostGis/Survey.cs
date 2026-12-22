@@ -20,7 +20,11 @@ public sealed record SurveyOptions(string? Schema = null)
 /// The tables and views with a geometry or geography column, by schema and name as PostgreSQL sorts them, and the
 /// number of the others. Wide rights: the user can become a role that reads closed tables or rows.
 /// </summary>
-public sealed record Survey(ImmutableArray<SurveyedTable> Tables, int WithoutGeometry, bool WideRights);
+public sealed record Survey(ImmutableArray<SurveyedTable> Tables, int WithoutGeometry, bool WideRights)
+{
+    /// <summary>The partitions in the surveyed schemas. None of them is in <c>Tables</c> or <c>WithoutGeometry</c>.</summary>
+    public int Partitions { get; init; }
+}
 
 /// <summary>Has <c>Facts</c>, or else a <c>Problem</c>. Every name is raw, except <c>QuotedName</c>, which is SQL.</summary>
 /// <param name="OtherGeometries">
