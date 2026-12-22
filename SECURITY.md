@@ -54,5 +54,6 @@ you are named in the fix if you like.
   new file that only you can read. A draft on standard output gets the rights that your shell gives the file.
 - A password in the configuration document is refused. It belongs in an environment variable or a file.
 - The log is for the operator. It names tables, columns and roles, and an error message of PostgreSQL in it can hold a
-  value of a row, also of a layer that is closed to clients. Give the log only to people who may see that data, and
-  check this before you send it to another service.
+  value of a row, also of a layer that is closed to clients. The messages of the common errors that quote a value
+  (SQLSTATE classes 22, 23 and P0) are left out, but other errors can quote one too. Give the log only to people who
+  may see that data, and check this before you send it to another service.

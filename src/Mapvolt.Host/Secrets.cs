@@ -89,6 +89,26 @@ internal sealed class Secrets
         return text;
     }
 
+    /// <summary>
+    /// Where a private value begins that starts before <paramref name="end"/> and ends after it, or
+    /// <paramref name="end"/> itself. A text that is cut there before it is cleaned keeps no part of that value.
+    /// </summary>
+    public int StartOfValueAcross(string text, int end)
+    {
+        foreach (var value in _values)
+        {
+            // A value that is found in this span goes across the end.
+            var from = Math.Max(0, end - value.Length + 1);
+            var length = Math.Min(text.Length, end + value.Length - 1) - from;
+            var at = text.AsSpan(from, length).IndexOf(value, StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                return from + at;
+            }
+        }
+        return end;
+    }
+
     private static void AddValue(HashSet<string> values, string value, bool isHost)
     {
         if (value.Length == 0)

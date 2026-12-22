@@ -238,7 +238,7 @@ internal sealed partial class WfsHandler(
         }
         else if (error.InnerException is { } cause)
         {
-            RequestFailed(cause, id);
+            RequestFailed(cause, id, error.Message);
         }
         if (response.HasStarted)
         {
@@ -361,8 +361,8 @@ internal sealed partial class WfsHandler(
     )]
     private partial void ClientTooSlow(string requestId);
 
-    [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} ended with an error of the server or its source.")]
-    private partial void RequestFailed(Exception exception, string requestId);
+    [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} ended with an error of the server or its source: {Text}")]
+    private partial void RequestFailed(Exception exception, string requestId, string text);
 
     [LoggerMessage(LogLevel.Warning, "WFS request {RequestId} could not be answered: {Text}")]
     private partial void NotWritten(string requestId, string text);

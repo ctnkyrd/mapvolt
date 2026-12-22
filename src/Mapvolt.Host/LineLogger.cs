@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Mapvolt.Config;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Mapvolt.Host;
 
@@ -11,7 +13,8 @@ namespace Mapvolt.Host;
 /// except the one line about the open addresses (<see cref="ListeningCategory"/>), which our code writes from the
 /// listen setting and which must stay readable also when the database is on the same address. An exception is written as the type and the message of each exception in the chain, without a stack
 /// trace and without data, and the addresses that a driver adds to its messages (the resolved IP of a host name)
-/// are masked as well.
+/// are masked as well. A message that others wrote is cut after <see cref="MostWritten"/> characters and shows its
+/// hidden signs by number. PostgreSQL's message is not written for the codes that often quote a value of a row.
 /// </summary>
 internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter output) : ILoggerProvider
 {
@@ -19,6 +22,19 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
 
     // Deepest chain that is written. A cycle cannot happen in .NET, but a deep one can.
     private const int MaxDepth = 8;
+
+    // Most errors of one AggregateException that are written.
+    private const int MostInner = 8;
+
+    // Most characters that are written of a message that others wrote.
+    private const int MostWritten = 500;
+
+    // Most characters of such a message that the masks of addresses and of the connection read. A driver message can
+    // be megabytes long. Far more than is written, because a mask can make a text shorter.
+    private const int MostRead = 16 * 1024;
+
+    private const string NotShown =
+        "(message not shown, because it can hold a value of a row; the PostgreSQL log has it)";
 
     public ILogger CreateLogger(string categoryName) => new Line(this, categoryName);
 
@@ -46,23 +62,29 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
         line.Append(IsOurs(category) ? message : secrets.Clean(message));
         if (error is not null)
         {
-            line.Append(" | ").Append(secrets.Clean(MaskAddresses(KeyMask.Of(Describe(error, 0)))));
+            // Each message is masked before it is cut. Once more here, for the names of types and the codes.
+            line.Append(" | ").Append(secrets.Clean(Describe(error, 0)));
         }
         return OneLine(line.ToString());
     }
 
-    private static string Describe(Exception error, int depth)
+    private string Describe(Exception error, int depth)
     {
-        var text = new StringBuilder($"{error.GetType().Name}: {error.Message}");
+        var text = new StringBuilder($"{error.GetType().Name}: {Message(error)}");
         if (depth >= MaxDepth)
         {
             return text.ToString();
         }
         if (error is AggregateException aggregate)
         {
-            foreach (var inner in aggregate.InnerExceptions)
+            foreach (var inner in aggregate.InnerExceptions.Take(MostInner))
             {
                 text.Append(" <- ").Append(Describe(inner, depth + 1));
+            }
+            var rest = aggregate.InnerExceptions.Count - MostInner;
+            if (rest > 0)
+            {
+                text.Append(CultureInfo.InvariantCulture, $" <- and {rest} more");
             }
         }
         else if (error.InnerException is { } cause)
@@ -70,6 +92,75 @@ internal sealed partial class LineLoggerProvider(Secrets secrets, TextWriter out
             text.Append(" <- ").Append(Describe(cause, depth + 1));
         }
         return text.ToString();
+    }
+
+    private string Message(Exception error) =>
+        error switch
+        {
+            // Data exception, broken constraint, error raised by a function: these classes often quote a value.
+            PostgresException { SqlState: ['2', '2' or '3', ..] or ['P', '0', ..] } postgres =>
+                $"{postgres.SqlState} {NotShown}",
+            // Its own message repeats the messages of all errors in it.
+            AggregateException { InnerExceptions.Count: > 0 and var count } => string.Create(
+                CultureInfo.InvariantCulture,
+                $"{count} error(s)"
+            ),
+            // A text of ours says what to do, so nothing cuts it.
+            _ when error.GetType().Namespace?.StartsWith("Mapvolt.", StringComparison.Ordinal) == true => MaskAddresses(
+                KeyMask.Of(error.Message)
+            ),
+            _ => Foreign(error.Message),
+        };
+
+    private string Foreign(string message)
+    {
+        // All of it: a plain search, and no cut can then go through a key.
+        message = KeyMask.Of(message);
+        var end = message.Length <= MostRead ? message.Length : WholeBefore(message, MostRead);
+        return Shown(secrets.Clean(MaskAddresses(message[..end])), cut: end < message.Length);
+    }
+
+    /// <summary>
+    /// The last place at or before <paramref name="end"/> where a cut goes through no value of a connection and no
+    /// address. So the masks find in the part before it what they would find there in the whole text.
+    /// </summary>
+    private int WholeBefore(string text, int end)
+    {
+        int before;
+        do
+        {
+            before = end;
+            while (end > 0 && (IsOfAnAddress(text[end - 1]) || char.IsHighSurrogate(text[end - 1])))
+            {
+                end--;
+            }
+            end = secrets.StartOfValueAcross(text, end);
+        } while (end != before);
+        return end;
+    }
+
+    // Every sign that Address() can match.
+    private static bool IsOfAnAddress(char sign) => char.IsAsciiHexDigit(sign) || sign is '.' or ':' or '[' or ']';
+
+    /// <summary>
+    /// The text with a space for each line end and every other hidden sign by its number, at most
+    /// <see cref="MostWritten"/> characters of it. No sign is written in part.
+    /// </summary>
+    private static string Shown(string text, bool cut)
+    {
+        var shown = new StringBuilder();
+        var lines = text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
+        foreach (var rune in lines.EnumerateRunes())
+        {
+            var sign = Draft.Visible(rune.ToString());
+            if (shown.Length + sign.Length > MostWritten)
+            {
+                cut = true;
+                break;
+            }
+            shown.Append(sign);
+        }
+        return cut ? shown.Append("... (cut)").ToString() : shown.ToString();
     }
 
     /// <summary>The category of the one line that is not value-filtered: the open addresses.</summary>
