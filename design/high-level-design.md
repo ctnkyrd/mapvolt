@@ -511,7 +511,7 @@ A **digest** (a hash of the content) names every compiled part, so unchanged lay
 
 | Command | Does |
 |---|---|
-| `init` | Drafts a document from a database: one layer per geometry table, with key, CRS and a default style |
+| `init` | Drafts a document from a database: one layer per geometry table, with title, geometry column and a default style |
 | `plan` | Validates, connects, compiles, draws a test map and shows the difference to the active revision. Lists large layers with build time and size of their overviews. Warns about missing statistics, index, key and bad row order |
 | `apply` | Stores a new revision if the active one is still the one you planned against, builds what is missing, activates |
 | `rollback 41` | Creates a new revision with the content of 41. History only grows |

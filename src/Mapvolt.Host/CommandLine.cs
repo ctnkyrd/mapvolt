@@ -55,8 +55,9 @@ internal sealed partial record CommandLine(
 
     /// <summary>The arguments win over the environment, the environment over the defaults.</summary>
     /// <exception cref="ArgumentException">
-    /// Unknown command or option, a missing value, or an address that is not <c>host:port</c>. No message repeats a value,
-    /// because a password may have been typed in any place.
+    /// Wrong use, for example an unknown command or option, a missing value, or an address that is not <c>host:port</c>.
+    /// No message repeats a value, because a password may have been typed in any place. Only the name of an unknown
+    /// option is shown, and only if it has the form of a name.
     /// </exception>
     public static CommandLine Parse(string[] args, Func<string, string?> environment)
     {
@@ -100,8 +101,9 @@ internal sealed partial record CommandLine(
         }
 
         config ??= NonEmpty(environment(ConfigVariable));
+        var isFromOption = listen is not null;
         listen ??= NonEmpty(environment(ListenVariable)) ?? DefaultListen;
-        CheckListen(listen);
+        CheckListen(listen, isFromOption);
         return new CommandLine(kind, config, listen);
     }
 
@@ -314,7 +316,7 @@ internal sealed partial record CommandLine(
 
     private static string? NonEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
-    private static void CheckListen(string listen)
+    private static void CheckListen(string listen, bool isFromOption)
     {
         var colon = listen.LastIndexOf(':');
         var host = colon > 0 ? listen[..colon] : "";
@@ -325,9 +327,9 @@ internal sealed partial record CommandLine(
         var hostOk = host.Length > 0 && !host.Any(c => char.IsWhiteSpace(c) || c == '/');
         if (!portOk || !hostOk)
         {
+            var (from, option) = isFromOption ? ("--listen", "--listen ") : (ListenVariable, "");
             throw new ArgumentException(
-                $"The listen address '{listen}' is not host:port with a port from 0 to 65535, "
-                    + $"for example 127.0.0.1:8080 or 0.0.0.0:8080. Change --listen or {ListenVariable}."
+                $"The value of {from} is not host:port with a port from 0 to 65535. It is not shown, because it may hold a password. Write it without http://, for example {option}127.0.0.1:8080 or {option}0.0.0.0:8080."
             );
         }
     }
