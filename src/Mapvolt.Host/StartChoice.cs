@@ -24,6 +24,12 @@ internal sealed partial class StartChoice : IDisposable
 
     public bool IsUnreadable { get; private init; }
 
+    /// <summary>
+    /// Why no layers are served, if the active revision cannot be read. The number is the one that <c>active</c> gave.
+    /// With <c>Pointer</c>, <c>damaged</c> or <c>folder</c>, it is the file <c>active</c> that is at fault.
+    /// </summary>
+    public (long? Number, string Reason, string? Pointer)? Fault { get; private init; }
+
     /// <summary>The data directory as a full path. Null with <c>--config</c>: no command reaches such a server.</summary>
     public string? DataDirectory { get; private set; }
 
@@ -110,13 +116,18 @@ internal sealed partial class StartChoice : IDisposable
         var shown = new OperatorText(Draft.Visible(directory));
         var lines = ImmutableArray.CreateBuilder<Action<ILogger>>();
 
-        StartChoice Unreadable(string reason)
+        long? number = null;
+        string? pointer = null;
+
+        // The status says the same as the log, unless the log has lines above it that the status does not have.
+        StartChoice Unreadable(string reason, string? toStatus = null)
         {
             lines.Add(log => NotRead(log, shown, Draft.Visible(reason)));
             return new()
             {
                 Document = Empty(),
                 IsUnreadable = true,
+                Fault = (number, toStatus ?? reason, pointer),
                 Lines = lines.ToImmutable(),
             };
         }
@@ -134,17 +145,18 @@ internal sealed partial class StartChoice : IDisposable
             var active = store.ReadActive();
             if (active.IsDamaged)
             {
+                pointer = Directory.Exists(Path.Combine(directory, "active")) ? "folder" : "damaged";
                 return Unreadable(
                     "The file 'active' is damaged or missing, so it is not known which revision is live."
                 );
             }
-            if (active.Number is not { } number)
+            if ((number = active.Number) is null)
             {
                 lines.Add(log => NoneActive(log, shown));
                 return new() { Document = Empty(), Lines = lines.ToImmutable() };
             }
 
-            var (revision, error) = store.Read(number);
+            var (revision, error) = store.Read(number.Value);
             if (revision is null)
             {
                 return Unreadable(error!.Message);
@@ -159,13 +171,16 @@ internal sealed partial class StartChoice : IDisposable
                     )
                 );
                 var count = DraftWords.Counted(parsed.Errors.Length, "error");
-                return Unreadable($"Revision {number} has {count}, listed above.");
+                return Unreadable(
+                    $"Revision {number} has {count}, listed above.",
+                    $"Revision {number} has {count}, listed in the log of the server."
+                );
             }
-            lines.Add(log => ActiveRevision(log, shown, number));
+            lines.Add(log => ActiveRevision(log, shown, revision.Facts.Number));
             return new()
             {
                 Document = document,
-                Revision = number,
+                Revision = number.Value,
                 Label = label,
                 Facts = revision.Facts,
                 Lines = lines.ToImmutable(),
