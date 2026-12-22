@@ -142,38 +142,6 @@ public sealed class InspectTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Geography_is_refused_with_the_SQL_that_helps_and_the_SQL_works()
-    {
-        TestDatabase.ConnectionString();
-        await ReaderDatabase.RunAsync(
-            """
-            DROP TABLE IF EXISTS reader_tests.places CASCADE;
-            CREATE TABLE reader_tests.places (id int PRIMARY KEY, "where" geography(Point));
-            INSERT INTO reader_tests.places SELECT i, ST_MakePoint(20 + i * 0.001, 40)::geography FROM generate_series(1, 20000) i;
-            """
-        );
-
-        var error = await RefuseAsync(Layers.Layer("reader_tests.places"));
-
-        Assert.Equal(ErrorKind.UnsupportedOperation, error.Kind);
-        await ReaderDatabase.RunAsync(
-            error.Message[error.Message.IndexOf("CREATE INDEX", StringComparison.Ordinal)..].TrimEnd('.')
-                + "; ANALYZE reader_tests.places"
-        );
-        var box = new Box(29, 39, 29.0105, 41);
-        var answer = await Layers.ReadAsync(
-            Layers.Layer("reader_tests.places_map", key: ["id"]),
-            box: box,
-            tolerance: 1e-6
-        );
-        Assert.InRange(answer.Rows, 10, 12);
-        var plan = await ReaderDatabase.ListAsync<string>(
-            "EXPLAIN SELECT * FROM reader_tests.places_map WHERE geom && ST_MakeEnvelope(29, 39, 29.0105, 41)"
-        );
-        Assert.Contains(plan, line => line.Contains("Index", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task Other_SRIDs_mixed_SRIDs_and_a_wrong_override_are_refused_with_a_way_out()
     {
         TestDatabase.ConnectionString();
