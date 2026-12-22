@@ -76,6 +76,10 @@ internal sealed class ObservedSource(
     {
         // Before any await, so that the wait counts from the call. The check comes before the read itself.
         var began = time.GetTimestamp();
+        if (state.IsClosed)
+        {
+            throw LiveConfigurations.Closed();
+        }
         if (state.IsRefused(name))
         {
             throw Refusal(queries[0]);
@@ -94,6 +98,11 @@ internal sealed class ObservedSource(
             {
                 Judge(error, isInspection: false);
                 throw;
+            }
+            catch (ObjectDisposedException) when (state.IsClosed)
+            {
+                // It began just before the connections were closed, and got none. That says nothing about the source.
+                throw LiveConfigurations.Closed();
             }
             catch (OperationCanceledException)
                 when (!gotChunk && ct.IsCancellationRequested && time.GetElapsedTime(began) >= patience)

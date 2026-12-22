@@ -42,6 +42,7 @@ internal sealed partial class SnapshotLoader
         var results = await Task.WhenAll(
             _layersOf.Where(source => state.BeginQuestion(source.Key)).Select(source => AskAsync(source, limit, ct))
         );
+        ct.ThrowIfCancellationRequested(); // as after the compile
 
         foreach (var result in results)
         {
