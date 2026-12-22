@@ -116,6 +116,7 @@ public sealed class ProjectedTableTests
         }
 
         Assert.Equal(Dump(first.Snapshot), Dump(last.Snapshot));
+        Assert.Single(_projection.Connected); // the operation is not chosen again
     }
 
     // ---- the boxes ----
@@ -161,6 +162,48 @@ public sealed class ProjectedTableTests
         const string World = "-180.000 -90.000 180.000 90.000";
         const string Square = "-20037508.343 -20037508.343 20037508.343 20037508.343"; // of EPSG:3857
         Assert.Equal($"{World}, {Square}, {World}, {World}", Text(result.Snapshot.Layers["beyond"].Extent));
+        Assert.Equal([country, beyond], _projection.Connected.Select(c => c.Extent!.Value)); // raw, for the operation
+    }
+
+    /// <summary>Degrees are no exception: the area of use of the system cuts nothing, only the ends of the world do.</summary>
+    [Fact]
+    public async Task The_box_of_a_table_in_other_degrees_is_cut_only_at_the_ends_of_the_world()
+    {
+        var box = new Box(-200, 40, 60, 95);
+
+        var result = await Active(Layer("lakes"), _ => In(ZoneProjection.Country, box));
+
+        const string Cut = "-180.000 40.000 60.000 90.000";
+        const string Metres = "-20037508.343 4865942.280 6679169.448 20037508.343";
+        Assert.Equal($"{Cut}, {Metres}, {Cut}, {Cut}", Text(result.Snapshot.Layers["lakes"].Extent));
+        Assert.Contains((ZoneProjection.Country.Id, box), _projection.Connected);
+    }
+
+    /// <summary>
+    /// Nothing of the first box has a place, and the others are no boxes, which the projection never sees. The area of
+    /// use stands for all of them, for a layer that is drawn and for one that does not fit.
+    /// </summary>
+    [Theory]
+    [InlineData(9_100_000, 9_200_000, true)]
+    [InlineData(double.NaN, 4_200_000, false)]
+    [InlineData(4_100_000, double.PositiveInfinity, false)]
+    [InlineData(4_200_000, 4_100_000, false)]
+    public async Task A_box_that_cannot_be_used_counts_as_the_area_of_use(double south, double north, bool isBox)
+    {
+        var box = new Box(450_000, south, 550_000, north);
+        var facts = In(ZoneProjection.Zone, box);
+
+        var result = await Active(Layer("drawn") + Layer("off", body: NeedsClass), l =>
+            l.Name == "drawn" ? facts : facts with { Columns = OtherColumns.Columns }
+        );
+
+        const string Zone = "28.500 36.000 31.500 43.000";
+        const string Expected = $"{Zone}, 3172605.488 4300621.372 3506563.960 5311971.847, {Zone}, {Zone}";
+        Assert.Equal(Expected, Text(result.Snapshot.Layers["drawn"].Extent));
+        Assert.Equal(Expected, Text(Assert.Single(result.Snapshot.Unavailable).Extent));
+        Assert.Equal(2, _projection.Connected.Count);
+        Assert.All(_projection.Connected, c => Assert.Equal(isBox ? box : null, c.Extent));
+        Assert.True(!isBox || result.Snapshot.Layers["drawn"].Facts.Extent == box); // as the table gave it
     }
 
     /// <summary>The tables of today: every bit is what the formulas and the old limits give, and there is no operation.</summary>
@@ -218,8 +261,10 @@ public sealed class ProjectedTableTests
         Assert.False(created.IsValid);
         Assert.Equal(created.Errors, active.Errors);
         Assert.All(active.Errors, e => Assert.StartsWith("layers.lost", e.Path, StringComparison.Ordinal));
-        var way = answer == "fits" ? "'EPSG:5257' to 'EPSG:4326'" : "";
-        Assert.Contains(way, Assert.Single(active.Errors).Message, StringComparison.Ordinal);
+        // The missing way is said only of a table that fits otherwise. What else is wrong is not replaced by it.
+        var message = Assert.Single(active.Errors).Message;
+        Assert.Equal(answer == "fits", message.Contains("'EPSG:5257' to 'EPSG:4326'", StringComparison.Ordinal));
+        Assert.Equal(answer == "other columns", message.Contains("\"class\"", StringComparison.Ordinal));
 
         // While it runs like this, the layer stops no other change.
         var running = new RunningConfiguration(Parse(Head + layers), active.Snapshot);
