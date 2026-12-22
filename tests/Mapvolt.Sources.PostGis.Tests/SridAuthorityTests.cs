@@ -13,10 +13,11 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 {
     private const string Drop = "SET client_min_messages = warning; DROP SCHEMA IF EXISTS refsys CASCADE;";
     private const string Table = "\"refsys\".\"zones\"";
-    private const string Advice =
-        " Create a view with ST_Transform(\"geom\", 3857) and an index on the same expression, and use the view as table.";
-    private const string ChosenAdvice =
-        "create a view with ST_Transform(ST_SetSRID(\"geom\", 5255), 3857) and an index on the same expression, use the view as table, and remove srid.";
+    private static readonly string _advice = " " + ViewAdviceTests.ForSrid("\"public\".ST_Transform(\"geom\", 3857)");
+    private static readonly string _chosenAdvice = ViewAdviceTests.ForSrid(
+        "\"public\".ST_Transform(\"public\".ST_SetSRID(\"geom\", 5255), 3857)",
+        ", and remove srid from this layer"
+    );
     private const string Risk = "If the table means another system, its data is drawn in the wrong place.";
 
     private const string Systems =
@@ -99,7 +100,7 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 
         var text = await RefusedAsync(proxy.ConnectionString, 5255);
 
-        Assert.Equal($"{Table} has SRID 5255, which this server does not support.{Advice}", text);
+        Assert.Equal($"{Table} has SRID 5255, which this server does not support.{_advice}", text);
         Assert.Equal(0, proxy.SystemsAsked);
     }
 
@@ -111,7 +112,7 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 
         var text = await RefusedAsync(TestDatabase.ConnectionString(), 102100);
 
-        Assert.Equal($"{Table} has SRID 102100, which is \"ESRI:102100\" and not an EPSG code.{Advice}", text);
+        Assert.Equal($"{Table} has SRID 102100, which is \"ESRI:102100\" and not an EPSG code.{_advice}", text);
     }
 
     /// <summary>
@@ -130,7 +131,7 @@ public sealed class SridAuthorityTests : IAsyncLifetime
 
         Assert.Equal(ErrorKind.UnsupportedOperation, error.Kind);
         Assert.Equal(
-            $"Layer layer: srid is 5255, which this server does not support. {Table} has SRID 0: {ChosenAdvice}",
+            $"Layer layer: srid is 5255, which this server does not support. {Table} has SRID 0. {_chosenAdvice}",
             error.Message
         );
     }
@@ -190,7 +191,7 @@ public sealed class SridAuthorityTests : IAsyncLifetime
         await CreateAsync(Row(authority, number), declared: declared);
         using var proxy = Proxy();
 
-        Assert.Equal($"{Table} has SRID 5254{reason}{Advice}", await RefusedAsync(proxy.ConnectionString, 5254));
+        Assert.Equal($"{Table} has SRID 5254{reason}{_advice}", await RefusedAsync(proxy.ConnectionString, 5254));
     }
 
     /// <summary>Whoever may write into the table chooses the name. It must not fill a log, forge a line or turn the text.</summary>
@@ -203,7 +204,7 @@ public sealed class SridAuthorityTests : IAsyncLifetime
         var text = await RefusedAsync(proxy.ConnectionString, 5254);
 
         Assert.StartsWith($"{Table} has SRID 5254, which is \"", text, StringComparison.Ordinal);
-        Assert.EndsWith($":5254\" and not an EPSG code.{Advice}", text, StringComparison.Ordinal);
+        Assert.EndsWith($":5254\" and not an EPSG code.{_advice}", text, StringComparison.Ordinal);
         Assert.DoesNotContain(text.Select(char.GetUnicodeCategory), kind =>
             kind is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
         );

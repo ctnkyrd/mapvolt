@@ -227,10 +227,10 @@ public sealed class GeometryTypmodTests : IAsyncLifetime
         );
 
         Assert.Equal(ErrorKind.InvalidParameter, error.Kind);
-        Assert.Equal(
+        ViewAdviceTests.AssertAdvises(
             $"Layer layer: column geom of table osm.roads has the geometry kind NurbsCurve, which this server cannot "
-                + $"read (type modifier {typmod}). Leave this layer out, or publish a view that converts the column to "
-                + "lines, for example with ST_CurveToLine.",
+                + $"read (type modifier {typmod}). ",
+            "\"public\".ST_CurveToLine(\"geom\"",
             error.Message
         );
     }
@@ -260,10 +260,10 @@ public sealed class GeometryTypmodTests : IAsyncLifetime
         );
 
         Assert.Equal(ErrorKind.InvalidParameter, error.Kind);
-        Assert.Equal(
+        ViewAdviceTests.AssertAdvises(
             $"Layer layer: column other of table {Schema}.two has the geometry kind NurbsCurve, which this server cannot "
-                + "read (type modifier 1107520). Leave this layer out, or publish a view that converts the column to "
-                + "lines, for example with ST_CurveToLine.",
+                + "read (type modifier 1107520). ",
+            "\"public\".ST_CurveToLine(\"other\"",
             error.Message
         );
     }
