@@ -113,8 +113,10 @@ public sealed class ActiveDocumentSnapshotTests
         Assert.Equal([("day", 500, 10000), ("day", 0, 50000), ("night", 0, 1 / 0.0), ("default", 0, 1 / 0.0)], ranges);
     }
 
-    // Longitude and latitude, then EPSG:3857 from the formula of EPSG method 1024, computed outside this project.
-    private const string Here = "10.000 50.000 11.000 51.000, 1113194.908 6446275.841 1224514.399 6621293.723";
+    // Longitude and latitude, then EPSG:3857 from the formula of EPSG method 1024, computed outside this project, then
+    // EPSG:4326 and CRS:84, which are east first inside the server.
+    private const string Degrees = "10.000 50.000 11.000 51.000";
+    private const string Here = $"{Degrees}, 1113194.908 6446275.841 1224514.399 6621293.723, {Degrees}, {Degrees}";
     private const string InDocument = "    srid: 4326\n    extent: [10, 50, 11, 51]\n";
     private const string Elsewhere = "    srid: 4326\n    extent: [20, 50, 21, 51]\n";
 
@@ -156,7 +158,9 @@ public sealed class ActiveDocumentSnapshotTests
         var extent = Assert.Single(result.Snapshot.Unavailable).Extent;
         Assert.Equal(
             expected,
-            extent is null ? "not known" : $"{Text(extent.Geographic)}, {Text(Assert.Single(extent.Published).Box)}"
+            extent is null
+                ? "not known"
+                : string.Join(", ", extent.Published.Select(p => p.Box).Prepend(extent.Geographic).Select(Text))
         );
     }
 }

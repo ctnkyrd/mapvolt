@@ -158,12 +158,10 @@ public sealed class AccessDocumentTests
             TestContext.Current.CancellationToken
         );
 
-        Assert.Equal(
-            [
-                "line 7, column 9: server.crs: EPSG:5254 is not offered. This version draws maps in EPSG:3857 only.",
-                "line 7, column 22: server.crs: EPSG:2320 is not offered. This version draws maps in EPSG:3857 only.",
-            ],
-            result.Warnings.Select(w => w.ToString())
+        Assert.Collection(
+            result.Warnings.Select(w => w.ToString()),
+            first => Assert.StartsWith("line 7, column 9: server.crs: EPSG:5254 is not offered.", first),
+            second => Assert.StartsWith("line 7, column 22: server.crs: EPSG:2320 is not offered.", second)
         );
     }
 

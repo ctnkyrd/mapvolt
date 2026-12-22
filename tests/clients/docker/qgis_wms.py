@@ -24,15 +24,15 @@ log = []
 app.messageLog().messageReceived.connect(lambda message, tag, level: log.append({"tag": tag, "level": int(level), "message": message}))
 
 
-def wms_layer(name, layers, styles="default", fmt="image/png"):
-    uri = f"crs=EPSG:3857&dpiMode=7&format={fmt}&layers={layers}&styles={styles}&url={base}/wms?"
+def wms_layer(name, layers, styles="default", fmt="image/png", crs="EPSG:3857"):
+    uri = f"crs={crs}&dpiMode=7&format={fmt}&layers={layers}&styles={styles}&url={base}/wms?"
     return QgsRasterLayer(uri, name, "wms")
 
 
-def draw(layers, extent, size, path, background="white"):
+def draw(layers, extent, size, path, background="white", crs="EPSG:3857"):
     settings = QgsMapSettings()
     settings.setLayers(layers)
-    settings.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:3857"))
+    settings.setDestinationCrs(QgsCoordinateReferenceSystem(crs))
     settings.setExtent(extent)
     settings.setOutputSize(QSize(*size))
     settings.setOutputDpi(96)
@@ -56,6 +56,14 @@ if mode == "test":
     if compass.isValid():
         # The box of the seed example: 256 x 256 map units on 256 x 256 pixels, one unit a pixel.
         result["draw_errors"] = draw([compass], QgsRectangle(3600000, 4800000, 3600256, 4800256), (256, 256), f"{out}/compass.png")
+
+    # The same box in degrees, by ST_Transform of PostGIS 3.7.0. QGIS takes it east first and asks north first where it has to.
+    result["degrees"] = {}
+    for name, crs in (("EPSG:4326", "EPSG:4326"), ("CRS:84", "OGC:CRS84")):  # the name in WMS, the name in QGIS
+        layer = wms_layer(name, "compass", crs=name)
+        box = QgsRectangle(32.33935022830277, 39.5447121794509, 32.34164991543012, 39.54648550985632)
+        errors = draw([layer], box, (256, 256), f"{out}/{name.replace(':', '')}.png", crs=crs)
+        result["degrees"][name] = {"valid": layer.isValid(), "crs": layer.crs().authid(), "errors": errors}
 
     # A layer name the server does not know. QGIS checks the names against the Capabilities by itself.
     wrong = wms_layer("wrong", "nosuchlayer", "")

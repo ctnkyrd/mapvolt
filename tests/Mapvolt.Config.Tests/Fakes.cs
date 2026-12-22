@@ -87,7 +87,7 @@ internal sealed class FakeSources(FakeSource source) : IVectorSources
 }
 
 /// <summary>
-/// EPSG:3857 and EPSG:4326 with the spherical formula, as PostGIS gives them (the world of EPSG:3857 ends at
+/// EPSG:3857, EPSG:4326 and CRS:84 with the spherical formula, as PostGIS gives them (the world of EPSG:3857 ends at
 /// 85.0511287798066 degrees). Counts the states it keeps in slots, to see that the compiler gives them back.
 /// </summary>
 internal sealed class FakeProjection : IProjection
@@ -98,6 +98,8 @@ internal sealed class FakeProjection : IProjection
     public static readonly Crs Mercator = new("EPSG:3857", false, false, 1, new Box(-Edge, -Edge, Edge, Edge));
     public static readonly Crs Wgs84 = new("EPSG:4326", true, true, Math.PI / 180, new Box(-180, -90, 180, 90));
 
+    public static readonly Crs Crs84 = Wgs84 with { Id = "CRS:84", NorthFirst = false };
+
     public int StatesCreated { get; private set; }
     public int StatesAlive { get; private set; }
 
@@ -106,17 +108,18 @@ internal sealed class FakeProjection : IProjection
         {
             "EPSG:3857" => Mercator,
             "EPSG:4326" => Wgs84,
+            "CRS:84" => Crs84,
             _ => throw new MapvoltException(ErrorKind.UnknownCrs, $"The coordinate system {id} is not known."),
         };
 
     public Box? TransformBounds(ICpuSlot slot, Crs from, Crs to, Box box)
     {
         _ = slot.State(() => new State(this));
-        return (from.Id, to.Id) switch
+        return (from.IsGeographic, to.IsGeographic) switch
         {
-            ("EPSG:4326", "EPSG:3857") => new Box(X(box.MinX), Y(box.MinY), X(box.MaxX), Y(box.MaxY)),
-            ("EPSG:3857", "EPSG:4326") => new Box(Lon(box.MinX), Lat(box.MinY), Lon(box.MaxX), Lat(box.MaxY)),
-            _ => null,
+            (true, false) => new Box(X(box.MinX), Y(box.MinY), X(box.MaxX), Y(box.MaxY)),
+            (false, true) => new Box(Lon(box.MinX), Lat(box.MinY), Lon(box.MaxX), Lat(box.MaxY)),
+            _ => box,
         };
     }
 

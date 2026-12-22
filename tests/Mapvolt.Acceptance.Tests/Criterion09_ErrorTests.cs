@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Mapvolt.Acceptance.Tests.Support;
 
 namespace Mapvolt.Acceptance.Tests;
@@ -132,11 +133,33 @@ public sealed class Criterion09_ErrorTests(TestDatabase database, Criterion09_Er
     [InlineData("EPSG:5254")]
     [InlineData("EPSG:999999")]
     [InlineData("urn:ogc:def:crs:EPSG::3857")] // section 5: WMS takes EPSG:n only
+    [InlineData("OGC:CRS84")]
     [InlineData("mercator")]
     public async Task A_coordinate_system_that_is_not_published(string crs)
     {
-        await AssertErrorAsync(MapQuery.Of("compass").With("CRS", crs), "InvalidCRS", "EPSG:3857");
-        await AssertErrorAsync(MapQuery.Of("compass").AsVersion111().With("SRS", crs), "InvalidSRS", "EPSG:3857");
+        Assert.Equal(["EPSG:3857", "EPSG:4326", "CRS:84"], await OfferedInsteadAsync("1.3.0", crs));
+        Assert.Equal(["EPSG:3857", "EPSG:4326"], await OfferedInsteadAsync("1.1.1", crs));
+    }
+
+    /// <summary>Section 5: CRS:84 is a name of 1.3.0 only. The text names what 1.1.1 has, and not CRS:84 as a choice.</summary>
+    [Fact]
+    public async Task CRS_84_is_not_a_name_of_1_1_1()
+    {
+        Assert.Equal(["EPSG:3857", "EPSG:4326"], await OfferedInsteadAsync("1.1.1", "CRS:84"));
+    }
+
+    /// <summary>The systems that the text of the error names, in their order, without the one that was asked for.</summary>
+    private async Task<IEnumerable<string>> OfferedInsteadAsync(string version, string crs)
+    {
+        var query = MapQuery.Of("compass");
+        var error = await (await city.GetAsync(database)).GetErrorAsync(
+            version == "1.1.1" ? query.AsVersion111().With("SRS", crs) : query.With("CRS", crs)
+        );
+        Assert.Equal(HttpStatusCode.OK, error.Status);
+        Assert.Equal(version == "1.1.1" ? "InvalidSRS" : "InvalidCRS", error.Code);
+        var names = Regex.Matches(error.Text, @"\b(EPSG|CRS):[0-9]+").Select(name => name.Value).ToList();
+        names.Remove(crs); // once: the text repeats what was asked for
+        return names;
     }
 
     [Theory]

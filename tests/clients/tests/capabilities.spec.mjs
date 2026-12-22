@@ -13,11 +13,18 @@ test("OpenLayers 10.11.0 reads the Capabilities: version, layers, styles, CRS an
   expect(capabilities.Service.Title).toBe("Client tests");
   expect(capabilities.Capability.Request.GetMap.Format).toEqual(["image/png"]);
   const root = capabilities.Capability.Layer;
-  expect(root.CRS).toEqual(["EPSG:3857"]);
+  expect(root.CRS).toEqual(["EPSG:3857", "EPSG:4326", "CRS:84"]);
   expect(root.EX_GeographicBoundingBox).toHaveLength(4);
   const layers = Object.fromEntries(root.Layer.map((l) => [l.Name, l]));
   expect(Object.keys(layers).sort()).toEqual(["compass", "parcels", "roads", "stops"]);
   expect(layers.compass.Style.map((s) => s.Name)).toEqual(["default", "night"]);
   const box = layers.compass.BoundingBox.find((b) => b.crs === "EPSG:3857");
   expect(box.extent).toEqual([3600029.9, 4800018.4, 3600230.1, 4800251.6]);
+  // The same box by ST_Transform of PostGIS 3.7.0. OpenLayers gives the numbers as they stand in the document:
+  // north first in EPSG:4326, east first in CRS:84.
+  const [west, south, east, north] = [32.339618824573, 39.544839639085, 32.341417251772, 39.546455031123];
+  for (const [crs, corners] of [["EPSG:4326", [south, west, north, east]], ["CRS:84", [west, south, east, north]]]) {
+    const { extent } = layers.compass.BoundingBox.find((b) => b.crs === crs);
+    corners.forEach((corner, i) => expect(extent[i], `${crs}, number ${i + 1}`).toBeCloseTo(corner, 9));
+  }
 });

@@ -38,6 +38,29 @@ public sealed class Criterion02_StartWithoutDocumentTests : IAsyncLifetime
         Assert.Empty(root.Descendants(Wms.Namespace + "Layer").Elements(Wms.Namespace + "Name"));
     }
 
+    /// <summary>Without layers the box of each system is the whole of it. CRS:84 is not a name of 1.1.1.</summary>
+    [Theory]
+    [InlineData("1.3.0", "CRS", "EPSG:4326 -90 -180 90 180", "CRS:84 -180 -90 180 90")]
+    [InlineData("1.1.1", "SRS", "EPSG:4326 -180 -90 180 90")]
+    public async Task Capabilities_offer_the_same_systems_as_with_layers(
+        string version,
+        string name,
+        params string[] boxes
+    )
+    {
+        var path = $"/wms?SERVICE=WMS&VERSION={version}&REQUEST=GetCapabilities";
+        using var answer = await _server.Client.GetAsync(path, Ct);
+
+        var root = (await Wms.ReadDocumentAsync(answer)).Descendants().Single(e => e.Name.LocalName == "Layer");
+        var systems = root.Elements().Where(e => e.Name.LocalName == name).Select(e => e.Value);
+        Assert.Equal(["EPSG:3857", .. boxes.Select(box => box.Split(' ')[0])], systems);
+        string[] parts = [name, "minx", "miny", "maxx", "maxy"];
+        var written = root.Elements()
+            .Where(e => e.Name.LocalName == "BoundingBox")
+            .Select(box => string.Join(' ', parts.Select(part => (string?)box.Attribute(part))));
+        Assert.Equal(boxes, written.Skip(1));
+    }
+
     [Fact]
     public async Task A_map_of_any_layer_says_that_the_layer_is_unknown()
     {

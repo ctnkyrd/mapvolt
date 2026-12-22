@@ -287,21 +287,21 @@ public sealed class CompilerTests
     }
 
     [Fact]
-    public async Task Every_coordinate_system_but_EPSG_3857_is_a_warning_and_is_left_out_of_the_snapshot()
+    public async Task A_coordinate_system_that_is_not_offered_is_a_warning_and_is_left_out_of_the_snapshot()
     {
-        // EPSG:4326 is known to the projection, and still not offered: the MVP draws EPSG:3857 only.
         var text = "version: 1\nserver:\n  crs: [\"EPSG:4326\", \"EPSG:3857\", \"EPSG:5254\"]\n";
 
         var result = await Compile(text, Source());
 
         Assert.True(result.IsValid);
-        Assert.Equal(["EPSG:3857"], result.Snapshot.Server.Crs);
-        Assert.Equal(["server.crs[0]", "server.crs[2]"], result.Warnings.Select(w => w.Path));
-        var warning = result.Warnings[0];
-        Assert.Equal((3, 9), (warning.Line, warning.Column));
-        Assert.Equal(
-            "server.crs: EPSG:4326 is not offered. This version draws maps in EPSG:3857 only.",
-            warning.Message
+        Assert.Equal(["EPSG:4326", "EPSG:3857"], result.Snapshot.Server.Crs);
+        // Offered anyway: a name in the document neither repeats a system nor changes the default.
+        Assert.Equal(["EPSG:3857", "EPSG:4326", "CRS:84"], result.Snapshot.PublishedCrs.Select(crs => crs.Id));
+        var warning = Assert.Single(result.Warnings);
+        Assert.Equal(("server.crs[2]", 3, 35), (warning.Path, warning.Line, warning.Column));
+        Assert.StartsWith("server.crs: EPSG:5254 is not offered. ", warning.Message, StringComparison.Ordinal);
+        Assert.All(["EPSG:3857", "EPSG:4326", "CRS:84"], id =>
+            Assert.Contains(id, warning.Message, StringComparison.Ordinal)
         );
     }
 

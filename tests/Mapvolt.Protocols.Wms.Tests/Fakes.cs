@@ -18,6 +18,7 @@ internal sealed class FakeProjection : IProjection
 
     public static readonly Crs Mercator = new("EPSG:3857", false, false, 1, new Box(-Edge, -Edge, Edge, Edge));
     public static readonly Crs Wgs84 = new("EPSG:4326", true, true, Math.PI / 180, new Box(-180, -90, 180, 90));
+    public static readonly Crs Crs84 = Wgs84 with { Id = "CRS:84", NorthFirst = false };
     public static readonly Crs Tm30 = new("EPSG:5254", true, false, 1, new Box(200_000, 3_900_000, 800_000, 4_700_000));
 
     /// <summary>Counts what was created in slots and what is still alive there.</summary>
