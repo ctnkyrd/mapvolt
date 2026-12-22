@@ -74,7 +74,57 @@ public sealed class SurveyRightsTests : IAsyncLifetime
         Assert.Equal([$"t {line}"], Surveys.Lines(survey));
         if (columns == "geom")
         {
-            Assert.Contains("\"id\"", survey.Tables[0].Problem!.Text, StringComparison.Ordinal);
+            var text = survey.Tables[0].Problem!.Text;
+            Assert.Contains("SELECT (\"id\")", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("has no key", text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A map tells rows without a key apart by their place, which rights on single columns do not cover. The text never
+    /// leads to a right on the whole table, and whoever names a key as it says gets a map. A view has no such place.
+    /// </summary>
+    [Theory]
+    [InlineData("(name, geom)", true)]
+    [InlineData("(geom)", true)]
+    [InlineData("", false)]
+    public async Task A_table_without_a_key_and_with_rights_on_columns_needs_a_key(string columns, bool isRefused)
+    {
+        await RightsSchema.AllowSchemaAsync();
+        await RightsSchema.RunAsync(
+            $"""
+            CREATE TABLE parts (name text, secret text, geom geometry(Point, 3857)) PARTITION BY LIST (name);
+            CREATE TABLE parts_rest PARTITION OF parts DEFAULT;
+            CREATE TABLE plain (name text, secret text, geom geometry(Point, 3857));
+            INSERT INTO parts SELECT 'n', 's', 'SRID=3857;POINT(1 1)';
+            INSERT INTO plain SELECT * FROM parts;
+            CREATE VIEW seen AS SELECT * FROM plain;
+            GRANT SELECT {columns} ON parts, plain, seen TO {Reader};
+            """
+        );
+
+        var survey = await RunAsync();
+
+        var end = isRefused ? ", rights on columns" : "";
+        var found = isRefused ? "Other" : "3857 Point";
+        Assert.Equal(
+            [$"parts geom: {found}{end}", $"plain geom: {found}{end}", $"seen geom: 3857 Point{end}"],
+            Surveys.Lines(survey)
+        );
+        await using var sources = RightsSchema.Sources();
+        foreach (var table in survey.Tables.Where(t => t.Problem is not null))
+        {
+            Assert.Equal(
+                "It has no key, and the user of the connection may read single columns only, so a map cannot tell its "
+                    + "rows apart. Add it under layers with source, table, geometry and key: <column>, a column that is "
+                    + "unique and never NULL. If the user may not read that column, grant SELECT on that one column "
+                    + "only, never on the whole table.",
+                table.Problem!.Text
+            );
+            await RightsSchema.RunAsync($"GRANT SELECT (name) ON {table.QuotedName} TO {Reader}");
+            var layer = RightsSchema.Layer(table.Name, key: ["name"]);
+            var facts = await sources.Get("city").InspectAsync(layer, TestContext.Current.CancellationToken);
+            Assert.Equal(1, (await RightsSchema.DrawAsync(sources.Get("city"), layer, facts)).Rows);
         }
     }
 
