@@ -411,7 +411,7 @@ public static partial class SnapshotCompiler
 
         if (styles.Count == 0)
         {
-            styles.Add(DefaultStyle.Create(layer.Definition.Name, kind, colours));
+            styles.Add(DefaultStyle.Create(colours.Next(layer.Definition.Name), kind));
         }
 
         return (conditions.ToImmutable(), styles.ToImmutable());
