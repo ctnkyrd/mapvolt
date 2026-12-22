@@ -9,13 +9,14 @@ public sealed class SourceErrorTests
     private static readonly SourceDefinition _city = new("city", "env:CITY_DB", GeometryEncoding.Twkb, 1.1);
     private static readonly PostGisLimits _limits = new() { Deadline = TimeSpan.FromSeconds(7) };
 
-    private static async Task<MapvoltException> TranslateAsync(Exception error)
+    private static async Task<MapvoltException> TranslateAsync(Exception error, QueryPurpose? purpose = null)
     {
         await using var database = new Database(_city, _ => "Host=db;Username=reader", _limits);
-        return database.Translate(error, "roads");
+        return database.Translate(error, "roads", purpose);
     }
 
-    private static PostgresException Postgres(string state) => new("secret detail", "ERROR", "ERROR", state);
+    private static PostgresException Postgres(string state, string severity = "ERROR", string? shown = null) =>
+        new("secret detail", shown ?? severity, severity, state);
 
     [Fact]
     public async Task A_statement_that_ran_out_of_time_is_busy_and_not_an_outage()
@@ -35,7 +36,46 @@ public sealed class SourceErrorTests
     [InlineData(PostgresErrorCodes.CannotConnectNow)]
     [InlineData(PostgresErrorCodes.AdminShutdown)]
     public async Task A_database_that_refuses_the_login_is_unavailable(string state) =>
-        Assert.Equal(ErrorKind.SourceUnavailable, (await TranslateAsync(Postgres(state))).Kind);
+        Assert.Equal(ErrorKind.SourceUnavailable, (await TranslateAsync(Postgres(state, "FATAL"))).Kind);
+
+    /// <summary>
+    /// An error of PostgreSQL in an inspection belongs to the table, and one that ends the session to the source. The
+    /// word that is shown follows <c>lc_messages</c>. The code decides nothing: that of a foreign server that is away
+    /// looks like one of our own connection. A name in our own statement is gone when the table was just dropped.
+    /// </summary>
+    [Theory]
+    [InlineData("ERROR", "HATA", ErrorKind.Busy)]
+    [InlineData("FATAL", "ÖLÜMCÜL", ErrorKind.SourceUnavailable)]
+    [InlineData("PANIC", "PANİK", ErrorKind.SourceUnavailable)]
+    public async Task The_severity_tells_an_error_of_the_table_from_one_of_the_source(
+        string severity,
+        string shown,
+        ErrorKind kind
+    )
+    {
+        foreach (var state in new[] { "08001", "08006", "22012", "42P01", "57P01", "P0001" })
+        {
+            Assert.Equal((state, kind), (state, (await TranslateAsync(Postgres(state, severity, shown))).Kind));
+        }
+    }
+
+    [Fact]
+    public async Task A_row_that_is_too_large_keeps_its_kind_in_an_inspection() =>
+        Assert.Equal(ErrorKind.LimitReached, (await TranslateAsync(Postgres("54000"))).Kind);
+
+    /// <summary>Only an inspection has other tables to ask. A read keeps the kind that it has always had.</summary>
+    [Theory]
+    [InlineData(QueryPurpose.Map)]
+    [InlineData(QueryPurpose.Features)]
+    [InlineData(QueryPurpose.Count)]
+    public async Task An_error_of_a_read_stays_unavailable_whatever_its_severity(QueryPurpose purpose)
+    {
+        foreach (var state in new[] { "08001", "22012", "42P01", "P0001" })
+        {
+            var error = await TranslateAsync(Postgres(state), purpose);
+            Assert.Equal((state, ErrorKind.SourceUnavailable), (state, error.Kind));
+        }
+    }
 
     /// <summary>The timeout of the driver comes later than that of PostgreSQL: the server went silent.</summary>
     [Fact]

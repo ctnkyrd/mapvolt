@@ -186,24 +186,28 @@ public sealed class ReadRefusedCasesTests
 
     /// <summary>
     /// Without an extent the inspection reads rows of the foreign table, and so reaches the remote server. A remote
-    /// table that is gone makes the source unavailable for the layer. It is not a function that fails.
+    /// table, database or server that is gone says nothing about our own source, and may come back. It is not a
+    /// function that fails. For PostgreSQL each is an error, also a remote server that ends the login with FATAL.
     /// </summary>
-    [Fact]
-    public async Task An_inspection_of_a_foreign_table_whose_remote_table_is_gone_is_not_a_function_refusal()
+    [Theory]
+    [InlineData("DROP TABLE reader_tests.refused_remote", "42P01")]
+    [InlineData("ALTER SERVER refused_loop OPTIONS (SET port '1')", "08001")]
+    [InlineData("ALTER SERVER refused_loop OPTIONS (SET dbname 'mapvolt_nowhere')", "08001")]
+    public async Task An_inspection_of_a_foreign_table_whose_remote_side_is_gone_is_busy(string sql, string state)
     {
         try
         {
             await CreateForeignAsync();
-            await ReaderDatabase.RunAsync("DROP TABLE reader_tests.refused_remote");
+            await ReaderDatabase.RunAsync(sql);
             await using var sources = ReaderDatabase.Sources();
 
             var error = await Assert.ThrowsAsync<MapvoltException>(async () =>
                 await sources.Get("city").InspectAsync(Layers.Layer("refused_foreign.remote", key: ["id"]), Ct)
             );
 
-            Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
             Assert.DoesNotContain("calls a function that fails", error.Message, StringComparison.Ordinal);
-            Assert.Equal("42P01", Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
+            var cause = Assert.IsType<PostgresException>(error.GetBaseException());
+            Assert.Equal((state, "ERROR", ErrorKind.Busy), (cause.SqlState, cause.InvariantSeverity, error.Kind));
         }
         finally
         {
