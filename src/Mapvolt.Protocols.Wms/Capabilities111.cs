@@ -33,8 +33,7 @@ internal static class Capabilities111
     /// <param name="places">Gets the places of <see cref="SharedLayers"/>. Null: only the start is written.</param>
     private static byte[] Write(Capabilities content, string address, LayerExtent root, List<int>? places)
     {
-        // Only names of EPSG: CRS:84 came with 1.3.0.
-        var published = content.Crs.Where(IsSrs).ToImmutableArray();
+        var published = WmsVersion.V111.Offered(content.Crs);
         using var buffer = new MemoryStream();
         var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true };
         using (var xml = XmlWriter.Create(buffer, settings))
@@ -95,8 +94,6 @@ internal static class Capabilities111
         return buffer.ToArray();
     }
 
-    private static bool IsSrs(Crs crs) => crs.Id.StartsWith("EPSG:", StringComparison.Ordinal);
-
     private static void Layer(XmlWriter xml, ImmutableArray<Crs> published, OfferedLayer layer)
     {
         xml.WriteStartElement("Layer");
@@ -140,7 +137,7 @@ internal static class Capabilities111
             new AxisBox(extent.Geographic.MinX, extent.Geographic.MinY, extent.Geographic.MaxX, extent.Geographic.MaxY)
         );
         xml.WriteEndElement();
-        foreach (var (crs, east) in extent.Published.Where(box => IsSrs(box.Crs)))
+        foreach (var (crs, east) in extent.Published.Where(box => WmsVersions.IsEpsg(box.Crs)))
         {
             xml.WriteStartElement("BoundingBox");
             xml.WriteAttributeString("SRS", crs.Id);

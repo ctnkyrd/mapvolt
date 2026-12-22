@@ -30,7 +30,7 @@ internal sealed class GetMapReader
     {
         var version = ReadVersion(parameters);
         var layers = ReadLayers(parameters, snapshot, client, out var unavailable);
-        var crs = ReadCrs(parameters, version, snapshot.PublishedCrs);
+        var crs = ReadCrs(parameters, version, version.Offered(snapshot.PublishedCrs));
         var size = new PixelSize(
             ReadSide(parameters, WmsParameter.Width, pictureSide),
             ReadSide(parameters, WmsParameter.Height, pictureSide)
@@ -179,7 +179,7 @@ internal sealed class GetMapReader
         );
     }
 
-    private static Crs ReadCrs(WmsParameters parameters, WmsVersion version, ImmutableArray<Crs> published)
+    private static Crs ReadCrs(WmsParameters parameters, WmsVersion version, ImmutableArray<Crs> offered)
     {
         var (expected, other) =
             version == WmsVersion.V130 ? (WmsParameter.Crs, WmsParameter.Srs) : (WmsParameter.Srs, WmsParameter.Crs);
@@ -193,11 +193,11 @@ internal sealed class GetMapReader
             throw new MapvoltException(
                 ErrorKind.MissingParameter,
                 $"{name} is missing or empty. WMS {(version == WmsVersion.V130 ? "1.3.0" : "1.1.1")} expects it."
-                    + $"{found} Add {name}={published[0].Id}."
+                    + $"{found} Add {name}={offered[0].Id}."
             );
         }
-        // Only what the snapshot publishes; the first entry is the default.
-        foreach (var crs in published)
+        // Only what the Capabilities of this version show; the first entry is the default.
+        foreach (var crs in offered)
         {
             if (crs.Id == id)
             {
@@ -207,7 +207,7 @@ internal sealed class GetMapReader
 
         throw new MapvoltException(
             ErrorKind.UnknownCrs,
-            $"{name} {RequestText.Quote(id)} is not offered. Use one of: {string.Join(", ", published.Select(crs => crs.Id))}."
+            $"{name} {RequestText.Quote(id)} is not offered. Use one of: {string.Join(", ", offered.Select(crs => crs.Id))}."
         );
     }
 
