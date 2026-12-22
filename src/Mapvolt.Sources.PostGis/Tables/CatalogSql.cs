@@ -117,9 +117,12 @@ internal static class CatalogSql
     /// The tables and views of a survey, c, in their schemas, n. $1 is a schema, or NULL for all. Left out: the schemas
     /// of the system and of sessions, partitions, and the members of extensions.
     /// </summary>
-    private const string Surveyed = """
-        c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[]) AND NOT c.relispartition
-          AND n.nspname OPERATOR(pg_catalog.<>) 'information_schema'
+    private const string Surveyed = $"{OfTables} AND NOT c.relispartition\n  {InSchemas}";
+
+    private const string OfTables = """c.relkind OPERATOR(pg_catalog.=) ANY ('{r,p,f,v,m}'::pg_catalog."char"[])""";
+
+    private const string InSchemas = """
+        AND n.nspname OPERATOR(pg_catalog.<>) 'information_schema'
           AND NOT pg_catalog.starts_with(n.nspname::pg_catalog.text, 'pg_')
           AND ($1 IS NULL OR n.nspname OPERATOR(pg_catalog.=) $1)
           AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
@@ -130,7 +133,8 @@ internal static class CatalogSql
     /// <summary>
     /// The first statement of a survey. $1 schema, or NULL. Whether the user is, or can become, a role that reaches
     /// outside the database; whether one that reads closed rows; whether the schema and PostGIS exist; the number of
-    /// tables and views. The user of the session counts as well, because the code of a view can go back to it.
+    /// tables and views, and of partitions. The user of the session counts as well, because the code of a view can go
+    /// back to it.
     /// </summary>
     public const string DraftCounts = $$"""
         SELECT EXISTS (SELECT FROM pg_catalog.pg_roles r
@@ -149,7 +153,12 @@ internal static class CatalogSql
                (SELECT pg_catalog.count(*)
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
-        WHERE {{Surveyed}})
+        WHERE {{Surveyed}}),
+               (SELECT pg_catalog.count(*)
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+        WHERE {{OfTables}} AND c.relispartition
+          {{InSchemas}})
         """;
 
     /// <summary>

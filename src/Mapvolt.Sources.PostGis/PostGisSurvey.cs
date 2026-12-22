@@ -94,7 +94,10 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = options.Parallel, CancellationToken = ct };
         // The first error cancels the other checks, and is thrown when they have ended.
         await Parallel.ForAsync(0, _total, parallel, CheckOneAsync).ConfigureAwait(false);
-        return new Survey([.. found], (int)Math.Max(0, counts.Tables - _total), counts.WideRights);
+        return new Survey([.. found], (int)Math.Max(0, counts.Tables - _total), counts.WideRights)
+        {
+            Partitions = (int)counts.Partitions,
+        };
 
         async ValueTask CheckOneAsync(int i, CancellationToken stop)
         {

@@ -12,7 +12,14 @@ internal sealed record IndexInfo(bool IsUnique, bool IsSpatial, ImmutableArray<s
 internal sealed record SridAuthority(string? Name, int? Number);
 
 /// <summary>What a survey asks first. See <see cref="CatalogSql.DraftCounts"/>.</summary>
-internal sealed record DraftCounts(bool IsPowerful, bool WideRights, bool HasSchema, bool HasPostGis, long Tables);
+internal sealed record DraftCounts(
+    bool IsPowerful,
+    bool WideRights,
+    bool HasSchema,
+    bool HasPostGis,
+    long Tables,
+    long Partitions
+);
 
 /// <summary>One column of the listing of a survey. See <see cref="CatalogSql.DraftColumns"/>.</summary>
 internal sealed record DraftColumn(
@@ -113,7 +120,7 @@ internal sealed partial class Catalog(NpgsqlConnection connection, CancellationT
             {
                 await reader.ReadAsync(ct).ConfigureAwait(false);
                 bool Is(int column) => reader.GetBoolean(column);
-                return new DraftCounts(Is(0), Is(1), Is(2), Is(3), reader.GetInt64(4));
+                return new DraftCounts(Is(0), Is(1), Is(2), Is(3), reader.GetInt64(4), reader.GetInt64(5));
             },
             schema
         );

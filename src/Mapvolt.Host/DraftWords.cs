@@ -52,6 +52,15 @@ internal sealed record DraftWords(
         return new(header, LayersOf(published), [.. leftOut], reasons, notChecked);
     }
 
+    /// <summary>For the header of the draft and for the terminal. Null: there are none.</summary>
+    internal static string? PartitionLine(int count) =>
+        count switch
+        {
+            0 => null,
+            1 => "1 partition is not listed, because it is part of a partitioned table.",
+            _ => $"{count:N0} partitions are not listed, because each is part of a partitioned table.",
+        };
+
     /// <summary>Null: a layer. Else the section; a hidden name never gets into one with statements.</summary>
     private static TableProblemKind? PlaceOf(SurveyedTable table)
     {
@@ -84,6 +93,7 @@ internal sealed record DraftWords(
         }
 
         string[] only = schema is null ? [] : [$"Only the schema \"{schema}\" was read."];
+        string[] partitions = PartitionLine(survey.Partitions) is { } line ? [line] : [];
         if (layers > 0)
         {
             var left = (total - layers) switch
@@ -103,6 +113,7 @@ internal sealed record DraftWords(
             );
             lines.AddRange(only);
             lines.Add($"{Counted(layers, "layer")}. {left}{without}");
+            lines.AddRange(partitions);
             lines.Add("Start the server with: mapvolt serve --config <this file>");
         }
         else if (total > 0)
@@ -115,6 +126,7 @@ internal sealed record DraftWords(
                     : $"None of the {total:N0} tables with a geometry or geography column became a layer:"
             );
             lines.AddRange(reasons.Select(r => "  " + r));
+            lines.AddRange(partitions);
             lines.Add("The end of this file says what to do. Then run mapvolt init again, into a new file.");
             lines.Add("The server starts with this file, but it has no map to show.");
         }
@@ -126,6 +138,7 @@ internal sealed record DraftWords(
                     ? "No table or view in this database has a geometry or geography column."
                     : $"No table or view in schema \"{schema}\" has a geometry or geography column."
             );
+            lines.AddRange(partitions);
             lines.Add(
                 schema is null ? "Check that the connection names the right database." : "Check the name of the schema."
             );
