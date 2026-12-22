@@ -13,8 +13,7 @@ sources:
 layers:
   cadastre_buildings_3857:
     # No key: maps work, WFS does not offer this layer.
-    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL.
-    # Columns that may fit: "gid", "usage", "name".
+    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL. init did not check any column for this.
     # The geometry column declares no SRID. The first rows say 3857, so srid is written below.
     # The geometry column can hold several kinds of shapes, so the rule has a part for each.
     title: buildings_3857
@@ -51,8 +50,7 @@ layers:
     # NAME: "osm"."roads" already has the layer name osm_roads, so this layer is osm_roads_2.
     # Clients that ask for osm_roads get "osm"."roads". Check that this is what you want.
     # No key: maps work, WFS does not offer this layer.
-    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL.
-    # Column that may fit: "osm_id".
+    # For WFS, add key: <column> to this layer, with a column whose values are unique and never NULL. init did not check any column for this.
     # No extent found (the table is empty, large or slow), so WMS clients zoom to the whole world.
     # If you know the extent, add: extent: [<west>, <south>, <east>, <north>] in the units of the table.
     title: osm_roads
