@@ -29,20 +29,20 @@ internal static class PixelWriter
 
     public static PixelStore Write(
         GeometryBatch batch,
-        AxisFormula formula,
+        PointFormula formula,
         MapView view,
         float thinning,
         IMemoryLease memory
     ) =>
         formula switch
         {
-            AxisFormula.ToMercator => Write<ToMercatorFormula>(batch, view, thinning, memory),
-            AxisFormula.FromMercator => Write<FromMercatorFormula>(batch, view, thinning, memory),
+            PointFormula.ToMercator => Write<ToMercatorFormula>(batch, view, thinning, memory),
+            PointFormula.FromMercator => Write<FromMercatorFormula>(batch, view, thinning, memory),
             _ => Write<LinearFormula>(batch, view, thinning, memory),
         };
 
     private static PixelStore Write<T>(GeometryBatch batch, MapView view, float thinning, IMemoryLease memory)
-        where T : struct, IAxisFormula
+        where T : struct, IPointFormula
     {
         var kinds = batch.Kinds;
         var hasShapes = kinds.ContainsAnyExcept(GeometryKind.Point, GeometryKind.Empty);
@@ -70,7 +70,7 @@ internal static class PixelWriter
     }
 
     private static PixelStore.Capacity Fill<T>(GeometryBatch batch, Frame frame, double thinning2, PixelStore store)
-        where T : struct, IAxisFormula
+        where T : struct, IPointFormula
     {
         var kinds = batch.Kinds;
         var firstPart = batch.FirstPart;
@@ -147,7 +147,7 @@ internal static class PixelWriter
         double thinning2,
         ref Measure measure
     )
-        where T : struct, IAxisFormula
+        where T : struct, IPointFormula
     {
         var count = source.Length / 2;
         if (count == 0)
@@ -157,8 +157,7 @@ internal static class PixelWriter
 
         // Points of a multipoint are never thinned: each carries a symbol.
         var limit = kind == GeometryKind.Point ? 0 : thinning2;
-        var firstX = T.X(source[0]) * frame.ScaleX;
-        var firstY = T.Y(source[1]) * frame.ScaleY;
+        var (firstX, firstY) = Scaled<T>(source, 0, frame);
         double keptX = firstX,
             keptY = firstY,
             lastX = firstX,
@@ -171,8 +170,7 @@ internal static class PixelWriter
         var middle = 0; // index of the only kept point between the ends
         for (var i = 1; i < count; i++)
         {
-            var x = T.X(source[2 * i]) * frame.ScaleX;
-            var y = T.Y(source[(2 * i) + 1]) * frame.ScaleY;
+            var (x, y) = Scaled<T>(source, i, frame);
             measure.Include(x, y);
             double stepX = x - lastX,
                 stepY = y - lastY;
@@ -227,7 +225,7 @@ internal static class PixelWriter
     /// and adds the point that lies farthest from the line between them.
     /// </summary>
     private static int RestoreRing<T>(ReadOnlySpan<double> source, Span<float> target, Frame frame, int middle)
-        where T : struct, IAxisFormula
+        where T : struct, IPointFormula
     {
         var a = middle > 0 ? middle : Farthest<T>(source, frame, 0, 0);
         var b = Farthest<T>(source, frame, a, a);
@@ -242,18 +240,17 @@ internal static class PixelWriter
     /// the first point and that one. Never <paramref name="not"/>.
     /// </summary>
     private static int Farthest<T>(ReadOnlySpan<double> source, Frame frame, int through, int not)
-        where T : struct, IAxisFormula
+        where T : struct, IPointFormula
     {
-        double x0 = T.X(source[0]) * frame.ScaleX,
-            y0 = T.Y(source[1]) * frame.ScaleY;
-        double lineX = (T.X(source[2 * through]) * frame.ScaleX) - x0,
-            lineY = (T.Y(source[(2 * through) + 1]) * frame.ScaleY) - y0;
+        var (x0, y0) = Scaled<T>(source, 0, frame);
+        var (lineX, lineY) = Scaled<T>(source, through, frame);
+        (lineX, lineY) = (lineX - x0, lineY - y0);
         var best = -1.0;
         var found = 0;
         for (var i = 1; i < (source.Length / 2) - 1; i++)
         {
-            double x = (T.X(source[2 * i]) * frame.ScaleX) - x0,
-                y = (T.Y(source[(2 * i) + 1]) * frame.ScaleY) - y0;
+            var (x, y) = Scaled<T>(source, i, frame);
+            (x, y) = (x - x0, y - y0);
             var distance = through == 0 ? (x * x) + (y * y) : Math.Abs((lineX * y) - (lineY * x));
             if (distance > best && i != not)
             {
@@ -265,8 +262,19 @@ internal static class PixelWriter
     }
 
     private static void PutSource<T>(ReadOnlySpan<double> source, Span<float> target, int index, int from, Frame frame)
-        where T : struct, IAxisFormula =>
-        Put(target, index, T.X(source[2 * from]) * frame.ScaleX, T.Y(source[(2 * from) + 1]) * frame.ScaleY, frame);
+        where T : struct, IPointFormula
+    {
+        var (x, y) = Scaled<T>(source, from, frame);
+        Put(target, index, x, y, frame);
+    }
+
+    /// <summary>One vertex in pixels, before the move to the corner of the picture.</summary>
+    private static (double X, double Y) Scaled<T>(ReadOnlySpan<double> source, int vertex, Frame frame)
+        where T : struct, IPointFormula
+    {
+        var (x, y) = T.Apply(source[2 * vertex], source[(2 * vertex) + 1]);
+        return (x * frame.ScaleX, y * frame.ScaleY);
+    }
 
     private static bool Put(Span<float> target, int index, double x, double y, Frame frame)
     {
