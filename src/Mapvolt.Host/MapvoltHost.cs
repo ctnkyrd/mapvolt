@@ -1,7 +1,4 @@
-using System.Collections.Frozen;
-using System.Collections.Immutable;
 using System.Reflection;
-using Mapvolt.Config;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Mapvolt.Projection;
@@ -43,8 +40,6 @@ public static class MapvoltHost
     // A body is never needed. The smallest limit that a client with a normal POST still passes.
     private const int LargestBody = 4 * 1024;
 
-    private static readonly TimeSpan MostPatience = TimeSpan.FromSeconds(5);
-
     /// <summary>The version of this build, without the build metadata after a plus sign.</summary>
     public static string Version { get; } =
         typeof(MapvoltHost)
@@ -82,23 +77,10 @@ public static class MapvoltHost
 
     private static WebApplication Assemble(CommandLine line, StartChoice choice)
     {
-        var document = choice.Document;
         var secrets = Secrets.None; // it learns each connection when that is read
-        var state = new ServerState();
         var outcome = new Outcome();
 
         var projection = new ClosedFormProjection();
-        var postgres = SourceSet.Create(
-            document,
-            stored: line.ConfigFile is null,
-            choice.Label,
-            source => new PostGisSources(
-                [source],
-                reference => Resolve(reference, secrets),
-                projection,
-                PostGisLimits.From(document.Server.Limits)
-            )
-        );
         var slots = new CpuSlots();
         var budget = new MemoryBudget();
         // Long native calls must not take the threads that Kestrel needs.
@@ -136,10 +118,11 @@ public static class MapvoltHost
 
         // By factory, so that the container releases the lock.
         builder.Services.AddSingleton(_ => choice);
+        // It asks for the slots and the file of keys, so the container disposes those after the configurations.
+        builder.Services.AddSingleton<ConfigurationFactory>();
         // By factory, so that the container disposes it, and with it the connections, after the last request.
-        var compiles = line.ConfigFile is not null || choice.Revision > SnapshotLoader.NotStored;
         builder.Services.AddSingleton(services => new LiveConfigurations(
-            Configure(services, choice, compiles, postgres, state),
+            services.GetRequiredService<ConfigurationFactory>().First(choice, stored: line.ConfigFile is null),
             services.GetRequiredService<IOptions<HostOptions>>().Value,
             services.GetRequiredService<ILogger<LiveConfigurations>>()
         ));
@@ -179,28 +162,19 @@ public static class MapvoltHost
 
         builder.Services.AddHostedService(services => services.GetRequiredService<LiveConfigurations>());
 
-        if (choice.IsUnreadable)
-        {
-            state.MarkUnreadable(); // alive, and never ready
-        }
-        else if (!compiles)
-        {
-            // Nothing to compile and nothing to wait for: ready at once.
-            state.Activate(
-                new Snapshot(
-                    0,
-                    document.Digest,
-                    document.Server,
-                    [.. SnapshotCompiler.OfferedCrs.Select(projection.Resolve)],
-                    [],
-                    FrozenDictionary<string, CompiledLayer>.Empty
-                )
-            );
-        }
-
         var app = builder.Build();
-        // The container disposes what it was asked for, in reverse order. So the lock goes after everything that serves.
-        _ = app.Services.GetRequiredService<StartChoice>();
+        LiveConfigurations all;
+        try
+        {
+            // The container disposes what it was asked for, in reverse order. So the lock goes after everything that serves.
+            _ = app.Services.GetRequiredService<StartChoice>();
+            all = app.Services.GetRequiredService<LiveConfigurations>(); // --config can be refused here
+        }
+        catch
+        {
+            ((IDisposable)app).Dispose(); // nobody gets it, so nobody else would
+            throw;
+        }
         var told = app.Services.GetRequiredService<ILogger<StartChoice>>();
         foreach (var tell in choice.Lines)
         {
@@ -214,7 +188,6 @@ public static class MapvoltHost
         app.Lifetime.ApplicationStarted.Register(() =>
             listening.LogInformation("Now listening on: {Addresses}", string.Join(", ", app.Urls))
         );
-        var all = app.Services.GetRequiredService<LiveConfigurations>();
         ServerState Active() => all.Active.State;
         app.Use(all.Wrap); // around everything that asks for the active configuration
         app.Use(next => Cors.Wrap(next, () => all.Current?.Server ?? all.Active.Document.Server));
@@ -240,70 +213,6 @@ public static class MapvoltHost
             }
         );
         return app;
-    }
-
-    /// <summary>
-    /// The connection text behind a reference. It is read once for its use, and hidden before anything can use it: a file
-    /// that changes between two reads would otherwise give a password that the log does not know.
-    /// </summary>
-    private static string? Resolve(string reference, Secrets secrets)
-    {
-        var text = ConnectionReference.Resolve(reference);
-        if (text is not null)
-        {
-            secrets.Add(text);
-        }
-        return text;
-    }
-
-    /// <summary>
-    /// The configuration of the document that the server starts with. Its own: the connections, the state, the renderer,
-    /// the reader and the loop. Maps and pages share the connections, and everything else is shared by the whole server,
-    /// so there is never a second memory budget.
-    /// </summary>
-    private static LiveConfiguration Configure(
-        IServiceProvider services,
-        StartChoice choice,
-        bool compiles,
-        SourceSet postgres,
-        ServerState state
-    )
-    {
-        // Asked for here, so that the container disposes the slots and the file of keys after the configuration.
-        var slots = services.GetRequiredService<CpuSlots>();
-        var keys = state.Keys = services.GetService<KeyFile>();
-        var budget = services.GetRequiredService<MemoryBudget>();
-        var projection = services.GetRequiredService<IProjection>();
-        // A read that is cancelled after this long without a first chunk is a doubt: a silent database ends a read only
-        // at its deadline.
-        var deadline = choice.Document.Server.Limits.Deadline;
-        var sources = new ObservedSources(postgres, state, deadline / 2 < MostPatience ? deadline / 2 : MostPatience);
-        var loop = compiles
-            ? new SnapshotLoader(
-                choice.Document,
-                choice.Label,
-                sources,
-                projection,
-                state,
-                services.GetRequiredService<Outcome>(),
-                services.GetRequiredService<Secrets>(),
-                services.GetRequiredService<IHostApplicationLifetime>(),
-                services.GetRequiredService<ILogger<SnapshotLoader>>(),
-                Console.Error,
-                SnapshotLoader.RetryEvery,
-                TimeProvider.System,
-                keys,
-                choice.Revision
-            )
-            : null;
-        return new LiveConfiguration(
-            choice.Document,
-            state,
-            new MapRenderer(sources, projection, new SkiaRasterizer(), new PngEncoder(), budget, slots),
-            new FeatureReader(sources, projection, budget, slots),
-            loop,
-            postgres
-        );
     }
 
     /// <summary>

@@ -75,8 +75,10 @@ public sealed class SwitchOrderTests
         life.NotifyStarted();
         SnapshotLoader loop = null!;
         var connected = new TaskCompletionSource();
+        var told = 0; // the lines of the load come first, and they are no result of the round
         var projection = new HookedProjection(() =>
         {
+            told = log.Lines.Length;
             if (stops)
             {
                 _ = loop.StopAsync(Ct);
@@ -96,7 +98,7 @@ public sealed class SwitchOrderTests
             TextWriter.Null,
             SnapshotLoader.RetryEvery
         );
-        loop.Adopt(["lakes"]);
+        loop.Adopt(["lakes"], []);
         var before = one.Live.State.Current;
 
         await loop.StartAsync(Ct);
@@ -108,7 +110,7 @@ public sealed class SwitchOrderTests
         await loop.StopAsync(Ct); // ends after the round
 
         Assert.Equal(stops, ReferenceEquals(before, one.Live.State.Current));
-        Assert.Equal(stops, log.Lines.Length == 0);
+        Assert.Equal(stops, log.Lines.Length == told);
     }
 
     private sealed class HookedProjection(Action connected) : IProjection
