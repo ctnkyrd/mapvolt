@@ -14,19 +14,19 @@ public sealed class InspectionWarningTests
         "every role may create objects in schema \"public\", which holds PostGIS. One of them could add a function there that stops this layer. Check first that no application creates objects in this schema. Then run REVOKE CREATE ON SCHEMA \"public\" FROM PUBLIC;";
 
     // The sentence that the host adds to the first of many.
-    private static string More(string count, string layers, string names) =>
+    internal static string More(string count, string layers, string names) =>
         $" {count} more warnings of this kind, in {layers}: {names}.";
 
-    private static string Index(string table) =>
+    internal static string Index(string table) =>
         $"No spatial index on \"t\".\"{table}\": every map reads the whole table. Run CREATE INDEX ON \"t\".\"{table}\" USING gist (\"geom\").";
 
-    private static string Statistics(string table) =>
+    internal static string Statistics(string table) =>
         $"No statistics for \"t\".\"{table}\": row counts are guesses. Run ANALYZE \"t\".\"{table}\".";
 
     private static string Closed(string column) =>
         $"the server may not read column \"{column}\", so WFS does not publish it. Grant SELECT on it only if it may be public, or list the wanted columns in `properties`.";
 
-    private static string Line(string layer, string text) => $"Configuration: layers.{layer}: {text}";
+    internal static string Line(string layer, string text) => $"Configuration: layers.{layer}: {text}";
 
     private static async Task<LayerFacts> With(LayerDefinition layer, params ImmutableArray<string> warnings) =>
         (await Fits(layer)) with
@@ -135,11 +135,15 @@ public sealed class InspectionWarningTests
     /// What a later round warned about that asked <paramref name="layer"/>, and parks, whose table has no fault. Parks is
     /// to be asked again at the end, so that the loop sleeps on the clock when the round is over, and not before.
     /// </summary>
-    private static async Task<string[]> RoundAsync(SilentRig rig, string layer, params ImmutableArray<string> warnings)
+    internal static async Task<string[]> RoundAsync(
+        SilentRig rig,
+        string layer,
+        Func<LayerDefinition, Task<LayerFacts>> answer
+    )
     {
         int Asked() => rig.Inspections.Count(i => i.Layer == layer);
         var (lines, asked) = (rig.Log.Lines.Length, Asked());
-        rig.Inspect = (l, _) => l.Name == layer ? With(l, warnings) : Fits(l);
+        rig.Inspect = (l, _) => l.Name == layer ? answer(l) : Fits(l);
         rig.State.LayerStale(layer);
         await rig.RestAsync();
         rig.Clock.Advance(SnapshotLoader.RetryEvery);
@@ -148,6 +152,9 @@ public sealed class InspectionWarningTests
         await rig.RestAsync();
         return [.. rig.Log.Lines[lines..].Select(l => l.Text).Where(t => t.StartsWith("Configuration: "))];
     }
+
+    private static Task<string[]> RoundAsync(SilentRig rig, string layer, params ImmutableArray<string> warnings) =>
+        RoundAsync(rig, layer, l => With(l, warnings));
 
     /// <summary>
     /// The snapshot keeps the old warnings of a layer that a round does not ask. The compiler adds its warning about 33
