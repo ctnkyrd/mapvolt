@@ -11,9 +11,10 @@ namespace Mapvolt.Host;
 /// <param name="KeyClient">The client of <c>key new</c>.</param>
 /// <param name="Init">What <c>init</c> is asked to do.</param>
 /// <param name="DataDirectory">The directory of revisions, as it was given.</param>
-/// <param name="Revision">The number after <c>show</c>.</param>
+/// <param name="Revision">The number after <c>show</c> or <c>rollback</c>.</param>
 /// <param name="IsDataDirectoryGiven">The option named the directory, so a command that is printed names it too.</param>
-/// <param name="Document">The file of <c>plan</c>, or <c>-</c> for standard input.</param>
+/// <param name="Document">The file of <c>plan</c> or <c>apply</c>, or <c>-</c> for standard input.</param>
+/// <param name="Base">The number after <c>--base</c> of <c>apply</c>.</param>
 internal sealed partial record CommandLine(
     CommandKind Command,
     string? ConfigFile,
@@ -23,7 +24,8 @@ internal sealed partial record CommandLine(
     string DataDirectory = CommandLine.DefaultDataDirectory,
     bool IsDataDirectoryGiven = false,
     long? Revision = null,
-    string? Document = null
+    string? Document = null,
+    long? Base = null
 )
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
@@ -38,6 +40,8 @@ internal sealed partial record CommandLine(
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
                mapvolt plan <file | -> [--data-dir <folder>]
+               mapvolt apply <file | -> [--base <number>] [--data-dir <folder>]
+               mapvolt rollback <number> [--data-dir <folder>]
                mapvolt history | status [--data-dir <folder>]
                mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
@@ -49,6 +53,9 @@ internal sealed partial record CommandLine(
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
           plan      Shows what a document would change and what clients lose. Changes nothing, draws no map.
+          apply     Makes a document the active revision, without a restart. - reads standard input.
+          rollback  Makes the content of an earlier revision active, as a new revision.
+                    To see first what it changes: mapvolt show 40 | mapvolt plan -
           history   Lists the stored revisions.
           show      Prints a stored document, without a number the active one. Write it to a new file:
                     the shell empties an existing one before the command runs.
@@ -61,6 +68,7 @@ internal sealed partial record CommandLine(
           --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
           --data-dir <folder>  The data directory of the server. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. With --config it must hold no revisions.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
+          --base <number>      For apply: the revision that plan compared with. Needed once one is active.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
           --output <file>     For init: writes the draft to a new file that only you can read, never over one.
@@ -112,7 +120,14 @@ internal sealed partial record CommandLine(
                     const string Data = "--data-dir /var/lib/mapvolt";
                     data = NonEmpty(ValueOnce(args, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
                     break;
-                case "plan" or "status" or "show" or "history" when !commandSeen && inline is null:
+                case "--base":
+                    throw new ArgumentException(BaseIsOfApply);
+                case "plan"
+                or "apply"
+                or "rollback"
+                or "status"
+                or "show"
+                or "history" when !commandSeen && inline is null:
                     var ofServe =
                         config is not null ? "--config"
                         : listen is not null ? "--listen"
@@ -137,9 +152,11 @@ internal sealed partial record CommandLine(
         return new CommandLine(kind, config, listen, DataDirectory: data);
     }
 
+    private const string BaseIsOfApply = "--base is an option of apply only.";
+
     /// <summary>
-    /// A command for a running server. It takes the data directory, <c>plan</c> a document and <c>show</c> a number. The
-    /// variables of <c>serve</c> do not concern it.
+    /// A command for a running server. It takes the data directory, <c>plan</c> and <c>apply</c> a document,
+    /// <c>rollback</c> and <c>show</c> a number. The variables of <c>serve</c> do not concern it.
     /// </summary>
     /// <param name="foreign">An option of serve that stood before the word.</param>
     private static CommandLine ServerCommandOf(
@@ -160,6 +177,7 @@ internal sealed partial record CommandLine(
         }
 
         long? revision = null;
+        long? baseNumber = null;
         string? document = null;
         for (var i = 0; i < rest.Length; i++)
         {
@@ -172,44 +190,63 @@ internal sealed partial record CommandLine(
                     break;
                 case "--config" or "--listen":
                     throw NotOfServerCommand(word, name);
-                case "--base" when word == "plan":
-                    throw new ArgumentException("--base is an option of apply only.");
+                case "--base" when word == "apply":
+                    baseNumber = BaseOf(rest, ref i, inline, baseNumber);
+                    break;
+                case "--base":
+                    throw new ArgumentException(BaseIsOfApply);
+                case "--no-wait" when word == "apply":
+                    throw new ArgumentException(
+                        "--no-wait is not built yet. Leave it out: apply waits until the revision is active."
+                    );
                 default:
-                    if (word == "plan")
+                    if (word is "plan" or "apply")
                     {
                         document =
                             document is null && (name == "-" || !name.StartsWith('-'))
                                 ? rest[i]
                                 : throw new ArgumentException(Takes(word));
-                        break;
                     }
-                    if (word != "show")
+                    else if (word == "show")
+                    {
+                        revision = (revision is null ? NumberOf(rest[i]) : null)
+                            ?? throw new ArgumentException(
+                                $"show takes the number of one revision, for example {new ProgramName().Of("show 41")}. List them with {new ProgramName().Of("history")}."
+                            );
+                    }
+                    else if (
+                        word == "rollback"
+                        && revision is null
+                        && (!rest[i].StartsWith('-') || long.TryParse(rest[i], CultureInfo.InvariantCulture, out _)) // -1 is a number, not an option
+                    )
+                    {
+                        revision = NumberOf(rest[i]) ?? throw RollbackNeedsNumber();
+                    }
+                    else
                     {
                         throw new ArgumentException(Takes(word));
                     }
-                    revision =
-                        revision is null
-                        && long.TryParse(rest[i], NumberStyles.None, CultureInfo.InvariantCulture, out var number)
-                        && number > 0
-                            ? number
-                            : throw new ArgumentException(
-                                $"show takes the number of one revision, for example {new ProgramName().Of("show 41")}. List them with {new ProgramName().Of("history")}."
-                            );
                     break;
             }
         }
 
-        if (word == "plan" && NonEmpty(document) is null)
+        if (word is "plan" or "apply" && NonEmpty(document) is null)
         {
             throw new ArgumentException(
-                $"plan needs a document, for example {new ProgramName().Of("plan mapvolt.yaml")}. Write - to read standard input."
+                $"{word} needs a document, for example {new ProgramName().Of($"{word} mapvolt.yaml")}. Write - to read standard input."
             );
+        }
+        if (word == "rollback" && revision is null)
+        {
+            throw RollbackNeedsNumber();
         }
         var given = data is not null;
         data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
         var kind = word switch
         {
             "plan" => CommandKind.Plan,
+            "apply" => CommandKind.Apply,
+            "rollback" => CommandKind.Rollback,
             "status" => CommandKind.Status,
             "show" => CommandKind.Show,
             _ => CommandKind.History,
@@ -219,8 +256,41 @@ internal sealed partial record CommandLine(
             IsDataDirectoryGiven = given,
             Revision = revision,
             Document = document,
+            Base = baseNumber,
         };
     }
+
+    private static long? NumberOf(string? text) =>
+        long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
+            ? number
+            : null;
+
+    private static long BaseOf(string[] rest, ref int i, string? inline, long? before)
+    {
+        if (before is not null)
+        {
+            throw new ArgumentException(
+                "--base is given more than once. apply compares with one revision: remove all but one."
+            );
+        }
+        var value = inline ?? (i + 1 < rest.Length && !rest[i + 1].StartsWith('-') ? rest[++i] : null);
+        if (value == "damaged")
+        {
+            var program = new ProgramName();
+            throw new ArgumentException(
+                $"--base takes a number. If the file 'active' is damaged or missing, run {program.Of("history")}, then {program.Of("rollback N")}."
+            );
+        }
+        return NumberOf(value)
+            ?? throw new ArgumentException(
+                $"--base takes the number of a revision, as {new ProgramName().Of("plan")} prints it."
+            );
+    }
+
+    private static ArgumentException RollbackNeedsNumber() =>
+        new(
+            $"rollback needs the number of a revision, for example {new ProgramName().Of("rollback 41")}. List them with {new ProgramName().Of("history")}."
+        );
 
     private static ArgumentException NotOfServerCommand(string word, string option)
     {
@@ -235,6 +305,8 @@ internal sealed partial record CommandLine(
         word switch
         {
             "plan" => "plan takes one document and --data-dir only.",
+            "apply" => "apply takes one document, --base and --data-dir only.",
+            "rollback" => "rollback takes the number of one revision and --data-dir only.",
             "show" => "show takes --data-dir and the number of one revision.",
             _ => $"{word} takes --data-dir only.",
         };
@@ -481,6 +553,8 @@ internal enum CommandKind
     KeyNew,
     Init,
     Plan,
+    Apply,
+    Rollback,
     Status,
     Show,
     History,
