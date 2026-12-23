@@ -8,14 +8,24 @@ public sealed class AdminClientUnitTests : IDisposable
 
     public void Dispose() => _rig.Dispose();
 
-    /// <summary>On macOS the own user is found in the temporary folder, so a command names what to check there.</summary>
+    /// <summary>
+    /// On macOS the own user is found in the temporary folder, so a command names what to check there. Linux needs no
+    /// file for it, so the command is answered.
+    /// </summary>
     [Fact]
-    public async Task A_temporary_folder_that_takes_no_socket_is_named()
+    public async Task A_temporary_folder_that_takes_no_socket_is_named_where_it_is_needed()
     {
-        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Linux finds the own user without a file.");
+        _rig.Folder.ApplyMany("one");
+        await using var host = await _rig.ServeAsync();
 
         var ran = await _rig.RunAsync(new Dictionary<string, string> { ["TMPDIR"] = "/nowhere-at-all" }, "status");
 
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Equal((0, ""), (ran.Code, ran.Error));
+            Assert.StartsWith("Revision 1 is active", ran.Text, StringComparison.Ordinal);
+            return;
+        }
         Assert.Equal(
             (
                 1,

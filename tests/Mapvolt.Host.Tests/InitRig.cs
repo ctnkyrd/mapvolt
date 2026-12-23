@@ -31,6 +31,21 @@ internal sealed class InitRig : IDisposable
 
     public string Reference => $"file:{Folder}/connection";
 
+    /// <summary>The last message about a draft with layers, outside a container.</summary>
+    /// <param name="source">The reference that <c>--source</c> names.</param>
+    /// <param name="file">What <c>--output</c> names. Null: the draft went to standard output.</param>
+    /// <param name="quoted">The file as a shell reads it back, if its name needs quotes.</param>
+    public static string NextSteps(string source, string? file = null, string? quoted = null)
+    {
+        quoted ??= file;
+        return (file is null ? "The draft went to standard output." : $"Wrote {file}.")
+            + " Without clients every layer in it is public, so read it first. Then run mapvolt serve --config "
+            + $"{quoted ?? "with the file that holds it"}. For a server that runs from a data directory, run mapvolt plan "
+            + $"{quoted ?? "with that file"}: if the server can use the file, plan prints the command that applies it. "
+            + $"The server reads {source} itself, so the server needs it too. If it was started with --data-dir or "
+            + "MAPVOLT_DATA_DIR, give plan the same folder with --data-dir.";
+    }
+
     public ManualClock Clock { get; } = new();
 
     /// <summary>Makes the standard output of each run.</summary>

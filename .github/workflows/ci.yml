@@ -213,6 +213,44 @@ jobs:
           echo "The health state of the container is '${state}'." >&2
           exit 1
 
+      # The start without a document: the user of the image must be able to write the new volume and to use the socket.
+      - name: A change and the way back in a data directory
+        run: |
+          docker run --detach --name mapvolt-data --network host --volume mapvolt-ci-data:/var/lib/mapvolt \
+            --env "CITY_DB=${MAPVOLT_TEST_DB}" --env MAPVOLT_LISTEN=127.0.0.1:8082 mapvolt:ci
+          in_container() { docker exec --interactive mapvolt-data dotnet /app/mapvolt.dll "$@"; }
+          for i in $(seq 1 60); do
+            curl --silent --fail http://127.0.0.1:8082/health/ready >/dev/null && break
+            sleep 1
+          done
+          map() {
+            curl --silent --fail --show-error --output "$1" \
+              'http://127.0.0.1:8082/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=compass&STYLES=&CRS=EPSG:3857&BBOX=3600000,4800000,3600256,4800256&WIDTH=256&HEIGHT=256&FORMAT=image/png'
+            file --brief "$1" | grep '^PNG image data, 256 x 256' # an error of WMS is an answer with 200, too
+          }
+          in_container apply - < "${RUNNER_TEMP}/smoke/mapvolt.yaml"
+          map first.png
+          sed 's/compass: { /compass: { styles: { default: { rules: [ { fill: "#c04010" } ] } }, /' \
+            "${RUNNER_TEMP}/smoke/mapvolt.yaml" > changed.yaml
+          in_container plan - < changed.yaml || [[ $? -eq 2 ]] # 2: valid with a warning, the table has no index
+          in_container apply - --base 1 < changed.yaml
+          map second.png
+          if cmp --silent first.png second.png; then echo "The change did not reach the map." >&2; exit 1; fi
+          in_container rollback 1
+          map third.png
+          cmp first.png third.png
+          # The revisions stay in the volume when the container goes.
+          docker rm --force mapvolt-data
+          docker run --detach --name mapvolt-data --network host --volume mapvolt-ci-data:/var/lib/mapvolt \
+            --env "CITY_DB=${MAPVOLT_TEST_DB}" --env MAPVOLT_LISTEN=127.0.0.1:8082 mapvolt:ci
+          for i in $(seq 1 60); do
+            curl --silent --fail http://127.0.0.1:8082/health/ready >/dev/null && break
+            sleep 1
+          done
+          in_container status
+          map fourth.png
+          cmp first.png fourth.png
+
       # The memory budget of the program is of no use if the process keeps more than the budget says. Without the two
       # MALLOC_ settings of the Dockerfile the container was killed within this time.
       - name: Memory under load stays inside the container
@@ -250,7 +288,8 @@ jobs:
         run: |
           docker logs mapvolt-ci || true
           docker logs mapvolt-load || true
-          docker rm --force mapvolt-ci mapvolt-load mapvolt-testdb || true
+          docker logs mapvolt-data || true
+          docker rm --force mapvolt-ci mapvolt-load mapvolt-data mapvolt-testdb || true
 
   clients:
     name: Browser and client tests (x86-64)
