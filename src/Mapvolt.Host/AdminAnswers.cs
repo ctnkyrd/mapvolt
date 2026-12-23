@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Mapvolt.Config;
 using Mapvolt.Core;
 
@@ -8,32 +9,48 @@ namespace Mapvolt.Host;
 /// <summary>What the server says to one command: a status of HTTP, and JSON or a document.</summary>
 internal sealed record AdminAnswer(int Code, byte[] Body, string Type = "application/json")
 {
-    public static AdminAnswer Json(int code, object value) => new(code, JsonSerializer.SerializeToUtf8Bytes(value));
+    public static AdminAnswer Json(int code, object value, JsonSerializerOptions? options = null) =>
+        new(code, JsonSerializer.SerializeToUtf8Bytes(value, options));
 
     public static AdminAnswer Error(int code, string error, long? number = null) => Json(code, new { error, number });
 }
 
 /// <summary>
+/// Taken by who reads all revisions, or writes one: a list is long work, and it must not see half of a change.
+/// </summary>
+internal sealed class RevisionGate() : SemaphoreSlim(1, 1);
+
+/// <summary>
 /// The answers of the commands. They are about the configuration that is active when they are asked, which after a
 /// switch is not the one that the server started with.
 /// </summary>
-/// <param name="directory">The data directory, whose revisions <c>show</c> and <c>history</c> read.</param>
+/// <param name="store">The revisions that <c>show</c> and <c>history</c> read.</param>
+/// <param name="gate">Held while they read.</param>
+/// <param name="desk">Answers <c>plan</c>.</param>
 /// <param name="fault">Why the active revision could not be read when the server started.</param>
 /// <param name="active">The active configuration of the moment, asked once for each answer.</param>
 /// <param name="secrets">Every text that may hold words of others passes through it.</param>
 internal sealed class AdminAnswers(
-    string directory,
+    RevisionStore store,
+    RevisionGate gate,
+    ChangeDesk desk,
     (long? Number, string Reason, string? Pointer)? fault,
     Func<LiveConfiguration> active,
     Secrets secrets
-) : IDisposable
+)
 {
     private static readonly TimeSpan WaitForRead = TimeSpan.FromSeconds(5);
 
-    private readonly RevisionStore _store = new(directory);
-    private readonly SemaphoreSlim _reading = new(1, 1); // a list reads every revision, so one at a time
+    // The names that the other answers have: small letters, and a line between two words.
+    private static readonly JsonSerializerOptions Names = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
 
-    public void Dispose() => _reading.Dispose();
+    /// <summary>What <see cref="ChangeDesk.PlanAsync"/> says. A refusal is an answer too, so the code is always 200.</summary>
+    public async Task<AdminAnswer> PlanAsync(string document, CancellationToken ct) =>
+        Changed(await desk.PlanAsync(document, ct).ConfigureAwait(false));
 
     public Task<AdminAnswer> HistoryAsync(CancellationToken ct) => ReadingAsync(History, ct);
 
@@ -112,7 +129,7 @@ internal sealed class AdminAnswers(
 
     private async Task<AdminAnswer> ReadingAsync(Func<AdminAnswer> read, CancellationToken ct)
     {
-        if (!await _reading.WaitAsync(WaitForRead, ct).ConfigureAwait(false))
+        if (!await gate.WaitAsync(WaitForRead, ct).ConfigureAwait(false))
         {
             return AdminAnswer.Error(503, "another command is running");
         }
@@ -126,7 +143,7 @@ internal sealed class AdminAnswers(
         }
         finally
         {
-            _reading.Release();
+            gate.Release();
         }
     }
 
@@ -135,7 +152,7 @@ internal sealed class AdminAnswers(
         var number = asked;
         if (number is null)
         {
-            var pointer = _store.ReadActive();
+            var pointer = store.ReadActive();
             if (pointer.IsDamaged)
             {
                 return AdminAnswer.Error(409, "'active' cannot be read.");
@@ -148,7 +165,7 @@ internal sealed class AdminAnswers(
         }
         try
         {
-            var (revision, error) = _store.Read(number.Value);
+            var (revision, error) = store.Read(number.Value);
             if (revision is not null)
             {
                 return new AdminAnswer(200, Encoding.UTF8.GetBytes(revision.Text), "application/yaml");
@@ -165,15 +182,15 @@ internal sealed class AdminAnswers(
 
     private AdminAnswer History()
     {
-        var pointer = _store.ReadActive();
+        var pointer = store.ReadActive();
         return AdminAnswer.Json(
             200,
             new
             {
                 pointer = !pointer.IsDamaged ? null
-                : _store.ActiveIsFolder() ? "folder"
+                : store.ActiveIsFolder() ? "folder"
                 : "damaged",
-                revisions = _store
+                revisions = store
                     .List()
                     .Select(e => new
                     {
@@ -193,6 +210,22 @@ internal sealed class AdminAnswers(
             }
         );
     }
+
+    /// <summary>
+    /// The desk has hidden passwords and keys in every text. Here the other values of a connection go, but only where words
+    /// of a database can be: a document and the name of a source may have the word that is also the name of a database.
+    /// </summary>
+    private AdminAnswer Changed(ChangeAnswer answer) =>
+        AdminAnswer.Json(
+            200,
+            answer with
+            {
+                Reason = answer.Reason is { } reason ? secrets.Clean(reason) : null,
+                Errors = [.. answer.Errors.Select(e => e with { Message = secrets.Clean(e.Message) })],
+                Warnings = [.. answer.Warnings.Select(w => w with { Message = secrets.Clean(w.Message) })],
+            },
+            Names
+        );
 
     private string Reason(Exception failed) =>
         failed is UnauthorizedAccessException ? "no permission" : Clean(failed.Message.TrimEnd('.'));

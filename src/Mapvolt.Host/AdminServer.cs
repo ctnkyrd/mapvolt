@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -16,9 +18,12 @@ namespace Mapvolt.Host;
 /// public one, so no address of the network leads to it. Only the user of this process, or root, is heard. Where there
 /// can be no socket the maps are served without it, unless nothing is active: then nobody could ever apply a revision.
 /// </summary>
-internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answers, ILogger<AdminServer> logger)
-    : IHostedLifecycleService,
-        IAsyncDisposable
+internal sealed partial class AdminServer(
+    StartChoice choice,
+    ChangeDesk desk,
+    AdminAnswers answers,
+    ILogger<AdminServer> logger
+) : IHostedLifecycleService, IAsyncDisposable
 {
     private const int MostConnections = 8;
     private const int MostOfARequest = 8 * 1024; // its line, and its headers
@@ -53,7 +58,18 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
 
     // Before the public server ends its requests, and long before the lock of the directory is given up: the next
     // server may take the directory as soon as the lock is free, and its socket must not be removed by this one.
-    public Task StoppingAsync(CancellationToken cancellationToken) => CloseAsync();
+    // The desk first: a client whose document is being checked still reads that the server stops.
+    public async Task StoppingAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await desk.StopAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await CloseAsync().ConfigureAwait(false);
+        }
+    }
 
     public Task StopAsync(CancellationToken cancellationToken) => CloseAsync();
 
@@ -183,7 +199,11 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
     private async Task<AdminAnswer> AnswerAsync(HttpContext context)
     {
         var request = context.Request;
-        // No command has a body, and none is read.
+        if (HttpMethods.IsPost(request.Method) && request.Path == "/v1/plan")
+        {
+            return await PlanAsync(context).ConfigureAwait(false);
+        }
+        // No other command has a body, and none is read.
         if (request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0)
         {
             return AdminAnswer.Error(413, "A command has no body.");
@@ -198,6 +218,32 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
             _ when NumberIn(path) is { } number => await answers.ShowAsync(number, ct).ConfigureAwait(false),
             _ => AdminAnswer.Error(404, "There is no such command."),
         };
+    }
+
+    /// <summary>The body is the document. Only here may a request have one.</summary>
+    private async Task<AdminAnswer> PlanAsync(HttpContext context)
+    {
+        context.Features.GetRequiredFeature<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize =
+            ConfigFile.LargestChars;
+        string document;
+        try
+        {
+            using var body = new StreamReader(context.Request.Body, new UTF8Encoding(false, true)); // as ConfigFile
+            document = await body.ReadToEndAsync(context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (DecoderFallbackException)
+        {
+            return AdminAnswer.Error(400, "The document is not UTF-8 text.");
+        }
+        catch (BadHttpRequestException refused)
+        {
+            var tooLarge = refused.StatusCode == StatusCodes.Status413PayloadTooLarge;
+            return AdminAnswer.Error(
+                refused.StatusCode,
+                tooLarge ? "The document is larger than 4 MB." : "The document did not arrive."
+            );
+        }
+        return await answers.PlanAsync(document, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>A number is all that is ever taken from a path.</summary>
