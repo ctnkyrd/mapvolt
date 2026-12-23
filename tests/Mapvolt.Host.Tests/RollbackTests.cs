@@ -239,12 +239,14 @@ public sealed class RollbackTests : IClassFixture<SwitchDatabase>, IAsyncLifetim
         _rig.Stored(Recoloured(_rig.Red()), _rig.Red());
         _rig.Folder.Write("active", "x");
         await _rig.StartAsync();
+        Assert.Equal("null", _rig.NeedsRestart());
         _rig.Folder.Write("active", "2\n");
 
         var answer = await _rig.RollbackAsync(1);
 
         Assert.Equal((ChangeOutcome.NeedsRestart, null, 2L), (answer.Outcome, answer.ComparedWith, answer.Revision));
         Assert.Equal((null, 2L), _rig.Desk.NeedsRestart);
+        Assert.Equal("""{"served":null,"active":2}""", _rig.NeedsRestart());
         Assert.Equal(2, await _rig.StartAgainAsync());
     }
 
@@ -293,7 +295,9 @@ public sealed class RollbackTests : IClassFixture<SwitchDatabase>, IAsyncLifetim
         var rollback = await _rig.Desk.RollbackAsync(1, Ct);
         var stale = await _rig.Desk.ApplyAsync(_rig.Blue(), 1, Ct);
 
-        Assert.Equal("no permission", rollback.Reason);
+        // The file may be whole, so this is not the outcome that sends the operator to a backup.
+        Assert.Equal((ChangeOutcome.StoreUnreadable, 1L), (rollback.Outcome, rollback.ContentOf));
+        Assert.Equal((2L, "no permission"), (rollback.ComparedWith, rollback.Reason));
         Assert.Equal((ChangeOutcome.StaleBase, null), (stale.Outcome, stale.SinceBase));
         Assert.DoesNotContain(_rig.Folder.Path, JsonSerializer.Serialize(rollback), StringComparison.Ordinal);
         Assert.Equal((2L, new ActiveRevision(2, false)), (_rig.Served, _rig.Active));

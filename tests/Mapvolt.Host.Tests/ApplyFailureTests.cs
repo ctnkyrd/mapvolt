@@ -136,10 +136,12 @@ public sealed class ApplyFailureTests : IClassFixture<SwitchDatabase>, IAsyncLif
         var answer = await _rig.ApplyAsync(_rig.Blue(), 1);
 
         Assert.Equal((ChangeOutcome.TwoWriters, 1L, 2L), (answer.Outcome, answer.ComparedWith, answer.Revision));
-        Assert.Equal((1L, 7L), _rig.Desk.NeedsRestart);
+        Assert.Equal((7L, (1L, 7L)), (answer.ActiveNow, _rig.Desk.NeedsRestart));
+        Assert.Equal("""{"served":1,"active":7}""", _rig.NeedsRestart());
         _rig.OnFlush = null;
         await RefusedAsync(7);
         Assert.Equal(7, await _rig.StartAgainAsync());
+        Assert.Equal("null", _rig.NeedsRestart());
         Assert.Equal(ChangeOutcome.Active, (await _rig.ApplyAsync(_rig.Blue(), 7)).Outcome);
     }
 
@@ -218,10 +220,43 @@ public sealed class ApplyFailureTests : IClassFixture<SwitchDatabase>, IAsyncLif
         held!.Dispose();
 
         Assert.Equal((ChangeOutcome.TwoWriters, 1L, 2L), (answer.Outcome, answer.ComparedWith, answer.Revision));
-        Assert.Equal((1L, null), _rig.Desk.NeedsRestart);
+        Assert.Equal((null, (1L, null)), (answer.ActiveNow, _rig.Desk.NeedsRestart));
+        Assert.Equal("""{"served":1,"active":null}""", _rig.NeedsRestart());
         _rig.OnFlush = null;
         await RefusedAsync(2);
         Assert.Equal(2, await _rig.StartAgainAsync());
+    }
+
+    /// <summary>A restart would take all maps away now, and a rollback repairs it without one.</summary>
+    [Theory]
+    [InlineData(Stored, false)]
+    [InlineData(Activated, false)]
+    [InlineData(Activated, true)]
+    public async Task A_pointer_that_somebody_breaks_during_an_apply_is_repaired_by_a_rollback(
+        string moment,
+        bool isGone
+    )
+    {
+        await StartAsync();
+        At(moment, () =>
+        {
+            File.Delete(_rig.Folder.File("active"));
+            if (!isGone)
+            {
+                _rig.Folder.Write("active", "x");
+            }
+        });
+
+        var answer = await _rig.ApplyAsync(_rig.Blue(), 1);
+
+        Assert.Equal((ChangeOutcome.TwoWriters, null), (answer.Outcome, answer.ActiveNow));
+        Assert.Equal((1L, 2L), (answer.ComparedWith, answer.Revision));
+        Assert.Equal("""{"served":1,"active":null}""", _rig.NeedsRestart());
+        _rig.OnFlush = null;
+        Assert.Equal(ChangeOutcome.PointerDamaged, (await _rig.ApplyAsync(_rig.Blue(), 1)).Outcome);
+        Assert.Equal(ChangeOutcome.Active, (await _rig.RollbackAsync(1)).Outcome);
+        Assert.Equal("null", _rig.NeedsRestart());
+        Assert.Equal(3, await _rig.StartAgainAsync());
     }
 
     /// <summary>Every open fails while another handle shares nothing, on each system, as with a broken disk.</summary>
@@ -248,7 +283,7 @@ public sealed class ApplyFailureTests : IClassFixture<SwitchDatabase>, IAsyncLif
             )
             {
                 Assert.Equal((ChangeOutcome.StoreUnreadable, 1L), (answer.Outcome, answer.ComparedWith));
-                Assert.Equal("the disk gave an error", answer.Reason);
+                Assert.Equal((null, "the disk gave an error"), (answer.ContentOf, answer.Reason));
                 _rig.Shown(answer);
             }
         }

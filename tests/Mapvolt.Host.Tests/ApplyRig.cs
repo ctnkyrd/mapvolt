@@ -56,6 +56,9 @@ internal sealed class ApplyRig : IAsyncDisposable
     /// </summary>
     public Action<string>? OnFlush { get; set; }
 
+    /// <summary>The map that must always work. Null: the test takes its database away.</summary>
+    public string? Map { get; set; } = SwitchHost.Map;
+
     public WebApplication App { get; private set; } = null!;
     public ChangeDesk Desk { get; private set; } = null!;
     public LiveConfigurations All => App.Services.GetRequiredService<LiveConfigurations>();
@@ -163,6 +166,7 @@ internal sealed class ApplyRig : IAsyncDisposable
             Assert.Same(before, All.Active);
             Assert.Equal(lines, Told().Length);
             Assert.Null(answer.Replaced);
+            Assert.Equal(0, answer.LayersOff);
             Assert.False(answer.FlushFailed);
             if (!_afterStore.Contains(answer.Outcome))
             {
@@ -173,6 +177,7 @@ internal sealed class ApplyRig : IAsyncDisposable
                 await LoopRig.UntilAsync(() => Proxy.Live == 0, "the connections of the document are closed");
             }
         }
+        Assert.True(answer.ActiveNow is null || answer.Outcome == ChangeOutcome.TwoWriters);
         await MapsAsync();
         Shown(answer);
         return answer;
@@ -200,6 +205,22 @@ internal sealed class ApplyRig : IAsyncDisposable
         );
     }
 
+    /// <summary>What <c>needs_restart</c> of the status says about this desk. The field is never left out.</summary>
+    public string NeedsRestart()
+    {
+        var services = App.Services;
+        var answers = new AdminAnswers(
+            services.GetRequiredService<RevisionStore>(),
+            Gate,
+            Desk,
+            services.GetRequiredService<StartChoice>().Fault,
+            () => All.Active,
+            services.GetRequiredService<Secrets>()
+        );
+        using var status = JsonDocument.Parse(answers.Status().Body);
+        return status.RootElement.GetProperty("needs_restart").GetRawText();
+    }
+
     /// <summary>The lines that tell of a new active revision.</summary>
     public string[] Told() =>
         [.. Log.Lines.Select(l => l.Text).Where(t => t.EndsWith(" is active.", StringComparison.Ordinal))];
@@ -213,14 +234,14 @@ internal sealed class ApplyRig : IAsyncDisposable
                 .Select(file => $"{file.Name} {RevisionFolder.Hash(File.ReadAllBytes(file.FullName))}"),
         ];
 
-    /// <summary>A map of <c>places</c> with the revision that is served. Null: no revision is served.</summary>
+    /// <summary>A map of <c>places</c> with the revision that is served. Null: no revision is served, or <see cref="Map"/> is null.</summary>
     public async Task<byte[]?> MapsAsync()
     {
-        if (Served is not { } served)
+        if (Served is not { } served || Map is null)
         {
             return null;
         }
-        var got = await GetAsync(SwitchHost.Map);
+        var got = await GetAsync(Map);
         Assert.Equal((200, $"{served}"), (got.Status, got.Revision));
         return got.Body;
     }
