@@ -8,14 +8,15 @@ namespace Mapvolt.Host;
 
 /// <summary>
 /// Compiles the document against the databases, after the port is open. A table that does not fit then ends the
-/// process with exit code 1. A source that does not answer stops nothing: the server is ready after this first round,
+/// process with exit code 1, unless the document is a stored revision: then it takes only its layers away. A source that
+/// does not answer stops nothing: the server is ready after this first round,
 /// and the layers that it could not check are off and asked again until all of them can be drawn. A source that raised a
 /// doubt, because a map or a check of it ended without an answer, is asked one question at once; a source that does
 /// not answer that either has its maps refused until it answers.
 /// </summary>
 internal sealed partial class SnapshotLoader(
     ConfigurationDocument document,
-    string file,
+    string label,
     IVectorSources sources,
     IProjection projection,
     ServerState state,
@@ -26,11 +27,12 @@ internal sealed partial class SnapshotLoader(
     TextWriter errorStream,
     TimeSpan retry,
     TimeProvider? time = null,
-    KeyFile? keys = null
+    KeyFile? keys = null,
+    long revision = SnapshotLoader.NotStored
 ) : IHostedService
 {
-    /// <summary>Document of the first start. The revision store of package 8 brings the others.</summary>
-    public const long FirstRevision = 1;
+    /// <summary>The number of everything that is not a stored revision. Stored numbers start at 1.</summary>
+    public const long NotStored = 0;
 
     /// <summary>How long a source that does not answer is left alone, from the end of a round.</summary>
     public static readonly TimeSpan RetryEvery = TimeSpan.FromSeconds(5);
@@ -170,7 +172,7 @@ internal sealed partial class SnapshotLoader(
         {
             var result = await SnapshotCompiler.CompileActiveAsync(
                 document,
-                FirstRevision,
+                revision,
                 sources,
                 projection,
                 ct,
@@ -247,7 +249,12 @@ internal sealed partial class SnapshotLoader(
         {
             WarnedOfDocument(warning);
         }
-        if (result.Misfits.Length > 0)
+        if (revision > NotStored)
+        {
+            // It was accepted before, so a table that changed since then takes only its layers away.
+            ReportMisfits(result.Snapshot, result);
+        }
+        else if (result.Misfits.Length > 0)
         {
             // Nobody has accepted this document before, and the operator is still there to correct it.
             Refuse(result.Errors);
@@ -377,7 +384,7 @@ internal sealed partial class SnapshotLoader(
         var news = new List<string>();
         foreach (var name in result.Misfits)
         {
-            var text = string.Join('\n', errors[name].Select(e => ConfigFile.Line(file, e)));
+            var text = string.Join('\n', errors[name].Select(e => ConfigFile.Line(label, e)));
             var isKnown = _misfits.TryGetValue(name, out var known);
             if (!isKnown || (known != text && known != "" && text != ""))
             {
@@ -447,8 +454,8 @@ internal sealed partial class SnapshotLoader(
         {
             try
             {
-                var line = KeyMask.Of(ConfigFile.Line(file, refused));
-                errorStream.WriteLine(secrets.Clean(line, ConfigFile.Place(file, refused)));
+                var line = KeyMask.Of(ConfigFile.Line(label, refused));
+                errorStream.WriteLine(secrets.Clean(line, ConfigFile.Place(label, refused)));
             }
             catch (Exception error)
                 when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
@@ -487,7 +494,7 @@ internal sealed partial class SnapshotLoader(
     private partial void Warned(string warning);
 
     /// <summary>A warning or an error that has its place in the document.</summary>
-    private void WarnedOfDocument(ConfigurationError error) => WarnedAt(ConfigFile.Place(file, error), error.Message);
+    private void WarnedOfDocument(ConfigurationError error) => WarnedAt(ConfigFile.Place(label, error), error.Message);
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Place}{Warning}")]
     private partial void WarnedAt(OperatorText place, string warning);
