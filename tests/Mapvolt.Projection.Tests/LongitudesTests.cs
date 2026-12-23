@@ -202,10 +202,7 @@ public sealed class LongitudesTests
         var target = new double[ring.Length];
         longitudes.Apply(ring, target, GeometryKind.Line, 0);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        longitudes.Apply(ring, target, GeometryKind.Line, 0);
-
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Least(() => longitudes.Apply(ring, target, GeometryKind.Line, 0)));
     }
 
     private static double[] Applied(

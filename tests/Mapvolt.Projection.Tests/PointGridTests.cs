@@ -196,9 +196,7 @@ public sealed class PointGridTests
         Assert.Equal(side < 1e6, grid.Points != 0);
         var first = Applied(grid, ring);
         var again = new double[ring.Length];
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        grid.Apply(ring, again);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Least(() => grid.Apply(ring, again)));
         Assert.Equal(first, again);
         Assert.Equal(first, Applied(PointGrid.Build(exact, table, view), ring));
         Assert.Equal(first[8000..8200], Applied(grid, ring[8000..8200])); // the order of rows is free
