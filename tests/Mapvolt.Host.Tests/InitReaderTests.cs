@@ -123,7 +123,7 @@ public sealed partial class InitReaderTests : IAsyncLifetime
         [
             $"Found 3 tables and views in schema \"{Schema}\" with a geometry or geography column. Checking them as the server does at its start. init only sends reads.",
             "The draft has 2 layers. 1 table is left out, with the reason at the end of the draft: 1 that the user of the connection may not read.",
-            $"Wrote {Output}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{Output}\"",
+            InitRig.NextSteps(InitProgram.Reference, Output),
         ];
         Assert.Equal(expected.Select(l => $"mapvolt: {l}"), run.Lines);
         Assert.Equal((0, 0), (run.Code, run.Draft.Length));
@@ -144,6 +144,37 @@ public sealed partial class InitReaderTests : IAsyncLifetime
 
         await using var server = await ServeAsync(Encoding.UTF8.GetString(bytes));
         await AnswersAsync(server, $"{Schema}_Ilce_Siniri", $"{Schema}_roads");
+    }
+
+    /// <summary>There the file is not on the machine of the user, and a command gets a file of that machine as input.</summary>
+    [Fact]
+    public async Task In_a_container_the_next_steps_are_for_the_machine_outside()
+    {
+        await SqlAsync(
+            $"CREATE TABLE a (id int PRIMARY KEY, geom geometry(Point, 3857)); GRANT SELECT ON a TO {Reader};"
+        );
+        string[] args = ["init", "--source", InitProgram.Reference, "--schema", Schema];
+        const string Public = "Without clients every layer in it is public, so read it first.";
+
+        using var toOutput = InitProgram.Start(_connection, InContainer.Shell + "; ", args);
+        var output = await InitProgram.EndAsync(toOutput);
+        using var toFile = InitProgram.Start(_connection, InContainer.Shell + "; ", [.. args, "--output", Output]);
+        var file = await InitProgram.EndAsync(toFile);
+
+        Assert.Equal((0, 0, 0), (output.Code, file.Code, file.Draft.Length));
+        Assert.Equal(output.Draft, await File.ReadAllBytesAsync(Output, Ct));
+        Assert.Equal(
+            $"mapvolt: The draft went to standard output. {Public} For a running container with a data directory, run "
+                + $"docker exec -i <container> dotnet {InContainer.Library} plan - < mapvolt.yaml, with your file in place "
+                + "of mapvolt.yaml: if the server can use the file, plan prints the command that applies it. The container "
+                + "needs env:CITY_DB too. Or mount the file and start a container with serve --config.",
+            output.Lines[^1]
+        );
+        Assert.Equal(
+            $"mapvolt: Wrote {Output} in the container. {Public} If its folder is not mounted, run init again without "
+                + "--output and send the output to a file on your machine.",
+            file.Lines[^1]
+        );
     }
 
     [GeneratedRegex("<[a-z]+>")]

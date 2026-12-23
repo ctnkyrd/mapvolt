@@ -13,9 +13,6 @@ public sealed class InitOutputTests : IDisposable
 {
     private const string Found10 =
         "Found {n} tables and views with a geometry or geography column. Checking them as the server does at its start. init only sends reads.";
-    private const string ToOutput =
-        "The draft went to standard output. Without clients every layer in it is public, so read it first. Then run "
-        + "mapvolt serve --config with the file that holds it.";
     private const string Rights =
         "The user of the connection has rights that a reader does not need (BYPASSRLS, pg_read_all_data or pg_maintain). "
         + "With BYPASSRLS or pg_read_all_data, closed tables and rows can end up in public layers. A view that somebody "
@@ -25,8 +22,9 @@ public sealed class InitOutputTests : IDisposable
 
     public void Dispose() => _rig.Dispose();
 
-    private string Wrote =>
-        $"Wrote {_rig.Output}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{_rig.Output}\"";
+    private string ToOutput => InitRig.NextSteps(_rig.Reference);
+
+    private string Wrote => InitRig.NextSteps(_rig.Reference, _rig.Output);
 
     private string WroteNothing => $"Wrote {_rig.Output}. It has no layers: read the comments in it for what to do.";
 
@@ -422,6 +420,22 @@ public sealed class InitOutputTests : IDisposable
         Assert.Equal(0, run.Code);
         Assert.Contains(@"in schema ""s\u202E"" with", run.Lines[0], StringComparison.Ordinal);
         Assert.StartsWith($@"mapvolt: Wrote {_rig.Output}\u001B[2J\u202E. ", run.Lines[^1], StringComparison.Ordinal);
+        Assert.True(File.Exists(file));
+    }
+
+    /// <summary>In double quotes a shell would put the value of a variable in the place of its name.</summary>
+    [Theory]
+    [InlineData("a$HOME.yaml", "'{0}a$HOME.yaml'")]
+    [InlineData("it's `id`.yaml", @"'{0}it'\''s `id`.yaml'")]
+    [InlineData("İlçe sınırı.yaml", "'{0}İlçe sınırı.yaml'")]
+    public async Task A_shell_reads_the_name_of_the_file_back_as_it_is(string name, string quoted)
+    {
+        var file = Path.Combine(_rig.Folder, name);
+        quoted = quoted.Replace("{0}", _rig.Folder + "/", StringComparison.Ordinal);
+
+        var run = await _rig.RunAsync(Of(Layer("s", "a")), "--output", file);
+
+        Assert.Equal($"mapvolt: {InitRig.NextSteps(_rig.Reference, file, quoted)}", run.Lines[^1]);
         Assert.True(File.Exists(file));
     }
 }

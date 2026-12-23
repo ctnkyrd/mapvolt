@@ -7,18 +7,19 @@ namespace Mapvolt.Host.Tests;
 [Trait("Package", "Draft")]
 public sealed partial class StartPageTextTests
 {
-    private const string Export = "export CITY_DB=\"Host=...;Port=5432;Database=...;Username=...;Password=...\"";
+    internal const string Export = "export CITY_DB=\"Host=...;Port=5432;Database=...;Username=...;Password=...\"";
     private const string Init = "mapvolt init --source env:CITY_DB --output mapvolt.yaml";
-    private const string Serve = "mapvolt serve --config mapvolt.yaml";
+    private const string Apply = "mapvolt apply mapvolt.yaml";
 
-    private const string WithoutDocument =
+    internal const string WithoutDocument =
         "No layers yet This server has no configuration document, so it publishes nothing. Let mapvolt write a draft from "
         + "your database, with a database user that can only read what may be public: "
         + $"{Export} {Init} "
-        + "Read the file: without clients every layer in it is public. Then stop this server and start it with the file: "
-        + $"{Serve} "
-        + "In a container, leave out --output and send the output to a file on the host. Then mount that file and pass "
-        + "--config with its path.";
+        + "Read the file: without clients every layer in it is public. This server reads env:CITY_DB from its own "
+        + "environment. If it was started without CITY_DB, stop it and start it again in the terminal where you set it. "
+        + "Then make the file the active revision, from another terminal: "
+        + $"{Apply} "
+        + "If the server was started with --data-dir or MAPVOLT_DATA_DIR, give apply the same folder with --data-dir.";
     private const string WithoutLayers =
         "No layers yet The configuration document has no layers. If mapvolt init wrote it, its comments say why and what "
         + "to do. After a change, restart the server.";
@@ -42,7 +43,7 @@ public sealed partial class StartPageTextTests
     }
 
     /// <summary>From the first heading to the list of addresses, without tags.</summary>
-    private static string TextOf(string page)
+    internal static string TextOf(string page)
     {
         var text = Tag().Replace(InALine().Replace(page, ""), " ");
         text = Space().Replace(WebUtility.HtmlDecode(text), " ");
@@ -57,7 +58,7 @@ public sealed partial class StartPageTextTests
 
         Assert.Equal(WithoutDocument, TextOf(page));
         var lines = Block().Matches(page).SelectMany(b => WebUtility.HtmlDecode(b.Groups[1].Value).Split('\n'));
-        Assert.Equal([Export, Init, Serve], lines.Select(l => l.Trim()).Where(l => l.Length > 0)); // ready to copy
+        Assert.Equal([Export, Init, Apply], lines.Select(l => l.Trim()).Where(l => l.Length > 0)); // ready to copy
     }
 
     /// <summary>The second one ends as a draft without layers does.</summary>
