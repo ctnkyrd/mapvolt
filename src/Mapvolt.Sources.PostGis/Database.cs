@@ -40,7 +40,9 @@ internal sealed class Database : IAsyncDisposable
         var text = resolve(definition.Connection);
         if (string.IsNullOrWhiteSpace(text))
         {
-            throw Wrong(definition, "has no value");
+            // A command such as plan is typed in another place than the one where the server was started.
+            var isVariable = definition.Connection.StartsWith("env:", StringComparison.Ordinal);
+            throw Wrong(definition, isVariable ? "has no value in the environment of the server" : "has no value");
         }
 
         try
@@ -472,7 +474,8 @@ internal sealed class Database : IAsyncDisposable
             ErrorKind.InvalidParameter,
             $"Source {definition.Name}: the connection {shown} {what}. "
                 + "Write it as Host=...;Port=5432;Database=...;Username=...;Password=... "
-                + "A text that starts with postgresql:// is not supported."
+                // Without the name of the scheme: a log hides the name of a user, and postgres is a common one.
+                + "An address with :// is not supported."
         );
     }
 }

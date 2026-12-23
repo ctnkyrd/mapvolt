@@ -299,7 +299,8 @@ internal sealed partial class ChangeDesk(
         }
         if (result.Snapshot is not { } after)
         {
-            return (Invalid(result.Errors, served), null);
+            var invalid = Invalid(result.Errors, served);
+            return (invalid with { Errors = Once(invalid.Errors, [.. ready.Unusable]) }, null);
         }
 
         var moved = Moved(ready, running);
@@ -327,6 +328,27 @@ internal sealed partial class ChangeDesk(
             NewConnections = isSame ? moved : [],
         };
         return (answer, new Compiled(after, result.Unchecked, result.Warnings));
+    }
+
+    /// <summary>
+    /// Every layer of a source without a usable connection ends with the same long text. Only the first one keeps it: the
+    /// others still have their line of the document.
+    /// </summary>
+    private static ImmutableArray<ErrorLine> Once(ImmutableArray<ErrorLine> errors, string[] unusable)
+    {
+        var said = new HashSet<string>(StringComparer.Ordinal);
+        return
+        [
+            .. errors.Select(error =>
+                unusable.FirstOrDefault(why => error.Message.EndsWith($" {why}", StringComparison.Ordinal)) is { } why
+                && !said.Add(why)
+                    ? error with
+                    {
+                        Message = error.Message[..^(why.Length + 1)],
+                    }
+                    : error
+            ),
+        ];
     }
 
     private static ImmutableArray<ErrorLine> Warnings(Snapshot after, ImmutableArray<ConfigurationError> compiled)

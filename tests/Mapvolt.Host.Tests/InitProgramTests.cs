@@ -135,7 +135,7 @@ public sealed class InitProgramTests : IDisposable
 
         const string NoConnection =
             "mapvolt: The value of env:CITY_DB is not a connection. It is not shown, because it may hold a password. Write "
-            + "Host=...;Port=5432;Database=...;Username=...;Password=... A text that starts with postgresql:// is not supported.";
+            + "Host=...;Port=5432;Database=...;Username=...;Password=... An address with :// is not supported.";
         await EndsAsync("postgresql://hidden:hunter2@db.hidden.example/city", "env:CITY_DB", NoConnection);
         await EndsAsync("Host=db.hidden.example;Passwort=hunter2", "env:CITY_DB", NoConnection);
     }

@@ -207,7 +207,7 @@ internal static class InitCommand
             SurveyStop.NoValue =>
                 $"{reference} cannot be used. The file must exist, hold the connection text, have at most 64 KB, and be readable for this user.",
             SurveyStop.NotAConnection =>
-                $"The value of {reference} is not a connection. It is not shown, because it may hold a password. Write Host=...;Port=5432;Database=...;Username=...;Password=... A text that starts with postgresql:// is not supported.",
+                $"The value of {reference} is not a connection. It is not shown, because it may hold a password. Write Host=...;Port=5432;Database=...;Username=...;Password=... An address with :// is not supported.",
             SurveyStop.LoginRefused =>
                 $"The database refused the login of {reference}. Check Username and Password, and that this machine may connect (pg_hba.conf).",
             SurveyStop.NoDatabase =>

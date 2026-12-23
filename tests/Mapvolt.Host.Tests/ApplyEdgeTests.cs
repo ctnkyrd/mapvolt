@@ -83,6 +83,37 @@ public sealed class ApplyEdgeTests : IClassFixture<SwitchDatabase>, IAsyncLifeti
         Assert.Equal(Enumerable.Range(1, 100), answer.HeldPasswords.Select(h => h.Line));
     }
 
+    /// <summary>
+    /// The error is one of the source, so the first layer that needs it says it, and no word of it is hidden for a common
+    /// user name.
+    /// </summary>
+    [Fact]
+    public async Task A_connection_without_a_value_is_explained_once_and_not_for_every_layer()
+    {
+        var red = _rig.Red();
+        _rig.Stored(red);
+        await _rig.StartAsync();
+        var text =
+            red.Replace("sources: {", "sources: { town: { type: postgis, connection: env:EDGE_TOWN },", Exact)
+            + "\n  one: { source: town, table: s.one }\n  two: { source: town, table: s.two }\n  three: { source: town, table: s.three }\n";
+
+        var answer = await _rig.ApplyAsync(text, 1);
+
+        Assert.Equal((ChangeOutcome.Invalid, null), (answer.Outcome, answer.Reason));
+        const string Why = "this layer is new or changed, and its table cannot be checked now.";
+        var lines = answer.Errors.Select(e => e.Message).ToArray();
+        Assert.StartsWith(
+            $"layers.one: {Why} Source town: the connection env:EDGE_TOWN has no value in the environment of the server. ",
+            lines[0],
+            Exact
+        );
+        Assert.Equal([$"layers.two: {Why}", $"layers.three: {Why}"], lines[1..]);
+        Assert.Equal(3, answer.Errors.Select(e => e.Line).Distinct().Count());
+        Assert.Equal(lines[0], new Secrets(["Host=db;Username=postgres;Password=postgres"]).Clean(lines[0]));
+    }
+
+    private const StringComparison Exact = StringComparison.Ordinal;
+
     private async Task<ChangeOutcome> PlanAsync() =>
         (await _rig.CheckedAsync(ct => _rig.Desk.PlanAsync(_rig.Blue(), ct))).Outcome;
 }

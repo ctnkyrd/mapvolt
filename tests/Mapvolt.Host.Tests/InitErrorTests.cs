@@ -60,7 +60,7 @@ public sealed class InitErrorTests : IDisposable
     )]
     [InlineData(
         NotAConnection,
-        "The value of {reference} is not a connection. It is not shown, because it may hold a password. Write Host=...;Port=5432;Database=...;Username=...;Password=... A text that starts with postgresql:// is not supported."
+        "The value of {reference} is not a connection. It is not shown, because it may hold a password. Write Host=...;Port=5432;Database=...;Username=...;Password=... An address with :// is not supported."
     )]
     [InlineData(
         LoginRefused,

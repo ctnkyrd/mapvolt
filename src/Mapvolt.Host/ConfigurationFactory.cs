@@ -214,6 +214,9 @@ internal sealed class PreparedConfiguration(
     /// <inheritdoc cref="LiveConfiguration.Connections"/>
     public FrozenDictionary<string, string> Connections => connections;
 
+    /// <inheritdoc cref="SourceSet.Unusable"/>
+    public IEnumerable<string> Unusable => pools.Unusable;
+
     public ValueTask DisposeAsync() => pools.DisposeAsync();
 
     /// <inheritdoc cref="SourceSet.EndedAsync"/>
