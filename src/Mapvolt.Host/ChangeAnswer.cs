@@ -85,8 +85,8 @@ internal sealed record ChangeAnswer(
     public long? ActiveNow { get; init; }
 
     /// <summary>
-    /// Only with <see cref="ChangeOutcome.Active"/> after a <c>rollback</c>: the lines of <see cref="ContentOf"/> with a
-    /// password. The names of the sources are never cleaned.
+    /// Only with <see cref="ChangeOutcome.Active"/> after a <c>rollback</c>: the first 100 lines of <see cref="ContentOf"/>
+    /// with a password. The names of the sources are never cleaned.
     /// </summary>
     public ImmutableArray<HeldPassword> HeldPasswords { get; init; } = [];
 }
