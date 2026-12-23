@@ -274,37 +274,76 @@ public sealed partial class ApplyTextTests : IDisposable
             $"{Alone}2 layers cannot be drawn now. See mapvolt status.\n{NotTakenBack(44)}",
             RolledBack(none, new { layers_off = 2, changes = (string?)null })
         );
+        await PrintsAsync(
+            "rollback",
+            "Warnings:\nrevision 40:12:3: One.\nlayers.a: No index.\nRevision 44 is active, with 2 warnings, and maps are served "
+                + "from it. It has the content of revision 40. The server served no revision, so nothing could be compared.\n"
+                + NotTakenBack(44),
+            RolledBack(
+                none,
+                new
+                {
+                    warnings = new[]
+                    {
+                        new
+                        {
+                            line = 12,
+                            column = 3,
+                            message = "One.",
+                        },
+                        new
+                        {
+                            line = 0,
+                            column = 0,
+                            message = "layers.a: No index.",
+                        },
+                    },
+                }
+            )
+        );
 
         static string Held(int line, string source) =>
             $"Line {line} of revision 40 holds the password of source {source}. Change that password in the database: stored "
             + "revisions are never deleted.\n";
     }
 
-    /// <summary>The specification does not say where the line stands, so only this is asked: once, after the result.</summary>
     [Fact]
-    public async Task A_disk_that_did_not_confirm_is_told_after_the_result_and_the_exit_code_stays_0()
+    public async Task A_disk_that_did_not_confirm_is_told_before_the_undo_line_and_the_exit_code_stays_0()
     {
+        const string Off = "2 layers cannot be drawn now. See mapvolt status.\n";
         const string Line =
             "The disk did not confirm the write: after a power cut the old revision may be live again. Check free space and "
             + "disk errors.\n";
         object failed = new { flush_failed = true };
-        await TellsAsync("apply", $"{Compared}{Active}{Undo}", Applied(failed));
-        await TellsAsync(
+        object off = new { layers_off = 2 };
+        await PrintsAsync("apply", $"{Compared}{Active}{Line}{Undo}", Applied(failed));
+        await PrintsAsync("apply", $"{Compared}{Active}{Off}{Line}{Undo}", Applied(failed, off));
+        await PrintsAsync(
             "apply",
             $"{Changes}\n\nRevision 1 is active and maps are served from it. It is the first one, so there is no earlier one "
-                + "to go back to.\n",
-            Answer("active", new { revision = 1, changes = Changes }, failed)
+                + $"to go back to.\n{Off}{Line}",
+            Answer("active", new { revision = 1, changes = Changes }, failed, off)
         );
-        await TellsAsync("rollback", $"{Compared}{Back}{UndoBack}{NotTakenBack(43)}", RolledBack(failed));
-
-        async Task TellsAsync(string command, string text, string answer)
-        {
-            var (code, output, error) = await OfAsync(command, answer, "mapvolt.yaml");
-            Assert.Equal((0, ""), (code, error));
-            var at = output.IndexOf(Line, StringComparison.Ordinal);
-            Assert.True(at > output.IndexOf(" is active", StringComparison.Ordinal), output);
-            Assert.Equal(text, output.Remove(at, Line.Length));
-        }
+        await PrintsAsync(
+            "rollback",
+            $"{Compared}{Back}{Off}{Line}{UndoBack}{NotTakenBack(43)}",
+            RolledBack(failed, off)
+        );
+        await PrintsAsync(
+            "rollback",
+            "Revision 44 is active and maps are served from it. It has the content of revision 40. The server served no "
+                + $"revision, so nothing could be compared.\n{Off}{Line}{NotTakenBack(44)}",
+            RolledBack(
+                new
+                {
+                    compared_with = (int?)null,
+                    replaced = (int?)null,
+                    revision = 44,
+                },
+                failed,
+                off
+            )
+        );
     }
 
     [Fact]

@@ -42,13 +42,13 @@ public sealed partial class ApplyTextTests
         await RefusesAsync("apply", $"Not applied: 1 error. {Untouched}\nOne.\n{Then}", one);
         await RefusesAsync(
             "rollback",
-            "Not rolled back: revision 40 no longer fits your database:\nOne.\nRevision 41 is still active and maps are served "
+            "Not rolled back: revision 40 no longer fits your database:\nrevision 40:12:3: One.\nTwo.\nRevision 41 is still active and maps are served "
                 + "from it. Change the database, or get the document with mapvolt show 40 > old.yaml, edit it and apply it.",
-            Answer("invalid", new { compared_with = 41, content_of = 40 }, Errors((0, 0, "One.")))
+            Answer("invalid", new { compared_with = 41, content_of = 40 }, Errors((12, 3, "One."), (0, 0, "Two.")))
         );
         await RefusesAsync(
             "rollback",
-            "Not rolled back: Revision 40 has 1 error, so this version cannot serve it.\nOne.\nChoose another revision: mapvolt "
+            "Not rolled back: Revision 40 has 2 errors, so this version cannot serve it.\nrevision 40:12:3: One.\nTwo.\nChoose another revision: mapvolt "
                 + $"history. {Untouched}",
             Answer(
                 "revision_unreadable",
@@ -56,9 +56,9 @@ public sealed partial class ApplyTextTests
                 {
                     compared_with = 41,
                     content_of = 40,
-                    reason = "Revision 40 has 1 error, so this version cannot serve it.",
+                    reason = "Revision 40 has 2 errors, so this version cannot serve it.",
                 },
-                Errors((0, 0, "One."))
+                Errors((12, 3, "One."), (0, 0, "Two."))
             )
         );
     }
@@ -108,6 +108,14 @@ public sealed partial class ApplyTextTests
             Answer("invalid", served, city)
         );
         await RefusesAsync(
+            "rollback",
+            "Not rolled back: sources city, roads of revision 40 use other connections than the server uses now, and those "
+                + "databases do not answer. What is known about their tables may belong to another database. Try again when they "
+                + "answer. If you changed the files of the connections, you can also put the old connections back. "
+                + Untouched,
+            Answer("invalid", served, two)
+        );
+        await RefusesAsync(
             "apply",
             "Not applied: line 12 of the document holds the password of source city. Stored revisions are never deleted, so "
                 + "this document is not stored. Take the password out of that line. If the word stands there for another "
@@ -121,7 +129,7 @@ public sealed partial class ApplyTextTests
     {
         await RefusesAsync(
             "apply",
-            "Not applied: revision 41 is active, so apply needs --base. Run plan to see what your document changes: it prints "
+            "Not applied: revision 41 is active, so apply needs --base. Run mapvolt plan to see what your document changes: it prints "
                 + $"the command. {Untouched}",
             Answer("no_base", new { compared_with = 41, revision = 41 })
         );
@@ -131,18 +139,18 @@ public sealed partial class ApplyTextTests
         await BaseAsync(
             "41",
             $"{Stale}Changed since revision 41:\n  ~ parcels: another colour\nIf your document does not hold these changes, "
-                + "applying it undoes them. Run plan again, then apply.",
+                + "applying it undoes them. Run mapvolt plan again, then apply.",
             Answer("stale_base", active, new { since_base = "  ~ parcels: another colour" })
         );
-        await BaseAsync("41", $"{Stale}Run plan again, then apply.", Answer("stale_base", active));
+        await BaseAsync("41", $"{Stale}Run mapvolt plan again, then apply.", Answer("stale_base", active));
         await BaseAsync(
             "99",
-            $"Not applied: there is no revision 99. Revision 43 is active. Run plan again. {Untouched}",
+            $"Not applied: there is no revision 99. Revision 43 is active. Run mapvolt plan again. {Untouched}",
             Answer("unknown_base", active)
         );
         await BaseAsync(
             "41",
-            $"Not applied: --base 41 was given, but no revision is active. Run plan again. {Untouched}",
+            $"Not applied: --base 41 was given, but no revision is active. Run mapvolt plan again. {Untouched}",
             Answer("base_without_active")
         );
 
@@ -165,6 +173,9 @@ public sealed partial class ApplyTextTests
         const string Room = "Check free space and the permissions of the data directory, then run the command again.";
         const string Look =
             "Check the permissions and the disk of the data directory. The log of the server says more.";
+        const string Moved =
+            "the file 'active' changed while this command was running: something else writes to this data directory. This command "
+            + "changed nothing. Stop the other writer, then run the command again.";
         const string Folder =
             $"'active' in the data directory is a folder. Remove it, then choose the live revision: {Choose}";
         const string Later =
@@ -235,6 +246,8 @@ public sealed partial class ApplyTextTests
                 "Check now: it is not known which revision is active. Do not restart the server yet. Check the permissions and "
                     + $"the disk of the data directory, then run mapvolt history.{Still}"
             ),
+            (Answer("active_moved", served), $"{{not}} {Moved}{Still}"),
+            (Answer("active_moved"), $"{{not}} {Moved}{NoLayers}"),
             (
                 Answer("not_switched", served, new { revision = 42 }),
                 "Revision 42 is active in the data directory, but the running server still serves revision 41. Restart the "
