@@ -122,7 +122,7 @@ public sealed class SourceErrorTests
             error.Message,
             StringComparison.Ordinal
         );
-        Assert.Contains("postgresql:// is not supported", error.Message, StringComparison.Ordinal);
+        Assert.Contains("An address with :// is not supported", error.Message, StringComparison.Ordinal);
         string[] secrets = ["spyuser", "hunter2", "hidden", "6543", "Pasword"];
         Assert.All(secrets, secret => Assert.DoesNotContain(secret, error.ToString(), StringComparison.Ordinal));
     }

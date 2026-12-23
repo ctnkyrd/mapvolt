@@ -63,6 +63,9 @@ internal sealed class SourceSet : IVectorSources, IAsyncDisposable
         }
     }
 
+    /// <summary>What is wrong with each source that has no usable connection. Its layers all fail with this text.</summary>
+    public IEnumerable<string> Unusable => _unconnected.Values.Select(source => source.Message);
+
     public IVectorSource Get(string name) =>
         _unconnected.TryGetValue(name, out var down) ? down
         : _pools.TryGetValue(name, out var pool) ? pool.Get(name)
@@ -95,6 +98,8 @@ internal sealed class SourceSet : IVectorSources, IAsyncDisposable
 /// <summary>A source without a usable connection. It answers as a source that is down, with what helps.</summary>
 internal sealed class UnconnectedSource(string message) : IVectorSource
 {
+    public string Message => message;
+
     public ValueTask<LayerFacts> InspectAsync(LayerDefinition layer, CancellationToken ct) =>
         ValueTask.FromException<LayerFacts>(Down());
 

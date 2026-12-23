@@ -474,7 +474,8 @@ internal sealed class Database : IAsyncDisposable
             ErrorKind.InvalidParameter,
             $"Source {definition.Name}: the connection {shown} {what}. "
                 + "Write it as Host=...;Port=5432;Database=...;Username=...;Password=... "
-                + "A text that starts with postgresql:// is not supported."
+                // Without the name of the scheme: a log hides the name of a user, and postgres is a common one.
+                + "An address with :// is not supported."
         );
     }
 }
