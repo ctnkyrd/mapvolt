@@ -60,7 +60,7 @@ you are named in the fix if you like.
   may see that data, and check this before you send it to another service.
 - A server with a data directory takes commands through a socket in it. Every process that runs as the user of the
   server, or as root, can use it: there is no login. This includes other containers that mount the same directory,
-  also read-only. Such a container can also change which revision is served. Do not share the directory with programs
+  even if they mount it read-only. Such a container can also change which revision is served. Do not share the directory with programs
   that you do not trust.
 - Only the user of the server should be able to write to the data directory. Whoever else can write there can replace
   a revision, stop the commands from working, or keep the server from starting.
