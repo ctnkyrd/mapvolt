@@ -62,6 +62,32 @@ public sealed class ApplyServerTests : IClassFixture<SwitchDatabase>, IAsyncLife
         Assert.Equal(3, await _rig.StartAgainAsync());
     }
 
+    /// <summary>Until a command has looked, the server does not know. Afterwards the status says it to everybody.</summary>
+    [Theory]
+    [InlineData("1\n", """{"served":1,"active":2}""")]
+    [InlineData("x", """{"served":null,"active":2}""")] // the server serves nothing
+    public async Task The_status_says_that_a_restart_is_needed(string atTheStart, string expected)
+    {
+        _rig.Stored(_rig.Red(), Recoloured(_rig.Red()));
+        _rig.Folder.Write("active", atTheStart);
+        await _rig.StartAsync();
+        using var socket = _rig.Socket();
+        Assert.Equal("null", await NeededAsync());
+
+        _rig.Folder.Write("active", "2\n");
+        Assert.Equal("needs_restart", Outcome(await SendAsync(socket, "/v1/rollback?to=1", null)));
+
+        Assert.Equal(expected, await NeededAsync());
+        Assert.Equal(2, await _rig.StartAgainAsync());
+        Assert.Equal("null", await NeededAsync());
+
+        async Task<string> NeededAsync()
+        {
+            using var status = JsonDocument.Parse(await socket.GetStringAsync("/v1/status", Ct));
+            return status.RootElement.GetProperty("needs_restart").GetRawText();
+        }
+    }
+
     [Theory]
     [InlineData("apply", "base")]
     [InlineData("rollback", "to")]

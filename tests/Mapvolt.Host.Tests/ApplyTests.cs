@@ -122,6 +122,53 @@ public sealed class ApplyTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
         Assert.Equal(10, _rig.Served); // never a number that is used
     }
 
+    /// <summary>Nobody could tell that a word of such a revision is a password, so nothing of it is quoted.</summary>
+    [Theory]
+    [InlineData("a source that is gone")]
+    [InlineData("a source with another file")]
+    [InlineData("a file that is gone")]
+    public async Task Nothing_is_said_about_a_base_whose_connections_are_not_all_known(string what)
+    {
+        var red = _rig.Red();
+        var secret = _rig.Connection("old", $"{Direct};SSL Password={Secret}");
+        var old = what switch
+        {
+            "a source that is gone" => SwitchHost.Document('b', secret),
+            "a source with another file" => SwitchHost.Document('a', secret),
+            _ => red,
+        };
+        _rig.Stored(old.Replace("title: \"Schema", $"title: \"Old {Secret}", StringComparison.Ordinal), red);
+        if (what == "a file that is gone")
+        {
+            File.Delete(_rig.Folder.File("documents/a"));
+            _rig.Map = null;
+        }
+        await _rig.StartAsync();
+
+        var answer = await _rig.ApplyAsync(_rig.Blue(), 1);
+
+        Assert.Equal((ChangeOutcome.StaleBase, 2L, null), (answer.Outcome, answer.ComparedWith, answer.SinceBase));
+        Assert.Equal(0, _rig.Proxy.Accepted);
+    }
+
+    /// <summary>The operator reads after every change how much of the document nobody can see.</summary>
+    [Fact]
+    public async Task Layers_that_cannot_be_drawn_are_counted_after_every_change()
+    {
+        var text = _rig.Red() + "\n  gone: { source: city_a, table: switch_tests_a.gone }\n";
+        _rig.Stored(text);
+        await _rig.StartAsync();
+        Assert.Equal("gone", Assert.Single(_rig.All.Current!.Unavailable).Definition.Name);
+
+        Assert.Equal(ChangeOutcome.Same, (await _rig.ApplyAsync(text, 1)).Outcome); // the rig expects 0
+        var title = await _rig.ApplyAsync(text.Replace("Schema a", "New", StringComparison.Ordinal), 1);
+        Assert.Equal((ChangeOutcome.Active, 1), (title.Outcome, title.LayersOff));
+        var back = await _rig.RollbackAsync(1);
+        Assert.Equal((ChangeOutcome.Active, 1), (back.Outcome, back.LayersOff));
+        var without = await _rig.ApplyAsync(_rig.Red(), 3);
+        Assert.Equal((ChangeOutcome.Active, 0), (without.Outcome, without.LayersOff));
+    }
+
     [Fact]
     public async Task A_base_without_an_active_revision_is_refused()
     {
@@ -211,6 +258,7 @@ public sealed class ApplyTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
 
         var colour = await _rig.ApplyAsync(Recoloured(text), 1);
         Assert.Equal((ChangeOutcome.Active, "land"), (colour.Outcome, Assert.Single(colour.Sources)));
+        Assert.Equal(0, colour.LayersOff);
         Assert.Contains("wells", _rig.All.Current!.Layers.Keys); // it keeps what is known about its table
     }
 
