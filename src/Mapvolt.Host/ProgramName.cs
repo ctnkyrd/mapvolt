@@ -22,5 +22,5 @@ internal sealed class ProgramName(string? directory = null)
             : $"dotnet {program}";
     }
 
-    private static string Quoted(string path) => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path;
+    public static string Quoted(string path) => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path;
 }
