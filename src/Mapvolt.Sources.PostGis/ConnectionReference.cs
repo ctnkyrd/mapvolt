@@ -20,7 +20,10 @@ public static class ConnectionReference
         try
         {
             var file = new FileInfo(reference[5..]);
-            return file.Exists && file.Length <= LargestFile ? File.ReadAllText(file.FullName).Trim() : null;
+            // A pipe or a device says 0 too. Reading one may never end, or fill the memory.
+            return file is { Exists: true, Length: > 0 and <= LargestFile }
+                ? File.ReadAllText(file.FullName).Trim()
+                : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
