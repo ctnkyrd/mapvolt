@@ -194,7 +194,14 @@ internal sealed class LayerPainter : ILayerPainter
         var dash = work.Pass == DrawPass.Main ? PaintsOf(item.Rule).LineDash : null;
         var (first, last) = Lines(batch, item.Feature);
         var isLong = line is not null && dash is null && IsLong(batch, first, last);
-        if (fill is not null || (dash is null && !isLong))
+        var reach = isPolygon ? 0 : (line?.StrokeWidth ?? 0) / 2;
+        var isAtSide = last - first == 1 && CrossesSide(batch.Measures[item.Feature], work.Cell, reach);
+        if (isAtSide && isPolygon && fill is not null)
+        {
+            FillInTwoPieces(canvas, path, work.Tools.Move(Points(batch, first), work.Cell), fill);
+            fill = null;
+        }
+        if (fill is not null || (line is not null && dash is null && !isLong))
         {
             path.Clear();
             for (var i = first; i < last; i++)
@@ -202,6 +209,10 @@ internal sealed class LayerPainter : ILayerPainter
                 var xy = work.Tools.Move(Points(batch, i), work.Cell);
                 // A line that returns to its start, such as a roundabout, gets a corner there and not two ends.
                 path.Add(xy, isPolygon || IsClosed(xy));
+                if (isAtSide && !isPolygon && IsThinAndStraight(xy, line))
+                {
+                    path.Add(xy, closed: false); // see FillInTwoPieces; in one path both are painted once
+                }
             }
             if (fill is not null)
             {
@@ -239,6 +250,38 @@ internal sealed class LayerPainter : ILayerPainter
         }
         path.Draw(canvas, line);
     }
+
+    /// <summary>Fills a ring that crosses the left or right side of its cell.</summary>
+    /// <remarks>
+    /// Why: Skia fills a convex shape in a way of its own. Where the side of the surface cuts a nearly level edge, that
+    /// way goes on at the next full row, and the edge loses most of a pixel along its whole length in the cell. A
+    /// shape of two pieces is not convex for Skia and is filled in the general way, which has no such fault. That
+    /// costs about a quarter more fill time ([measured] on arm64), so only shapes at a side get a second piece: one
+    /// point without area. An outline must not get it. Its round corners would show a dot there, up to 90 of 255
+    /// levels darker. LevelEdgeTests fails if Skia changes this.
+    /// </remarks>
+    private static void FillInTwoPieces(SKCanvas canvas, SkiaPath path, ReadOnlySpan<float> ring, SKPaint fill)
+    {
+        if (ring.IsEmpty)
+        {
+            return;
+        }
+        path.Clear();
+        path.Add(ring, closed: true);
+        path.Add(ring[..2], closed: true);
+        path.Draw(canvas, fill);
+    }
+
+    /// <summary>
+    /// The outline of such a line is convex as well. Up to a width of 1 Skia has no outline and would mix a second line
+    /// with the first; there the fault does not occur. Round ends make another shape, for which a second line does
+    /// not help.
+    /// </summary>
+    private static bool IsThinAndStraight(ReadOnlySpan<float> xy, SKPaint? line) =>
+        xy.Length == 4 && line is { StrokeWidth: > 1 and < RulePaints.RoundFrom };
+
+    private static bool CrossesSide(in ShapeMeasure box, Cell cell, float reach) =>
+        box.MinX - reach < cell.X || box.MaxX + reach > cell.X + cell.Width;
 
     private static bool IsClosed(ReadOnlySpan<float> xy) => xy.Length >= 8 && xy[0] == xy[^2] && xy[1] == xy[^1];
 

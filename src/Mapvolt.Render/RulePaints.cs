@@ -7,7 +7,7 @@ namespace Mapvolt.Render;
 internal sealed class RulePaints : IDisposable
 {
     /// <summary>From this width on joins and ends are round. Below nobody sees it, and it costs half of the time.</summary>
-    private const float RoundFrom = 3;
+    public const float RoundFrom = 3;
 
     public RulePaints(CompiledRule rule, SKBlendMode fillMode)
     {
