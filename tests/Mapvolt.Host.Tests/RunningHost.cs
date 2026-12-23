@@ -19,22 +19,41 @@ internal sealed class RunningHost : IAsyncDisposable
 
     public IServiceProvider Services => _app.Services;
 
-    public static async Task<RunningHost> StartAsync(string? document = null)
+    /// <param name="document">Null: the server starts without <c>--config</c>.</param>
+    /// <param name="data">The directory of revisions; null: one of its own that does not exist yet.</param>
+    public static async Task<RunningHost> StartAsync(string? document = null, string? data = null)
     {
         var folder = Directory.CreateTempSubdirectory("mapvolt-host-tests-").FullName;
-        List<string> args = ["serve", "--listen", "127.0.0.1:0"];
+        List<string> args = ["serve", "--listen", "127.0.0.1:0", "--data-dir", data ?? Path.Combine(folder, "data")];
         if (document is not null)
         {
             var file = Path.Combine(folder, "mapvolt.yaml");
             await File.WriteAllTextAsync(file, document);
             args.AddRange(["--config", file]);
         }
-        var app = MapvoltHost.Build([.. args]);
+        WebApplication app;
+        try
+        {
+            app = MapvoltHost.Build([.. args]);
+        }
+        catch
+        {
+            Directory.Delete(folder, recursive: true);
+            throw;
+        }
         await app.StartAsync();
         var host = new RunningHost(app, folder);
-        if (document is not null)
+        if (document is not null || data is not null)
         {
-            await host.UntilReadyAsync();
+            try
+            {
+                await host.UntilReadyAsync();
+            }
+            catch
+            {
+                await host.DisposeAsync(); // it holds the lock of its directory
+                throw;
+            }
         }
         return host;
     }

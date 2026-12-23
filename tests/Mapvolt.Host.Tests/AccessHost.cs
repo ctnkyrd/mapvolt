@@ -50,10 +50,11 @@ internal sealed class AccessHost : IAsyncDisposable
     private static readonly Crs Mercator = new ClosedFormProjection().Resolve("EPSG:3857");
 
     private readonly WebApplication _app;
+    private readonly string _data;
 
-    private AccessHost(WebApplication app, KeyRig keys, Logs logs, TrippingClock? trip)
+    private AccessHost(WebApplication app, string data, KeyRig keys, Logs logs, TrippingClock? trip)
     {
-        _app = app;
+        (_app, _data) = (app, data);
         Keys = keys;
         Logs = logs;
         Trip = trip;
@@ -112,7 +113,8 @@ internal sealed class AccessHost : IAsyncDisposable
             tripping ? trip = new TrippingClock(rig.Clock) : rig.Clock,
             rig.Logs
         ));
-        var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0"]);
+        var data = Path.Combine(Path.GetTempPath(), $"mapvolt-access-{Guid.NewGuid():N}"); // the server makes it
+        var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0", "--data-dir", data]);
         var logs = new Logs();
         app.Services.GetRequiredService<ILoggerFactory>().AddProvider(new LogsProvider(logs));
         routes?.Invoke(app);
@@ -121,7 +123,7 @@ internal sealed class AccessHost : IAsyncDisposable
             app.Services.GetRequiredService<ServerState>().Keys = keys.File;
         }
         await app.StartAsync(TestContext.Current.CancellationToken);
-        var host = new AccessHost(app, keys, logs, trip);
+        var host = new AccessHost(app, data, keys, logs, trip);
         keys.Applies(
             KeyRig.Content(
                 host.PlanningKey.Line(),
@@ -203,6 +205,7 @@ internal sealed class AccessHost : IAsyncDisposable
         await _app.StopAsync(limit.Token);
         await _app.DisposeAsync();
         Keys.Dispose();
+        Directory.Delete(_data, recursive: true);
     }
 
     private static (string Who, LayerRights What)[] All(string who = LayerDefinition.Public) =>

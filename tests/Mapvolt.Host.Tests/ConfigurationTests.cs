@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Builder;
+
 namespace Mapvolt.Host.Tests;
 
 /// <summary>What the user sees when the document cannot be used, before any port is opened.</summary>
@@ -6,6 +8,9 @@ public sealed class ConfigurationTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("mapvolt-host-tests-").FullName;
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    // With a directory of its own, so that no test looks into the one of this machine.
+    private WebApplication Build(string file) => MapvoltHost.Build(["serve", "--data-dir", _folder, "--config", file]);
 
     private string Write(string text, string name = "mapvolt.yaml")
     {
@@ -19,9 +24,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         var file = Write("version: 1\nserver: { titel: x }\nlayers: { 2bad: { source: a, table: t } }\n");
 
-        var error = Assert.Throws<StartupRefusedException>(() =>
-            MapvoltHost.Build(["serve", "--config", file, "--listen", "127.0.0.1:0"])
-        );
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         Assert.True(error.Lines.Length >= 2, string.Join('\n', error.Lines));
         Assert.All(error.Lines, line =>
@@ -36,7 +39,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         var file = Path.Combine(_folder, "missing.yaml");
 
-        var error = Assert.Throws<StartupRefusedException>(() => MapvoltHost.Build(["serve", "--config", file]));
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         var line = Assert.Single(error.Lines);
         Assert.StartsWith($"{file}: The file does not exist.", line, StringComparison.Ordinal);
@@ -45,7 +48,7 @@ public sealed class ConfigurationTests : IDisposable
     [Fact]
     public void A_folder_instead_of_a_file_is_refused()
     {
-        var error = Assert.Throws<StartupRefusedException>(() => MapvoltHost.Build(["serve", "--config", _folder]));
+        var error = Assert.Throws<StartupRefusedException>(() => Build(_folder));
 
         Assert.Single(error.Lines);
     }
@@ -56,7 +59,7 @@ public sealed class ConfigurationTests : IDisposable
         var file = Path.Combine(_folder, "binary.yaml");
         File.WriteAllBytes(file, [0x80, 0x81, 0xC0, 0xC1, 0xF5, 0x00]);
 
-        var error = Assert.Throws<StartupRefusedException>(() => MapvoltHost.Build(["serve", "--config", file]));
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         Assert.Contains("UTF-8", Assert.Single(error.Lines), StringComparison.Ordinal);
     }
@@ -67,7 +70,7 @@ public sealed class ConfigurationTests : IDisposable
         var file = Path.Combine(_folder, "huge.yaml");
         File.WriteAllText(file, new string('#', ConfigFile.LargestChars + 10));
 
-        var error = Assert.Throws<StartupRefusedException>(() => MapvoltHost.Build(["serve", "--config", file]));
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         Assert.Contains("larger than 4 MB", Assert.Single(error.Lines), StringComparison.Ordinal);
     }
@@ -77,7 +80,7 @@ public sealed class ConfigurationTests : IDisposable
     {
         var file = Write("");
 
-        var error = Assert.Throws<StartupRefusedException>(() => MapvoltHost.Build(["serve", "--config", file]));
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         Assert.NotEmpty(error.Lines);
     }
@@ -93,9 +96,7 @@ public sealed class ConfigurationTests : IDisposable
             """
         );
 
-        var error = Assert.Throws<StartupRefusedException>(() =>
-            MapvoltHost.Build(["serve", "--config", file, "--listen", "127.0.0.1:0"])
-        );
+        var error = Assert.Throws<StartupRefusedException>(() => Build(file));
 
         var line = Assert.Single(error.Lines);
         Assert.Contains("env:MAPVOLT_HOST_TEST_NOT_SET", line, StringComparison.Ordinal);
@@ -107,7 +108,7 @@ public sealed class ConfigurationTests : IDisposable
         var file = Write("version: 1\nserver: { titel: x }\n");
         var (output, error) = (new StringWriter(), new StringWriter());
 
-        var code = await Cli.RunAsync(["serve", "--config", file, "--listen", "127.0.0.1:0"], output, error);
+        var code = await Cli.RunAsync(["serve", "--data-dir", _folder, "--config", file], output, error);
 
         Assert.Equal(1, code);
         Assert.Empty(output.ToString());

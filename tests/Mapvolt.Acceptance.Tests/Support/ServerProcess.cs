@@ -26,7 +26,16 @@ public sealed record ServerProcess(int? ExitCode, string Output)
             await File.WriteAllTextAsync(file, document);
             var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "mapvolt"))
             {
-                ArgumentList = { "serve", "--config", file, "--listen", "127.0.0.1:0" },
+                ArgumentList =
+                {
+                    "serve",
+                    "--config",
+                    file,
+                    "--data-dir",
+                    Path.Combine(folder, "data"),
+                    "--listen",
+                    "127.0.0.1:0",
+                },
                 WorkingDirectory = folder,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
