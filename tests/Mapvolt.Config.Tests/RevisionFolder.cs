@@ -124,13 +124,13 @@ internal sealed class RevisionFolder : IDisposable
 
     public static string Hash(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
 
-    /// <summary>Every file with its content, except the lock file. Two equal results: nothing was written.</summary>
+    /// <summary>Every file with its content, except the lock and the socket. Two equal results: nothing was written.</summary>
     public string[] Content() =>
         [
             .. Directory
                 .EnumerateFiles(Path, "*", SearchOption.AllDirectories)
                 .Select(file => (Name: System.IO.Path.GetRelativePath(Path, file).Replace('\\', '/'), File: file))
-                .Where(entry => entry.Name != "lock")
+                .Where(entry => entry.Name is not ("lock" or "admin/socket"))
                 .OrderBy(entry => entry.Name, StringComparer.Ordinal)
                 .Select(entry => $"{entry.Name} {Hash(System.IO.File.ReadAllBytes(entry.File))}"),
         ];
