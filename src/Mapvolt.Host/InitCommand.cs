@@ -160,21 +160,13 @@ internal static class InitCommand
                     $"The draft has no layers: none of the {total:N0} tables with a geometry or geography column became a layer ({reasons}). The end of the draft says why.",
             }
         );
-        if (options.Output is { } file)
+        if (layers > 0)
         {
-            Say(
-                error,
-                layers > 0
-                    ? $"Wrote {file}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{file}\". For a server that runs from a data directory, run mapvolt plan \"{file}\": it prints the command that applies it."
-                    : $"Wrote {file}. It has no layers: read the comments in it for what to do."
-            );
+            Say(error, NextSteps(options));
         }
-        else if (layers > 0)
+        else if (options.Output is { } file)
         {
-            Say(
-                error,
-                "The draft went to standard output. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config with the file that holds it. For a server that runs from a data directory, run mapvolt plan with that file: it says how to apply it."
-            );
+            Say(error, $"Wrote {file}. It has no layers: read the comments in it for what to do.");
         }
 
         if (words.NotChecked is var late and > 0)
@@ -185,6 +177,32 @@ internal static class InitCommand
                 $"{DraftWords.Counted(late, "table")} {(late == 1 ? "was" : "were")} not checked in time, so the draft is not complete. Run mapvolt init again when the database is less busy, into a new file, or {next}."
             );
         }
+    }
+
+    /// <summary>What to do with a draft that has layers: here, or with a program in a container.</summary>
+    private static string NextSteps(InitOptions options)
+    {
+        const string Public = "Without clients every layer in it is public, so read it first.";
+        var (program, source, file) = (new ProgramName(), options.Source, options.Output);
+        if (ProgramName.IsInContainer)
+        {
+            return file is null
+                ? $"The draft went to standard output. {Public} For a running container with a data directory, run {program.Of("plan -")} < mapvolt.yaml, with your file in place of mapvolt.yaml: if the server can use the file, plan prints the command that applies it. The container needs {source} too. Or mount the file and start a container with serve --config."
+                : $"Wrote {file} in the container. {Public} If its folder is not mounted, run init again without --output and send the output to a file on your machine.";
+        }
+
+        var (wrote, serve, plan) = file is null
+            ? (
+                "The draft went to standard output.",
+                $"{program.Of("serve --config")} with the file that holds it",
+                $"{program.Of("plan")} with that file"
+            )
+            : (
+                $"Wrote {file}.",
+                program.Of($"serve --config {ProgramName.Quoted(file)}"),
+                program.Of($"plan {ProgramName.Quoted(file)}")
+            );
+        return $"{wrote} {Public} Then run {serve}. For a server that runs from a data directory, run {plan}: if the server can use the file, plan prints the command that applies it. The server reads {source} itself, so the server needs it too. If it was started with --data-dir or MAPVOLT_DATA_DIR, give plan the same folder with --data-dir.";
     }
 
     private static string[] Stopped(SurveyException why, InitOptions options, string? connection)
