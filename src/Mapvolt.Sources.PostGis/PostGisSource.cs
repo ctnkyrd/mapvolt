@@ -184,6 +184,8 @@ internal sealed class PostGisSource : IVectorSource, IAsyncDisposable
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
 
+    public Task EndedAsync() => _database.EndedAsync();
+
     private async ValueTask<MapQuery?[]> BuildAsync(
         IReadOnlyList<LayerQuery> queries,
         NpgsqlConnection connection,

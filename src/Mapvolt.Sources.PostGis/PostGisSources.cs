@@ -44,4 +44,10 @@ public sealed class PostGisSources : IVectorSources, IAsyncDisposable
             await source.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Ends when the sources are closed and no read of them holds a connection any more, also not one that was cancelled
+    /// while its database was silent. <see cref="DisposeAsync"/> does not wait for those. It never fails.
+    /// </summary>
+    public Task EndedAsync() => Task.WhenAll(_sources.Values.Select(source => source.EndedAsync()));
 }
