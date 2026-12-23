@@ -1,4 +1,5 @@
 using Mapvolt.Config;
+using Mapvolt.Core;
 using Microsoft.Extensions.Logging;
 
 namespace Mapvolt.Host;
@@ -147,6 +148,66 @@ internal sealed partial class ChangeDesk
                 DocumentComparison.UnchangedLayers(then, now)
             )
             : null;
+    }
+
+    private (string Text, ChangeAnswer? Refused) ReadStored(long number, long? served)
+    {
+        try
+        {
+            var (revision, error) = store.Read(number);
+            return revision is not null ? (revision.Text, null)
+                : error!.Kind == RevisionProblem.NotFound ? ("", new(ChangeOutcome.NotFound, served, ContentOf: number))
+                : ("", new(ChangeOutcome.RevisionUnreadable, served, ContentOf: number, Reason: error.Message));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The file may be whole, so nobody should replace it by one of a backup.
+            RevisionNotRead(error, number);
+            return ("", new(ChangeOutcome.StoreUnreadable, served, ContentOf: number, Reason: WhyNotRead(error)));
+        }
+    }
+
+    /// <summary>A stored document with errors: another version wrote it, or somebody put it there by hand.</summary>
+    private static ChangeAnswer NotServable(ChangeAnswer invalid, long number) =>
+        invalid with
+        {
+            Outcome = ChangeOutcome.RevisionUnreadable,
+            ContentOf = number,
+            Reason =
+                $"Revision {number} has {DraftWords.Counted(invalid.Errors.Length, "error")}, so this version cannot serve it.",
+        };
+
+    /// <summary>
+    /// For a <c>rollback</c> while no revision is served: as the start does it, a source that is down only switches its
+    /// layers off, so it never stops a repair. There is nothing to compare with.
+    /// </summary>
+    private async Task<(ChangeAnswer Answer, Compiled? Compiled)> CompileAloneAsync(
+        PreparedConfiguration ready,
+        CancellationToken limited,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            var result = await SnapshotCompiler.CompileActiveAsync(
+                ready.Document,
+                SnapshotLoader.NotStored,
+                ready.Sources,
+                projection,
+                limited
+            );
+            limited.ThrowIfCancellationRequested(); // a cancelled question may look like a source that is down
+            return (
+                new(ChangeOutcome.Valid) { Warnings = Warnings(result.Snapshot, result.Warnings) },
+                new Compiled(result.Snapshot, result.Unchecked, result.Warnings)
+            );
+        }
+        catch (Exception error)
+            when (limited.IsCancellationRequested && error is OperationCanceledException or MapvoltException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return (new(ChangeOutcome.TooSlow), null);
+        }
     }
 
     private static string WhyNotRead(Exception error) =>

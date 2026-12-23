@@ -60,6 +60,14 @@ internal sealed partial class ChangeDesk(
     public Task<ChangeAnswer> ApplyAsync(string text, long? baseNumber, CancellationToken client) =>
         RunAsync(new Order(ChangeKind.Apply, text, baseNumber), client);
 
+    /// <summary>
+    /// As <see cref="ApplyAsync"/>, with the content of a stored revision, which becomes a new one. It is also the repair of
+    /// a directory whose active revision is not known or cannot be read.
+    /// </summary>
+    /// <exception cref="OperationCanceledException">The client has left. Nothing was stored.</exception>
+    public Task<ChangeAnswer> RollbackAsync(long number, CancellationToken client) =>
+        RunAsync(new Order(ChangeKind.Rollback, "", number), client);
+
     private async Task<ChangeAnswer> RunAsync(Order order, CancellationToken client)
     {
         if (!_gate.Wait(0, CancellationToken.None))
@@ -129,20 +137,28 @@ internal sealed partial class ChangeDesk(
             return new(ChangeOutcome.Starting);
         }
         var (pointer, fault) = ReadPointer(running);
-        if (fault is not null)
+        var isRollback = order.Kind == ChangeKind.Rollback;
+        var isRepair = isRollback && fault?.Outcome is ChangeOutcome.PointerDamaged or ChangeOutcome.ActiveUnreadable;
+        if (fault is not null && !isRepair)
         {
             return fault;
         }
-        var text = order.Text;
         // Before the document is read: with another base its errors are not what matters.
-        if (order.Kind == ChangeKind.Apply && AgainstBase(order.Number, pointer?.Number, running) is { } refused)
+        var (text, refused) = order.Kind switch
+        {
+            ChangeKind.Apply => (order.Text, AgainstBase(order.Number, pointer?.Number, running)),
+            ChangeKind.Rollback => ReadStored(order.Number!.Value, served),
+            _ => (order.Text, null),
+        };
+        if (refused is not null)
         {
             return refused;
         }
         var parsed = ConfigurationDocument.Parse(text);
         if (parsed.Document is not { } document)
         {
-            return Invalid(parsed.Errors, served);
+            var invalid = Invalid(parsed.Errors, served);
+            return isRollback ? NotServable(invalid, order.Number!.Value) : invalid;
         }
 
         using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
@@ -160,13 +176,25 @@ internal sealed partial class ChangeDesk(
         try
         {
             texts.AddRange(ready.Connections.Select(c => (c.Key, c.Value)));
-            if (StoredPasswords.In(text, texts) is [var (line, source), ..])
+            var held = StoredPasswords.In(text, texts);
+            // What is stored already is not refused: that would stop a repair, and the password stays where it is.
+            if (!isRollback && held is [var (line, source), ..])
             {
                 return new(ChangeOutcome.HoldsPassword, served) { Errors = [new(line, 0, "")], Sources = [source] };
             }
-            if (order.Kind != ChangeKind.Plan && served is not null && document.Digest == running.Document.Digest)
+            var contentOf = isRollback ? order.Number : null;
+            // Not for a repair: the document is served, but the directory does not say so.
+            if (
+                order.Kind != ChangeKind.Plan
+                && !isRepair
+                && served is not null
+                && document.Digest == running.Document.Digest
+            )
             {
-                return new(ChangeOutcome.Same, served, served) { NewConnections = Moved(ready, running) };
+                return new(ChangeOutcome.Same, served, served, ContentOf: contentOf)
+                {
+                    NewConnections = Moved(ready, running),
+                };
             }
 
             try
@@ -178,7 +206,10 @@ internal sealed partial class ChangeDesk(
                 return new(ChangeOutcome.NotSettled, served);
             }
             mayHaveRead = true;
-            var (answer, compiled) = await CompileAsync(ready, running, limited.Token, ct);
+            var (answer, compiled) =
+                isRollback && served is null
+                    ? await CompileAloneAsync(ready, limited.Token, ct)
+                    : await CompileAsync(ready, running, limited.Token, ct);
             if (compiled is null || order.Kind == ChangeKind.Plan)
             {
                 return answer;
@@ -199,9 +230,11 @@ internal sealed partial class ChangeDesk(
                 ct.ThrowIfCancellationRequested();
                 var change = answer with
                 {
-                    Replaced = pointer?.Number,
+                    Replaced = isRepair ? null : pointer?.Number, // nobody can go back to what cannot be read
+                    ContentOf = contentOf,
                     LayersOff = compiled.Snapshot.Unavailable.Length,
                     NewConnections = [], // they are in use then
+                    HeldPasswords = isRollback ? [.. held.Select(h => new HeldPassword(h.Line, h.Source))] : [],
                 };
                 return Finish(change, pointer!.Value, ready, compiled, running);
             }
@@ -275,11 +308,6 @@ internal sealed partial class ChangeDesk(
         }
 
         var isSame = served is not null && document.Digest == old.Digest;
-        var withoutPlace = new InspectionReport().Lines(after, _ => true, result.Warnings);
-        if (SnapshotLoader.PlainHttpWarning(after) is { } http)
-        {
-            withoutPlace = withoutPlace.Prepend(http); // the order of the log
-        }
         var lost = served is null ? [] : ClientLosses.Between(before, after);
         var answer = new ChangeAnswer(
             isSame ? ChangeOutcome.Same : ChangeOutcome.Valid,
@@ -292,15 +320,21 @@ internal sealed partial class ChangeDesk(
             Losses: served is null || (isSame && lost.IsEmpty) ? null : ClientLosses.Describe(lost)
         )
         {
-            Warnings =
-            [
-                .. result.Warnings.Select(ErrorLine.Of),
-                .. withoutPlace.Select(message => new ErrorLine(0, 0, message)),
-            ],
+            Warnings = Warnings(after, result.Warnings),
             Sources = result.SilentSources,
             NewConnections = isSame ? moved : [],
         };
         return (answer, new Compiled(after, result.Unchecked, result.Warnings));
+    }
+
+    private static ImmutableArray<ErrorLine> Warnings(Snapshot after, ImmutableArray<ConfigurationError> compiled)
+    {
+        var withoutPlace = new InspectionReport().Lines(after, _ => true, compiled);
+        if (SnapshotLoader.PlainHttpWarning(after) is { } http)
+        {
+            withoutPlace = withoutPlace.Prepend(http); // the order of the log
+        }
+        return [.. compiled.Select(ErrorLine.Of), .. withoutPlace.Select(message => new ErrorLine(0, 0, message))];
     }
 
     /// <summary>The sources of both documents whose connection has another text than the one that the server uses.</summary>
@@ -412,9 +446,11 @@ internal sealed partial class ChangeDesk(
     {
         Plan,
         Apply,
+        Rollback,
     }
 
-    /// <param name="Number">The base of an <c>apply</c>.</param>
+    /// <param name="Text">Empty for a <c>rollback</c>: its document is read from the store.</param>
+    /// <param name="Number">The base of an <c>apply</c>, or the revision that a <c>rollback</c> goes back to.</param>
     private sealed record Order(ChangeKind Kind, string Text, long? Number = null);
 
     private sealed record Difference(long? Served, long? Active);
