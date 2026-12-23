@@ -57,3 +57,13 @@ you are named in the fix if you like.
   value of a row, also of a layer that is closed to clients. The messages of the common errors that quote a value
   (SQLSTATE classes 22, 23 and P0) are left out, but other errors can quote one too. Give the log only to people who
   may see that data, and check this before you send it to another service.
+- A server with a data directory takes commands through a socket in it. Every process that runs as the user of the
+  server, or as root, can use it: there is no login. This includes other containers that mount the same directory,
+  also read-only. Such a container can also change which revision is served. Do not share the directory with programs
+  that you do not trust.
+- Only the user of the server should be able to write to the data directory. Whoever else can write there can replace
+  a revision, stop the commands from working, or keep the server from starting.
+- The data directory holds every revision of the document as it was sent, and revisions are never deleted. `apply`
+  refuses a document that holds the password of one of its sources, but it knows only the passwords of the
+  connections it can read, and `rollback` does not refuse: it can bring back an old text with a password in it, and
+  names the lines. Change a password that was ever stored. Keep backups of the directory as safe as the document.
