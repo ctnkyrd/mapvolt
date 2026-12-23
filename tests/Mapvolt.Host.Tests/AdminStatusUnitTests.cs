@@ -106,4 +106,27 @@ public sealed class AdminStatusUnitTests
         Assert.Equal((SourceState.Answers, null), state.SourceNow("city"));
         Assert.Empty(state.DownSources);
     }
+
+    /// <summary>The database answered until the silence began, so the time of an earlier error is not it.</summary>
+    [Fact]
+    public void A_source_that_goes_silent_after_errors_is_silent_from_then_on()
+    {
+        var state = new ServerState();
+        state.SourceFailed("city");
+        state.SourceAnswered("city");
+        var error = state.SourceNow("city").Since!.Value;
+        SpinWait.SpinUntil(() => DateTimeOffset.UtcNow > error);
+
+        var before = DateTimeOffset.UtcNow;
+        state.SourceSilent("city"); // a read that only ran out of time
+        var after = DateTimeOffset.UtcNow;
+        var (now, since) = state.SourceNow("city");
+        Assert.Equal(SourceState.Silent, now);
+        Assert.InRange(since!.Value, before, after);
+
+        Assert.True(state.BeginQuestion("city"));
+        state.SourceFailed("city");
+        Assert.True(state.Refuse("city"));
+        Assert.Equal((SourceState.Silent, since), state.SourceNow("city"));
+    }
 }
