@@ -5,6 +5,21 @@ using Mapvolt.Core;
 
 namespace Mapvolt.Host;
 
+/// <summary>What is known about one source.</summary>
+internal enum SourceState
+{
+    Answers,
+
+    /// <summary>A request got no answer, and the loop is asking.</summary>
+    InDoubt,
+
+    /// <summary>It does not answer.</summary>
+    Silent,
+
+    /// <summary>The database answers, but no use of the source has succeeded: it sends errors only.</summary>
+    Failing,
+}
+
 /// <summary>
 /// The snapshot of one configuration and which of its sources are down. Swapping the snapshot is one reference assignment, so a request
 /// sees either the old or the new one, never a mixture.
@@ -26,11 +41,14 @@ internal sealed class ServerState : ISnapshotProvider
     {
         public Condition Condition;
 
+        /// <summary>When it stopped working.</summary>
+        public DateTimeOffset Since;
+
         /// <summary>An answer came since the last question began.</summary>
         public bool Answered;
     }
 
-    private readonly ConcurrentDictionary<string, byte> _down = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _down = new(StringComparer.Ordinal); // since when
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Watch> _watched = new(StringComparer.Ordinal);
     private readonly List<string> _stale = []; // layers to inspect again, in order of first arrival
@@ -66,6 +84,26 @@ internal sealed class ServerState : ISnapshotProvider
             return _down.IsEmpty && refused.Count == 0
                 ? []
                 : [.. _down.Keys.Concat(refused).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        }
+    }
+
+    /// <summary>
+    /// The state of one source, and for <see cref="SourceState.Silent"/> and <see cref="SourceState.Failing"/> the time
+    /// since which it holds.
+    /// </summary>
+    public (SourceState State, DateTimeOffset? Since) SourceNow(string source)
+    {
+        lock (_gate)
+        {
+            var isDown = _down.TryGetValue(source, out var failed);
+            if (!_watched.TryGetValue(source, out var watch) || watch.Condition == Condition.Working)
+            {
+                // A database that answers with an error keeps the source working, and down.
+                return isDown ? (SourceState.Failing, failed) : (SourceState.Answers, null);
+            }
+            return watch.Condition == Condition.Refused || isDown
+                ? (SourceState.Silent, watch.Since)
+                : (SourceState.InDoubt, null);
         }
     }
 
@@ -129,7 +167,7 @@ internal sealed class ServerState : ISnapshotProvider
         Volatile.Write(ref _snapshot, snapshot);
     }
 
-    public void SourceFailed(string name) => _down[name] = 0;
+    public void SourceFailed(string name) => _down.TryAdd(name, DateTimeOffset.UtcNow);
 
     public void SourceWorked(string name)
     {
@@ -160,6 +198,7 @@ internal sealed class ServerState : ISnapshotProvider
                 return;
             }
             watch.Condition = Condition.Doubtful;
+            watch.Since = DateTimeOffset.UtcNow;
             Settle();
             _doubt.TrySetResult();
             _doubt = NewDoubt();
@@ -219,6 +258,10 @@ internal sealed class ServerState : ISnapshotProvider
             {
                 watch.Condition = Condition.Working;
                 Settle();
+                if (_down.ContainsKey(source))
+                {
+                    _down[source] = DateTimeOffset.UtcNow; // errors that it still sends count from this answer
+                }
             }
         }
     }

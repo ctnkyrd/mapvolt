@@ -156,7 +156,7 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
         return app;
     }
 
-    /// <summary>Asked before anything of the connection is read. Where the folder keeps nobody out, only this does.</summary>
+    /// <summary>Asked before anything of the connection is interpreted. Where the folder keeps nobody out, only this does.</summary>
     private static bool IsHeard(ConnectionContext connection, uint own) =>
         connection.Features.Get<IConnectionSocketFeature>()?.Socket is { } socket
         && PeerUser.Of(socket) is { } user

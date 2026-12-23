@@ -147,6 +147,7 @@ public static class MapvoltHost
         {
             builder.Services.AddSingleton(services => new AdminAnswers(
                 data,
+                choice.Fault,
                 () => services.GetRequiredService<LiveConfigurations>().Active,
                 secrets
             ));
