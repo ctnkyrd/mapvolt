@@ -37,9 +37,12 @@ ready for production. The first version is small on purpose. What works today:
 - limits for time, rows and memory on every request; what is refused says why and what to change
 - access keys: a layer can be restricted to named clients, who send a key as HTTP Basic or Bearer
 - `mapvolt init`: a first configuration document, drafted from the tables of your database
+- changes without a restart: `plan`, `apply`, `history`, `rollback`, `show` and `status`, for a server with a
+  data directory (see [Change a running server](#change-a-running-server))
 
-Not yet: other coordinate systems, labels, GetFeatureInfo, `plan` and `apply`, and keys in the address. Connection
-poolers such as PgBouncer are not supported yet.
+Not yet: other coordinate systems, labels, GetFeatureInfo and keys in the address. `plan` draws no test map, no
+command removes old revisions, and a data directory takes one server only. Connection poolers such as PgBouncer are
+not supported yet.
 
 ## Try it
 
@@ -149,6 +152,7 @@ mapvolt serve --config mapvolt.yaml
 ```
 
 From the source, write `dotnet run --project src/Mapvolt.Host -c Release --` in place of `mapvolt`.
+To change the document without a restart, see [Change a running server](#change-a-running-server).
 
 The password stays in the environment. The document with a password in it is refused, and the log never
 shows it. Use a database role that can only read what may be public, never a superuser.
@@ -184,6 +188,237 @@ memory, and under load the process grows far beyond its own limit:
 ```
 export MALLOC_MMAP_THRESHOLD_=32768 MALLOC_TRIM_THRESHOLD_=1048576
 ```
+
+## Change a running server
+
+A server with a data directory takes a new document without a restart, and keeps the earlier ones, so that you can
+take a change back. These commands are new: they are in the source now, and come with the first release after
+0.1.0-alpha.4.
+
+Keep `--config` when the document is a file that you edit and a restart after a change is fine: it is the simple way.
+Use a data directory when a change must not need a restart, or when you want to see it first and take it back.
+
+Start the server with a data directory, and with a database user that can only read what may be public, such as the
+role `reader` of [Use your own data](#use-your-own-data):
+
+```
+export CITY_DB="Host=localhost;Port=5432;Database=city;Username=reader;Password=..."
+mapvolt serve --data-dir "$HOME/mapvolt-data"
+```
+
+In a second terminal, in the folder of your document, name the same directory once, or add `--data-dir` to each
+command:
+
+```
+export MAPVOLT_DATA_DIR="$HOME/mapvolt-data"
+```
+
+`plan` and `apply` send the document to the running server, which checks it. So `env:CITY_DB` in a document is read
+from the environment of the **server**, not of the terminal that runs `plan`. For a source with a new variable, set
+it and start the server again.
+
+The output below is real, from a test table of parcels. The first document:
+
+```yaml
+version: 1
+sources:
+  city: { type: postgis, connection: "env:CITY_DB" }
+layers:
+  parcels:
+    source: city
+    table: cadastre.parcels
+    styles:
+      default:
+        rules:
+          - fill: "#d8e8c8"
+            stroke: { color: "#6a8a5a", width: 1 }
+```
+
+```
+$ mapvolt apply mapvolt.yaml
+  + source city  added: postgis, connection env:CITY_DB
+  + parcels      added: table cadastre.parcels from source city
+
+  0 layers unchanged.
+
+Revision 1 is active and maps are served from it. It is the first one, so there is no earlier one to go back to.
+```
+
+Then the document gets a first rule for disputed parcels, above the other one, and a second layer:
+
+```yaml
+          - when: { status: disputed }
+            fill: "#f0c0a0"
+            stroke: { color: "#a05030", width: 1 }
+```
+
+```yaml
+  disputed:
+    title: Disputed parcels
+    source: city
+    table: cadastre.parcels
+    filter: { status: disputed }
+```
+
+```
+$ mapvolt plan mapvolt.yaml
+Compared with revision 1 (active).
+
+  ~ parcels   style "default", rule 1 added: when.status disputed, fill #f0c0a0, stroke.color #a05030, st...
+  + disputed  added: table cadastre.parcels from source city
+
+  0 layers unchanged.
+
+Clients can still use every layer, style, service, column and coordinate system, with the same rights. What clients get back can change: see the lines above.
+
+Valid. Nothing has changed yet.
+Tables, columns and styles were checked. No map was drawn.
+To activate: mapvolt apply mapvolt.yaml --base 1
+
+$ mapvolt apply mapvolt.yaml --base 1
+  ~ parcels   style "default", rule 1 added: when.status disputed, fill #f0c0a0, stroke.color #a05030, st...
+  + disputed  added: table cadastre.parcels from source city
+
+  0 layers unchanged.
+
+Clients can still use every layer, style, service, column and coordinate system, with the same rights. What clients get back can change: see the lines above.
+
+Revision 2 is active and maps are served from it.
+To undo: mapvolt rollback 1
+```
+
+`plan` changes nothing. It checks tables, columns and styles and draws no map, so look at your maps after `apply`.
+Once a revision is active, `apply` needs the `--base` that `plan` printed: if somebody else applied meanwhile, it
+refuses and says what changed.
+
+`history` lists the revisions by number and time, not by what changed. To see how a stored revision differs from the
+active one, give it to `plan`. The lines then say what going back to it would change:
+
+```
+$ mapvolt history
+Revision  Stored (UTC)         State         Note
+2         2026-12-23 02:37:57  active
+1         2026-12-23 02:37:56  was active
+
+$ mapvolt show 1 | mapvolt plan -
+Compared with revision 2 (active).
+
+  ~ parcels   style "default", old rule 1 removed: when.status disputed, fill #f0c0a0, stroke.color #a05030, st...
+  - disputed  removed, no longer served. The table in the database is not touched.
+
+  0 layers unchanged.
+
+Clients lose:
+  layer "disputed"
+
+Valid. Nothing has changed yet.
+Tables, columns and styles were checked. No map was drawn.
+To activate, run the same command with apply in place of plan, and add --base 2.
+```
+
+`rollback` makes the content of an earlier revision active again, as a new revision:
+
+```
+$ mapvolt rollback 1
+  ~ parcels   style "default", old rule 1 removed: when.status disputed, fill #f0c0a0, stroke.color #a05030, st...
+  - disputed  removed, no longer served. The table in the database is not touched.
+
+  0 layers unchanged.
+
+Clients lose:
+  layer "disputed"
+
+Revision 3 is active and maps are served from it. It has the content of revision 1 and replaces revision 2.
+To undo: mapvolt rollback 2
+Not taken back: the data in your tables, their columns, and passwords.
+Your own document may still hold what you just took back. Get this revision into a new file:
+  mapvolt show 3 > mapvolt-3.yaml
+
+$ mapvolt status
+Revision 3 is active (stored 2026-12-23 02:37:57 UTC), with the content of revision 1.
+Server: ready
+
+Sources:
+  city  answers
+
+Layers: 1
+  Layer    Public  State
+  parcels  all     ok
+```
+
+Write `show` to a new file only: the shell empties an existing one before the command runs.
+
+### In a container
+
+Use a named volume for the data directory. The image runs as user 1654: a named volume gets that owner, a folder of
+the host would have to belong to it, and some folders of a host allow no socket. The commands run inside the
+container with `docker exec`, so a document goes in on standard input (`-`):
+
+```
+docker run -d --name mapvolt --memory 1g --stop-timeout 15 -p 127.0.0.1:8080:8080 -e CITY_DB \
+  -v mapvolt-data:/var/lib/mapvolt <image>
+docker exec -i mapvolt dotnet /app/mapvolt.dll plan - < mapvolt.yaml
+docker exec -i mapvolt dotnet /app/mapvolt.dll apply - < mapvolt.yaml
+docker exec mapvolt dotnet /app/mapvolt.dll history
+```
+
+As above, once a revision is active add `--base <number>` to `apply`. In `CITY_DB`, `localhost` is the container
+itself.
+
+### What is kept
+
+- The data directory holds every revision as it was sent, with its time, and which one is active. Revisions are
+  never deleted.
+- So a password never belongs in a document. `apply` refuses a document that holds the password of one of its
+  sources. `rollback` brings back an older text as it is, and names the lines that hold a password.
+- Not part of a revision: the data in your tables and their columns, the values behind `env:` and `file:`, and the
+  file of access keys. `rollback` does not bring them back.
+- A document that differs only in comments is not stored.
+
+### Limits of a change
+
+- The commands work on the machine or in the container of the server, not over the network. A server that was started
+  with `--config` takes none.
+- A client that reads a layer over WFS page by page can meet a change between two pages: features can then be missing
+  or appear twice. Only the header `Mapvolt-Revision` of the answers shows it.
+- For a short time around a change, the old and the new database connections exist side by side. Leave room for
+  them if the database limits the connections of the role.
+
+## From --config to revisions
+
+Your server with `--config` keeps running until step 3. `<folder>` is a new, empty folder that your running server
+does not use.
+
+1. In a second terminal, with the same variables as your running server (for example `CITY_DB` and `MAPVOLT_KEYS`),
+   but without `MAPVOLT_CONFIG`: `mapvolt serve --data-dir <folder> --listen 127.0.0.1:8081`
+2. In a third terminal: `mapvolt apply mapvolt.yaml --data-dir <folder>`. Open `http://127.0.0.1:8081` and look at
+   your layers.
+3. Stop both servers. No maps are served until the next command has started. Use the same variables and address as
+   before, without `--config` and `MAPVOLT_CONFIG`: `mapvolt serve --data-dir <folder>`. If your old server had
+   `--listen`, add it here.
+4. Check: `mapvolt status --data-dir <folder>`
+
+While both run, they need memory and database connections twice. To go back, stop the new server and start the old
+one as before, with `--config`. If it then says that this directory holds revisions, add `--data-dir` with another,
+empty folder.
+
+In containers, `mapvolt-data` must be a volume that does not exist yet. `<image>` is the image of the new version,
+and your old container keeps running until step 3.
+
+1. Start a second one, with the same `-e` and `-v` options as the old one, without the document. It listens for you
+   only, on port 8081:
+
+   ```
+   docker run -d --name mapvolt-new -p 127.0.0.1:8081:8080 -e CITY_DB \
+     -v mapvolt-data:/var/lib/mapvolt <image>
+   ```
+2. `docker exec -i mapvolt-new dotnet /app/mapvolt.dll apply - < mapvolt.yaml`. Open `http://127.0.0.1:8081` and
+   look at your layers.
+3. `docker stop <old> mapvolt-new`, then `docker rm mapvolt-new`. Start the new one with the port, `-e`, `-v` and
+   limit options of the old one, and `-v mapvolt-data:/var/lib/mapvolt`, without `serve --config`.
+4. `docker exec -i <container> dotnet /app/mapvolt.dll status`
+
+To go back, stop the new container and run your old command again, without the volume.
 
 ## Access keys
 
