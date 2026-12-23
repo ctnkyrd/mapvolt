@@ -57,10 +57,6 @@ internal sealed partial class ChangeDesk
                     return new(ChangeOutcome.NotActivated, served, number, Reason: failure);
                 }
                 var known = fault is null or { Outcome: ChangeOutcome.NeedsRestart } ? now?.Number : null;
-                if (fault is not null)
-                {
-                    Volatile.Write(ref _difference, new Difference(served, known));
-                }
                 return new(ChangeOutcome.TwoWriters, served, number) { ActiveNow = known };
             }
             flushFailed = true;

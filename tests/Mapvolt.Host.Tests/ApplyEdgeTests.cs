@@ -1,0 +1,46 @@
+using Mapvolt.Config.Tests;
+using static Mapvolt.Host.Tests.ApplyRig;
+
+namespace Mapvolt.Host.Tests;
+
+/// <summary>What a command says when somebody else has changed the directory, and how much it says at most.</summary>
+public sealed class ApplyEdgeTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
+{
+    private readonly ApplyRig _rig = new();
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public ValueTask DisposeAsync() => _rig.DisposeAsync();
+
+    /// <summary>The next restart would take all maps away, so the status says it as soon as a command has seen it.</summary>
+    [Fact]
+    public async Task A_plan_that_finds_the_pointer_damaged_tells_the_status_until_it_fits_again()
+    {
+        _rig.Stored(_rig.Red());
+        await _rig.StartAsync();
+
+        _rig.Folder.Write("active", "x");
+        Assert.Equal(ChangeOutcome.PointerDamaged, await PlanAsync());
+        Assert.Equal("""{"served":1,"active":null}""", _rig.NeedsRestart());
+
+        _rig.Folder.Write("active", "1\n");
+        Assert.Equal(ChangeOutcome.Valid, await PlanAsync());
+        Assert.Equal("null", _rig.NeedsRestart());
+    }
+
+    /// <summary>Then the status has the reason of the start, which says more.</summary>
+    [Fact]
+    public async Task What_the_start_could_not_read_is_not_told_twice()
+    {
+        _rig.Stored(_rig.Red());
+        _rig.Folder.Write("active", "x");
+        await _rig.StartAsync();
+
+        Assert.Equal(ChangeOutcome.PointerDamaged, await PlanAsync());
+
+        Assert.Equal("null", _rig.NeedsRestart());
+    }
+
+    private async Task<ChangeOutcome> PlanAsync() =>
+        (await _rig.CheckedAsync(ct => _rig.Desk.PlanAsync(_rig.Blue(), ct))).Outcome;
+}
