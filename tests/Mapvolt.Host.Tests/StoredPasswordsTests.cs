@@ -30,6 +30,8 @@ public sealed class StoredPasswordsTests
     [InlineData("it's", "title: 'it''s'")]
     [InlineData("say \"hi\"", "Password=\"say \"\"hi\"\"\"")]
     [InlineData("p@ss/w:rd", "postgresql://reader:p%40ss%2Fw%3Ard@db/maps")]
+    [InlineData("p@ss!'(1)*", "postgresql://reader:p%40ss!'(1)*@db/maps")] // as a browser or a person writes it
+    [InlineData("p@ss!'(1)*", "postgresql://reader:p%40ss%21%27%281%29%2A@db/maps")] // as .NET does
     public void A_password_is_found_in_every_form_that_an_accident_gives_it(string password, string line)
     {
         Assert.Equal([(3, "city")], In($"version: 1\n\n{line}\nlayers: {{}}", ("city", With(password))));

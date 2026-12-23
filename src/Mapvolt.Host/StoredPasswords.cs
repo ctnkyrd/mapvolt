@@ -74,14 +74,25 @@ internal static class StoredPasswords
     }
 
     /// <summary>The ways in which a paste writes it: as it is, in quotes of YAML or of a connection text, in an address.</summary>
-    private static IEnumerable<string> Forms(string value) =>
+    private static IEnumerable<string> Forms(string value)
+    {
+        var inAddress = Uri.EscapeDataString(value);
+        return
         [
             value,
             value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal),
             value.Replace("'", "''", StringComparison.Ordinal),
             value.Replace("\"", "\"\"", StringComparison.Ordinal),
-            Uri.EscapeDataString(value),
+            inAddress,
+            // .NET escapes these five too. A browser or a person leaves them as they are.
+            inAddress
+                .Replace("%21", "!", StringComparison.Ordinal)
+                .Replace("%27", "'", StringComparison.Ordinal)
+                .Replace("%28", "(", StringComparison.Ordinal)
+                .Replace("%29", ")", StringComparison.Ordinal)
+                .Replace("%2A", "*", StringComparison.Ordinal),
         ];
+    }
 
     /// <summary>Without this a short password, such as <c>gis</c>, would be in half of the words of a document.</summary>
     private static bool IsPartOfAWord(string text, int at, string form)
