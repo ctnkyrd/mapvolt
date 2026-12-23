@@ -41,7 +41,11 @@ internal sealed record ErrorLine(int Line, int Column, string Message)
 }
 
 /// <summary>A line of a stored revision that holds the password of a source.</summary>
-internal sealed record HeldPassword(int Line, string Source);
+internal sealed record HeldPassword(int Line, string Source)
+{
+    /// <summary>An answer names no more of them, and the client says so when it gets this many.</summary>
+    public const int Most = 100;
+}
 
 /// <param name="ComparedWith">The revision that the server serves. Null: none.</param>
 /// <param name="Revision">The revision that <c>active</c> names, if it is another one or cannot be read; the new one after a change.</param>
