@@ -65,7 +65,7 @@ test("a page of the allowed origin can send a request with its own header, and r
     };
   }, world.mapvolt);
   expect(result.status).toBe(200);
-  expect(result.revision).toBe("1");
+  expect(result.revision).toBe("0"); // a server with --config has no stored revisions
   expect(result.timing).toMatch(/parse;dur=/); // a header that the server exposes on purpose
 });
 
