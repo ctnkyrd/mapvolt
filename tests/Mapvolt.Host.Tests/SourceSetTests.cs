@@ -116,7 +116,8 @@ public sealed class SourceSetTests
             var error = await Assert.ThrowsAsync<MapvoltException>(ask);
             Assert.Equal(ErrorKind.SourceUnavailable, error.Kind);
             Assert.Equal(
-                Text + " The server reads connections only when it starts, so restart it after the change.",
+                Text
+                    + " After the change, restart the server, unless it is the file of a new source: plan and apply read that one again.",
                 error.Message
             );
             Assert.Null(error.InnerException);
