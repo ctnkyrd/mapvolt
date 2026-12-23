@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Mapvolt.Config;
 using Mapvolt.Core;
 
@@ -66,12 +67,22 @@ internal sealed class SourceSet : IVectorSources, IAsyncDisposable
         : _pools.TryGetValue(name, out var pool) ? pool.Get(name)
         : throw new MapvoltException(ErrorKind.InvalidParameter, $"There is no source with the name {name}.");
 
+    /// <summary>Closes every pool, also after one that fails, and then throws the first error.</summary>
     public async ValueTask DisposeAsync()
     {
+        ExceptionDispatchInfo? first = null;
         foreach (var pool in _pools.Values.OfType<IAsyncDisposable>())
         {
-            await pool.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await pool.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                first ??= ExceptionDispatchInfo.Capture(error);
+            }
         }
+        first?.Throw();
     }
 }
 
