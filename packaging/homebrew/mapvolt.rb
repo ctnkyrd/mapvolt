@@ -54,7 +54,9 @@ class Mapvolt < Formula
   test do
     assert_match "mapvolt #{version}", shell_output("#{bin}/mapvolt --version")
 
-    # Without a configuration document the server starts with no layers, and needs no database.
+    # Without a configuration document the server starts with no layers, and needs no database. It then needs a data
+    # directory that this user can write: the default one is not.
+    ENV["MAPVOLT_DATA_DIR"] = (testpath/"data").to_s
     port = free_port
     ENV["MAPVOLT_LISTEN"] = "127.0.0.1:#{port}"
     pid = spawn bin/"mapvolt", "serve", [:out, :err] => (testpath/"server.log").to_s
