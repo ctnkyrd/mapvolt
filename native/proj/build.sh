@@ -68,6 +68,10 @@ options=(-DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DQS=0 -DSQL
 # Without quotes on purpose: these are lists of flags.
 cc -O2 ${flags} ${target} "${options[@]}" -c "${sqlite}/sqlite3.c" -o sqlite3.o
 ar rcs libsqlite3.a sqlite3.o
+# PROJ sees only this header. The folder of SQLite also has a file VERSION, and on a disk that does not tell upper from
+# lower case, as on macOS, the compiler takes it for the header <version> of C++.
+mkdir include
+cp "${sqlite}/sqlite3.h" include/
 # The program that writes proj.db, for this machine and from the same source, so that no installed one is used.
 cc -O2 -DSQLITE_OMIT_LOAD_EXTENSION "${sqlite}/shell.c" "${sqlite}/sqlite3.c" -o sqlite3 -lpthread -lm
 
@@ -75,7 +79,7 @@ cmake -S "${proj}" -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -D
   -DENABLE_CURL=OFF -DENABLE_TIFF=OFF -DBUILD_APPS=OFF -DBUILD_TESTING=OFF \
   -DEMBED_RESOURCE_FILES=ON -DUSE_ONLY_EMBEDDED_RESOURCE_FILES=ON -DEMBED_PROJ_DATA_PATH=OFF \
   -DNLOHMANN_JSON_ORIGIN=internal -DEXE_SQLITE3="${work}/sqlite3" \
-  -DSQLite3_INCLUDE_DIR="${sqlite}" -DSQLite3_LIBRARY="${work}/libsqlite3.a" \
+  -DSQLite3_INCLUDE_DIR="${work}/include" -DSQLite3_LIBRARY="${work}/libsqlite3.a" \
   -DCMAKE_C_FLAGS="${flags}" -DCMAKE_CXX_FLAGS="${flags}" -DCMAKE_SHARED_LINKER_FLAGS="${link}" "${system[@]}"
 cmake --build build --target proj --parallel "$(getconf _NPROCESSORS_ONLN)"
 
