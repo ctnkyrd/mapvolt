@@ -160,10 +160,10 @@ public static class ClientLosses
             Names(LossKind.Style, was.Styles.Select(s => s.Name), now.Styles.Select(s => s.Name));
         }
 
-        // Nobody knows the columns of a layer that is off.
-        if (kept.HasFlag(LayerRights.Features) && was.Facts is not null && now.Facts is not null)
+        // A layer that is off has no table facts, so only its properties can say its columns.
+        if (kept.HasFlag(LayerRights.Features) && was.Columns is { } columns && now.Columns is { } columnsNow)
         {
-            Names(LossKind.Column, was.Columns, now.Columns);
+            Names(LossKind.Column, columns, columnsNow);
         }
 
         void Rights(LayerRights lost, string? client)
@@ -236,7 +236,8 @@ public static class ClientLosses
                     : LayerRights.None
             );
 
-        public IEnumerable<string> Columns => Definition.Properties ?? Facts!.Columns.Select(c => c.Name);
+        /// <summary>Null: not known, because the layer is off and has no properties.</summary>
+        public IEnumerable<string>? Columns => Definition.Properties ?? Facts?.Columns.Select(c => c.Name);
 
         public LayerRights Of(string? client) => Definition.RightsOf(client) & Offered;
 

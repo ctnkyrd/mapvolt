@@ -312,11 +312,12 @@ internal sealed class Database : IAsyncDisposable
     public static bool IsDriverError(Exception error) =>
         error is NpgsqlException or TimeoutException or IOException or System.Net.Sockets.SocketException;
 
-    public async ValueTask DisposeAsync()
-    {
-        await _connections.DisposeAsync().ConfigureAwait(false);
-        _free.Dispose();
-    }
+    /// <summary>
+    /// Closes the pool. A read that runs goes on to its end, and the driver then closes its connection. It gives its
+    /// place back after that, so the places are not disposed: nobody asks for their wait handle, so they hold nothing
+    /// that has to be released.
+    /// </summary>
+    public ValueTask DisposeAsync() => _connections.DisposeAsync();
 
     /// <summary>
     /// The table is not the one that the configuration was checked with. The error names the layer, so that the host
