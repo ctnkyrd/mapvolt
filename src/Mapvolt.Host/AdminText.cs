@@ -30,7 +30,8 @@ internal static class AdminText
         var number = root.GetProperty("revision").GetInt64();
         if (number == 0)
         {
-            return $"{restart}No revision is active yet, so the server has no layers. Apply a document: {program.Of("apply mapvolt.yaml")}\n";
+            return restart // with it, "none is active" would be false, and an apply would be refused
+                ?? $"No revision is active yet, so the server has no layers. Apply a document: {program.Of("apply mapvolt.yaml")}\n";
         }
         var stored = Maybe(root, "stored") is { } at ? $" (stored {Time(at, "yyyy-MM-dd HH:mm:ss")} UTC)" : "";
         var of = Maybe(root, "content_of") is { } from ? $", with the content of revision {from.GetInt64()}" : "";

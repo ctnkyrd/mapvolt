@@ -265,6 +265,12 @@ public sealed class ApplyCommandLineTests : IDisposable
             text,
             await StatusAsync(Unreadable.Replace("\"needs_restart\": null", needs, StringComparison.Ordinal))
         );
+        // Nothing is served yet: "no revision is active" would contradict it.
+        var none = Ready
+            .Replace("\"needs_restart\": null", needs, StringComparison.Ordinal)
+            .Replace("\"revision\": 41", "\"revision\": 0", StringComparison.Ordinal);
+        Assert.Contains("\"revision\": 0", none, StringComparison.Ordinal);
+        Assert.Equal(text, await StatusAsync(none));
 
         async Task<string> StatusAsync(string answer)
         {
