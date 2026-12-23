@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 using Mapvolt.Config;
 
 namespace Mapvolt.Host;
@@ -9,11 +10,12 @@ namespace Mapvolt.Host;
 /// A command for a running server: asks the server of the data directory, once, on a connection whose other end was
 /// looked at before anything was sent. What comes back is printed whole or not at all.
 /// </summary>
-internal sealed class AdminClient(CommandLine line, TextWriter output, TextWriter error)
+internal sealed class AdminClient(CommandLine line, TextWriter output, TextWriter error, TimeProvider? clock = null)
 {
     private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HistoryTime = TimeSpan.FromSeconds(60); // every revision is read for it
+    private static readonly TimeSpan PlanTime = TimeSpan.FromSeconds(150); // the server gives up after 120 s and says so
 
     // A history grows with the revisions. The other answers hold one document at most.
     private const int MostOfAnAnswer = 16 * 1024 * 1024;
@@ -29,12 +31,15 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
     private sealed class Refusal(string message) : Exception(message);
 
     /// <param name="document">Where <c>show</c> writes the bytes. Null: to a terminal.</param>
-    public async Task<int> RunAsync(Stream? document = null)
+    /// <param name="input">Where <c>plan -</c> reads its document.</param>
+    public async Task<int> RunAsync(Stream? document = null, Stream? input = null)
     {
         try
         {
             switch (line.Command)
             {
+                case CommandKind.Plan:
+                    return await PlanAsync(input).ConfigureAwait(false);
                 case CommandKind.Show:
                     await ShowAsync(document).ConfigureAwait(false);
                     break;
@@ -56,7 +61,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
 
     private async Task PrintAsync(string path, TimeSpan time, Func<JsonElement, ProgramName, string> text)
     {
-        var (code, body) = await AskAsync(path, time).ConfigureAwait(false);
+        var (code, body, _) = await AskAsync(path, time).ConfigureAwait(false);
         var printed = code switch
         {
             200 => Read(body, root => text(root, _program)),
@@ -70,7 +75,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
 
     private async Task ShowAsync(Stream? document)
     {
-        var (code, body) = await AskAsync($"/v1/revisions/{line.Revision?.ToString() ?? "active"}", AnswerTime)
+        var (code, body, _) = await AskAsync($"/v1/revisions/{line.Revision?.ToString() ?? "active"}", AnswerTime)
             .ConfigureAwait(false);
         switch (code)
         {
@@ -112,12 +117,80 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
     }
 
+    private async Task<int> PlanAsync(Stream? input)
+    {
+        var file = line.Document == "-" ? null : line.Document;
+        using var document = new ByteArrayContent(
+            await DocumentAsync(file, input, "Not compared:").ConfigureAwait(false)
+        );
+        var (code, body, other) = await AskAsync("/v1/plan", PlanTime, document).ConfigureAwait(false);
+        if (code != 200)
+        {
+            throw Failed(code);
+        }
+        var (exit, text) = Read(body, root => ChangeText.Plan(root, file, _program))
+            ?? throw (other is null ? NotReadable() : OtherVersion(other));
+        if (exit == 1)
+        {
+            throw new Refusal(text);
+        }
+        await output.WriteAsync(text).ConfigureAwait(false);
+        return exit;
+    }
+
+    /// <summary>
+    /// The document as it will be sent, byte for byte. What cannot be one is refused here, before anything is connected.
+    /// </summary>
+    /// <param name="file">Null: standard input, which is <paramref name="input"/>.</param>
+    /// <param name="not">How a refusal of this command starts.</param>
+    private static async Task<byte[]> DocumentAsync(string? file, Stream? input, string not)
+    {
+        var name = Draft.Visible(file ?? "standard input");
+        var buffer = new byte[ConfigFile.LargestChars + 1]; // one more, to see that there is more
+        int length;
+        try
+        {
+            await using var opened = file is null
+                ? null
+                : new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var from = opened ?? input!;
+            length = await from.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false)
+                .ConfigureAwait(false);
+        }
+        catch (Exception failed) when (failed is IOException or UnauthorizedAccessException)
+        {
+            var reason = failed switch
+            {
+                FileNotFoundException or DirectoryNotFoundException => "it does not exist",
+                UnauthorizedAccessException => Directory.Exists(file) ? "it is a folder" : "no permission",
+                _ => "the disk gave an error",
+            };
+            throw new Refusal($"{not} {name} cannot be read: {reason}.");
+        }
+        if (length == buffer.Length)
+        {
+            throw new Refusal(
+                $"{not} {name} is larger than {ConfigFile.LargestChars / (1024 * 1024)} MB, the most a document may have. Nothing was changed."
+            );
+        }
+        // The server would also read UTF-16 with a mark at its start, and store it as something else.
+        return Utf8.IsValid(buffer.AsSpan(0, length))
+            ? buffer[..length]
+            : throw new Refusal($"{not} {name} is not UTF-8 text. Save it as UTF-8. Nothing was changed.");
+    }
+
     private Refusal Failed(int code) =>
         code == 503
             ? new Refusal("Another command is running on this server. Try again in a moment. Nothing was changed.")
             : Defect();
 
-    private async Task<(int Code, byte[] Body)> AskAsync(string path, TimeSpan time)
+    /// <param name="document">What is sent with a POST. Null: a GET.</param>
+    /// <returns><c>Other</c> is the version of the server, if it says one that is not the version of this command.</returns>
+    private async Task<(int Code, byte[] Body, string? Other)> AskAsync(
+        string path,
+        TimeSpan time,
+        HttpContent? document = null
+    )
     {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await ConnectAsync(socket).ConfigureAwait(false);
@@ -132,24 +205,28 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         try
         {
-            using var limit = new CancellationTokenSource(time);
+            using var limit = new CancellationTokenSource(time, clock ?? TimeProvider.System);
+            var method = document is null ? HttpMethod.Get : HttpMethod.Post;
+            using var request = new HttpRequestMessage(method, new Uri("http://mapvolt" + path)) { Content = document };
             using var answer = await client
-                .GetAsync(new Uri("http://mapvolt" + path), HttpCompletionOption.ResponseHeadersRead, limit.Token)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token)
                 .ConfigureAwait(false);
             var code = (int)answer.StatusCode;
-            // An older server has not every command. A server that is not ours may not say its version.
-            if (
-                code == 404
-                && answer.Headers.TryGetValues("Mapvolt-Version", out var said)
+            // A server that is not ours may not say its version.
+            var other =
+                answer.Headers.TryGetValues("Mapvolt-Version", out var said)
                 && string.Join(',', said) is var version
                 && version != MapvoltHost.Version
-            )
+                    ? Draft.Visible(version)
+                    : null;
+            // An older server has not every command.
+            if (code == 404 && other is not null)
             {
-                throw OtherVersion(Draft.Visible(version));
+                throw OtherVersion(other);
             }
             var most = line.Command == CommandKind.History ? MostOfAHistory : MostOfAnAnswer;
             await answer.Content.LoadIntoBufferAsync(most, limit.Token).ConfigureAwait(false);
-            return (code, await answer.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false));
+            return (code, await answer.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false), other);
         }
         catch (HttpRequestException large) when (large.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
         {
@@ -228,7 +305,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
             $"The server could not do this because of an error in Mapvolt. Its log says more. Run {_program.Of("status")} before you do anything else."
         );
 
-    private string Read(byte[] body, Func<JsonElement, string> print)
+    private T Read<T>(byte[] body, Func<JsonElement, T> print)
     {
         try
         {

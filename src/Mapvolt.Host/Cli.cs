@@ -7,15 +7,25 @@ using Microsoft.Win32.SafeHandles;
 namespace Mapvolt.Host;
 
 /// <summary>
-/// The program: the commands and their exit codes. 0 done, 1 failed, 2 a draft without layers, 64 wrong use.
+/// The program: the commands and their exit codes. 0 done, 1 failed, 2 a plan with warnings or a draft without layers,
+/// 64 wrong use.
 /// </summary>
 internal static class Cli
 {
-    /// <summary>EX_USAGE: a typo is not the "valid with warnings" of <c>plan</c>, which will be 2.</summary>
+    /// <summary>EX_USAGE: a typo is not the "valid with warnings" of <c>plan</c>, which is 2.</summary>
     public const int WrongUse = 64;
 
     /// <param name="draft">Where <c>init</c> and <c>show</c> write a document. Null: standard output, as bytes.</param>
-    public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Stream? draft = null)
+    /// <param name="input">Where <c>plan -</c> reads its document. Null: standard input.</param>
+    /// <param name="clock">For the time that <c>plan</c> waits for its answer. Null: the clock of the system.</param>
+    public static async Task<int> RunAsync(
+        string[] args,
+        TextWriter output,
+        TextWriter error,
+        Stream? draft = null,
+        Stream? input = null,
+        TimeProvider? clock = null
+    )
     {
         CommandLine line;
         try
@@ -46,6 +56,11 @@ internal static class Cli
                         TimeProvider.System,
                         PostGisSurvey.RunAsync
                     );
+                }
+            case CommandKind.Plan:
+                await using (var standard = input is null && line.Document == "-" ? Console.OpenStandardInput() : null)
+                {
+                    return await new AdminClient(line, output, error, clock).RunAsync(input: input ?? standard);
                 }
             case CommandKind.Status or CommandKind.History:
                 return await new AdminClient(line, output, error).RunAsync();
