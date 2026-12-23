@@ -83,6 +83,7 @@ public sealed class AdminUserTests : IDisposable
         };
         using var server = Process.Start(start)!;
         Assert.Equal("ready", await server.StandardOutput.ReadLineAsync(Ct));
+        using var folder = new Removed(_rig.Admin);
         var id = (await _rig.RunAsync("id", ["-u", "nobody"])).Text.Trim();
 
         Assert.Equal(
@@ -93,6 +94,12 @@ public sealed class AdminUserTests : IDisposable
 
         Assert.Equal("sent b''", await server.StandardOutput.ReadLineAsync(Ct));
         await server.WaitForExitAsync(Ct);
+    }
+
+    /// <summary>A folder of another user. The clean-up of the rig changes modes, which only the owner may do.</summary>
+    private sealed record Removed(string Folder) : IDisposable
+    {
+        public void Dispose() => Directory.Delete(Folder, recursive: true);
     }
 
     [Fact]
