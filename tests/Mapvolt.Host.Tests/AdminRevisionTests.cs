@@ -71,7 +71,9 @@ public sealed class AdminRevisionTests : IDisposable
         _rig.Folder.Write("active", "x");
         await using var host = await _rig.ServeAsync(untilReady: false);
 
-        await SaysAsync("'active' is damaged, so no revision is marked active. Make one live with mapvolt rollback N.");
+        await SaysAsync(
+            "'active' is damaged or missing, so no revision is marked active. Make one live with mapvolt rollback N."
+        );
         File.Delete(_rig.Folder.File("active"));
         Directory.CreateDirectory(_rig.Folder.File("active"));
         await SaysAsync(

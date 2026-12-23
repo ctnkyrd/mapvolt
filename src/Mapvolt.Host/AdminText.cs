@@ -119,7 +119,7 @@ internal static class AdminText
             text.Append(
                 pointer.GetString() == "folder"
                     ? $"'active' is a folder, so no revision is marked active. Remove it, then run {repair}.\n"
-                    : $"'active' is damaged, so no revision is marked active. Make one live with {repair}.\n"
+                    : $"'active' is damaged or missing, so no revision is marked active. Make one live with {repair}.\n"
             );
         }
         var revisions = root.GetProperty("revisions");

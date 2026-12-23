@@ -171,7 +171,7 @@ internal sealed class AdminAnswers(
             new
             {
                 pointer = !pointer.IsDamaged ? null
-                : Directory.Exists(Path.Combine(directory, "active")) ? "folder"
+                : _store.ActiveIsFolder() ? "folder"
                 : "damaged",
                 revisions = _store
                     .List()
