@@ -177,13 +177,14 @@ insert into mapvolt_acceptance.dimensions values (1,
     mapvolt_acceptance.at('POLYGON M((100 20 8, 140 20 8, 140 60 8, 100 60 8, 100 20 8))'),
     mapvolt_acceptance.at('POLYGON ZM((180 20 7 8, 220 20 7 8, 220 60 7 8, 180 60 7 8, 180 20 7 8))'));
 
--- No SRID, and an SRID that this version does not read. Both are coordinates of the first compass square.
+-- No SRID, with the coordinates of the first compass square, and a system that this server does not offer: the axes
+-- of EPSG:2046 run south and west.
 create table mapvolt_acceptance.without_srid (id int primary key, geom geometry(Polygon));
 insert into mapvolt_acceptance.without_srid
 select id, ST_SetSRID(geom, 0) from mapvolt_acceptance.compass where id = 1;
-create table mapvolt_acceptance.other_srid (id int primary key, geom geometry(Polygon, 23036));
+create table mapvolt_acceptance.other_srid (id int primary key, geom geometry(Polygon, 2046));
 insert into mapvolt_acceptance.other_srid values
-    (1, ST_MakeEnvelope(480000, 4420000, 481000, 4421000, 23036));
+    (1, ST_MakeEnvelope(10000, 3700000, 11000, 3701000, 2046));
 
 -- The same 48 overlapping squares in two physical orders. The outline shows which one lies on top.
 create table mapvolt_acceptance.order_forward (
