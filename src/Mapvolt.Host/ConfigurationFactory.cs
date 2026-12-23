@@ -68,7 +68,22 @@ internal sealed class ConfigurationFactory(
     /// </param>
     /// <param name="label">What the lines of such a refusal begin with.</param>
     /// <exception cref="StartupRefusedException">Only without <paramref name="stored"/>.</exception>
-    public PreparedConfiguration Prepare(ConfigurationDocument document, bool stored = true, string label = "")
+    public PreparedConfiguration Prepare(ConfigurationDocument document, bool stored = true, string label = "") =>
+        Prepare(document, stored, label, CancellationToken.None);
+
+    /// <summary>
+    /// <see cref="Prepare(ConfigurationDocument, bool, string)"/> of a stored document, for a caller that may give up: a
+    /// document may have thousands of sources, and the token is looked at before each.
+    /// </summary>
+    public PreparedConfiguration PrepareUntil(ConfigurationDocument document, CancellationToken ct) =>
+        Prepare(document, stored: true, label: "", ct);
+
+    private PreparedConfiguration Prepare(
+        ConfigurationDocument document,
+        bool stored,
+        string label,
+        CancellationToken ct
+    )
     {
         var limits = document.Server.Limits;
         var texts = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -94,6 +109,7 @@ internal sealed class ConfigurationFactory(
         // otherwise give a password that the log does not know.
         string? Resolve(string name, string reference)
         {
+            ct.ThrowIfCancellationRequested();
             var text = ConnectionReference.Resolve(reference);
             if (!string.IsNullOrWhiteSpace(text))
             {

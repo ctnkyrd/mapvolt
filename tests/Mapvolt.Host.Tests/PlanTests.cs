@@ -475,7 +475,7 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
         var answer = await _desk.PlanAsync(text, Ct).WaitAsync(_limit, Ct);
         _folder.SetReadable(file, true);
 
-        Assert.Equal((ChangeOutcome.ActiveUnreadable, "no permission"), (answer.Outcome, answer.Reason));
+        Assert.Equal((ChangeOutcome.StoreUnreadable, "no permission"), (answer.Outcome, answer.Reason));
         Assert.Equal((1L, (long?)active), (answer.ComparedWith, answer.Revision));
         Assert.Equal(_folder.Content(), files);
         Assert.Equal(ChangeOutcome.Valid, (await PlanAsync(text)).Outcome);

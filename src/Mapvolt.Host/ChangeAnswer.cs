@@ -22,6 +22,7 @@ internal enum ChangeOutcome
     PointerDamaged,
     PointerIsFolder,
     ActiveUnreadable,
+    StoreUnreadable,
     NotFound,
     RevisionUnreadable,
     HoldsPassword,

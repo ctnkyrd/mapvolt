@@ -18,7 +18,7 @@ internal sealed partial class ChangeDesk(
     TimeProvider? time = null
 ) : IAsyncDisposable
 {
-    /// <summary>For the wait before the compile and the compile together.</summary>
+    /// <summary>For the preparation of the sources, the wait before the compile and the compile together.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(120);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -110,7 +110,17 @@ internal sealed partial class ChangeDesk(
             return Invalid(parsed.Errors, Served(running));
         }
 
-        var ready = factory.Prepare(document);
+        using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        PreparedConfiguration ready;
+        try
+        {
+            ready = factory.PrepareUntil(document, limited.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new(ChangeOutcome.TooSlow, Served(running));
+        }
         var mayHaveRead = false;
         try
         {
@@ -124,8 +134,6 @@ internal sealed partial class ChangeDesk(
                 };
             }
 
-            using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
-            using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
             try
             {
                 await Task.WhenAll(all.UntilSettledAsync(limited.Token), _ending.WaitAsync(limited.Token));
@@ -249,28 +257,36 @@ internal sealed partial class ChangeDesk(
             {
                 return new(ChangeOutcome.PointerDamaged, served);
             }
-            if (number is { } known && WhyUnreadable(known, isUnreadable) is { } reason)
+            if (number is { } known && WhyUnreadable(known, served, isUnreadable) is { } reason)
             {
                 return new(ChangeOutcome.ActiveUnreadable, served, number, Reason: reason);
             }
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return new(ChangeOutcome.ActiveUnreadable, served, number, Reason: "no permission");
+            // Not the content is at fault, so another revision would not help.
+            StoreNotRead(error);
+            var reason = error is UnauthorizedAccessException ? "no permission" : "the disk gave an error";
+            return new(ChangeOutcome.StoreUnreadable, served, number, Reason: reason);
         }
         return number == served && !isUnreadable ? null : new(ChangeOutcome.NeedsRestart, served, number);
     }
 
-    /// <param name="withDocument">Also if its document has errors: then the next start could not serve it either.</param>
-    private string? WhyUnreadable(long number, bool withDocument)
+    /// <summary>
+    /// Why no start could serve the active revision. Null: it could. The document of the one that is served has no errors, so
+    /// only another one is parsed.
+    /// </summary>
+    private string? WhyUnreadable(long number, long? served, bool isUnreadable)
     {
         var (revision, error) = store.Read(number);
-        if (revision is null || !withDocument)
+        if (revision is null || number == served)
         {
             return error?.Message;
         }
-        var errors = ConfigurationDocument.Parse(revision.Text).Errors;
-        return errors.IsEmpty ? null : StartChoice.HasErrors(number, errors.Length, "in the log of the server");
+        var errors = ConfigurationDocument.Parse(revision.Text).Errors.Length;
+        return errors == 0 ? null
+            : isUnreadable ? StartChoice.HasErrors(number, errors, "in the log of the server")
+            : $"Revision {number} has {DraftWords.Counted(errors, "error")}, so this version cannot serve it. Do not restart the server: it would then serve no layers.";
     }
 
     /// <summary>Null: no revision is served.</summary>
@@ -282,4 +298,7 @@ internal sealed partial class ChangeDesk(
 
     [LoggerMessage(LogLevel.Warning, "A document could not be checked, because a source gave no answer.")]
     private partial void NoAnswer(Exception error);
+
+    [LoggerMessage(LogLevel.Warning, "The active revision could not be read, so a command was refused.")]
+    private partial void StoreNotRead(Exception error);
 }
