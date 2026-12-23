@@ -16,8 +16,8 @@ internal static class Cli
     public const int WrongUse = 64;
 
     /// <param name="draft">Where <c>init</c> and <c>show</c> write a document. Null: standard output, as bytes.</param>
-    /// <param name="input">Where <c>plan -</c> reads its document. Null: standard input.</param>
-    /// <param name="clock">For the time that <c>plan</c> waits for its answer. Null: the clock of the system.</param>
+    /// <param name="input">Where <c>plan -</c> and <c>apply -</c> read their document. Null: standard input.</param>
+    /// <param name="clock">For the time that a check or a change is waited for. Null: the clock of the system.</param>
     public static async Task<int> RunAsync(
         string[] args,
         TextWriter output,
@@ -57,7 +57,7 @@ internal static class Cli
                         PostGisSurvey.RunAsync
                     );
                 }
-            case CommandKind.Plan:
+            case CommandKind.Plan or CommandKind.Apply or CommandKind.Rollback:
                 await using (var standard = input is null && line.Document == "-" ? Console.OpenStandardInput() : null)
                 {
                     return await new AdminClient(line, output, error, clock).RunAsync(input: input ?? standard);
