@@ -4,7 +4,8 @@ You need a PostGIS database and a table with geometries in EPSG:3857 or EPSG:432
 read what may be public, never a superuser. Write each table as schema.table, as in the example below. SECURITY.md
 at https://github.com/ctnkyrd/mapvolt says what else to check.
 
-1. Write the document mapvolt.yaml (here, the table is public.roads: use your own):
+1. Write the document mapvolt.yaml (here, the table is public.roads: use your own). "./mapvolt init --help" says how to
+   get a draft of it from your database instead:
 
     version: 1
     sources:
@@ -34,7 +35,7 @@ https://github.com/ctnkyrd/mapvolt. "./mapvolt key new <client>" makes a key.
 The keys of the document (styles, limits, a title, more layers) are listed in section 1.2, "All keys", of
 design/v0.1-specification.md at https://github.com/ctnkyrd/mapvolt, and the README there has more examples. Not every
 key of that list is built yet: the README there says what works today. "./mapvolt --help" shows only the commands and
-the options (--config, --listen, --version), not the document and not the limits.
+the options, not the document and not the limits.
 
 What is in this folder
     mapvolt                  the start script. Always start Mapvolt with it, also from a link
