@@ -26,6 +26,7 @@ internal enum ChangeOutcome
     NotFound,
     RevisionUnreadable,
     HoldsPassword,
+    ActiveMoved,
     NotStored,
     NotActivated,
     TwoWriters,
