@@ -23,13 +23,13 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
 
     /// <summary>For what must not wait for a silent database: the driver holds such a connection for the deadline.</summary>
     private static readonly TimeSpan _soon = TimeSpan.FromSeconds(4);
-    private static readonly string _direct = TestDatabase.ConnectionString();
+    private readonly string _direct = TestDatabase.ConnectionString(); // before the folder: without a database it skips
     private readonly RevisionFolder _folder = new();
     private readonly CapturedLog _log = new();
     private readonly ManualClock _clock = new();
 
     /// <summary>The database of the planned documents. The server itself reads without it, unless a test says so.</summary>
-    private readonly StallingProxy _proxy = new(_direct);
+    private readonly StallingProxy _proxy = new(TestDatabase.ConnectionString());
     private WebApplication _app = null!;
     private ChangeDesk _desk = null!;
 

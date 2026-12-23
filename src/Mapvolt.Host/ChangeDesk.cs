@@ -6,17 +6,15 @@ using Microsoft.Extensions.Logging;
 namespace Mapvolt.Host;
 
 /// <summary>
-/// Checks a document against the running server, one at a time. The second of two is refused at once: what it is compared
-/// with would be old when its turn comes.
+/// Checks a document against the running server, and is the only one that changes what is active, one at a time. The
+/// second of two is refused at once: what it is compared with would be old when its turn comes.
 /// </summary>
 /// <param name="writer">Stores and activates. The desk does not own it.</param>
 /// <param name="gate">Held while a revision is stored and activated, so that no list sees half of it.</param>
-#pragma warning disable CS9113 // Checking a document needs neither of the two. A change does.
 internal sealed partial class ChangeDesk(
     RevisionStore store,
     RevisionWriter writer,
     RevisionGate gate,
-#pragma warning restore CS9113
     LiveConfigurations all,
     ConfigurationFactory factory,
     IProjection projection,
@@ -34,12 +32,35 @@ internal sealed partial class ChangeDesk(
     // next compile waits for it, so that there are never the connections of three. Only who holds the gate uses it.
     private Task _ending = Task.CompletedTask;
 
+    // One object, because status reads it at any moment and two numbers could be half written.
+    private Difference? _difference;
+
+    /// <summary>
+    /// The last command found that the server serves another revision than the directory names. For <c>status</c> only:
+    /// every command looks again. <c>Active</c> is null if it is not known, or if no start could serve it: then a restart
+    /// would take all layers away.
+    /// </summary>
+    public (long? Served, long? Active)? NeedsRestart =>
+        Volatile.Read(ref _difference) is { } found ? (found.Served, found.Active) : null;
+
     /// <summary>
     /// What would happen if this document became active. It changes nothing: no file, no active configuration, and the
     /// connections that it opens are closed.
     /// </summary>
     /// <exception cref="OperationCanceledException">The client has left.</exception>
-    public async Task<ChangeAnswer> PlanAsync(string text, CancellationToken client)
+    public Task<ChangeAnswer> PlanAsync(string text, CancellationToken client) =>
+        RunAsync(new Order(ChangeKind.Plan, text), client);
+
+    /// <summary>
+    /// Stores the document as a new revision, makes it active and serves it. From the moment it is being stored nothing
+    /// ends it any more, also not a client that leaves.
+    /// </summary>
+    /// <param name="baseNumber">The revision that the operator has compared the document with. Null: none.</param>
+    /// <exception cref="OperationCanceledException">The client has left. Nothing was stored.</exception>
+    public Task<ChangeAnswer> ApplyAsync(string text, long? baseNumber, CancellationToken client) =>
+        RunAsync(new Order(ChangeKind.Apply, text, baseNumber), client);
+
+    private async Task<ChangeAnswer> RunAsync(Order order, CancellationToken client)
     {
         if (!_gate.Wait(0, CancellationToken.None))
         {
@@ -50,7 +71,7 @@ internal sealed partial class ChangeDesk(
             using var work = CancellationTokenSource.CreateLinkedTokenSource(client, _stopping.Token);
             work.Token.ThrowIfCancellationRequested();
             var texts = all.Active.Connections.Select(c => (c.Key, c.Value)).ToList();
-            return Clean(await CheckAsync(text, texts, work.Token), texts);
+            return Clean(await ChangeAsync(order, texts, work.Token), texts);
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested && !client.IsCancellationRequested)
         {
@@ -64,7 +85,7 @@ internal sealed partial class ChangeDesk(
 
     /// <summary>
     /// Ends a compile, and every later call is refused. Its client still gets an answer. A silent database is not waited
-    /// for.
+    /// for, but a revision that is being stored is.
     /// </summary>
     public async Task StopAsync()
     {
@@ -95,25 +116,33 @@ internal sealed partial class ChangeDesk(
     }
 
     /// <param name="texts">The connections of the running configuration. Those of the document are added.</param>
-    private async Task<ChangeAnswer> CheckAsync(
-        string text,
+    private async Task<ChangeAnswer> ChangeAsync(
+        Order order,
         List<(string Source, string Connection)> texts,
         CancellationToken ct
     )
     {
         var running = all.Active;
+        var served = Served(running);
         if (running.State.Current is null && !running.State.IsUnreadable)
         {
             return new(ChangeOutcome.Starting);
         }
-        if (ReadPointer(running) is { } refused)
+        var (pointer, fault) = ReadPointer(running);
+        if (fault is not null)
+        {
+            return fault;
+        }
+        var text = order.Text;
+        // Before the document is read: with another base its errors are not what matters.
+        if (order.Kind == ChangeKind.Apply && AgainstBase(order.Number, pointer?.Number, running) is { } refused)
         {
             return refused;
         }
         var parsed = ConfigurationDocument.Parse(text);
         if (parsed.Document is not { } document)
         {
-            return Invalid(parsed.Errors, Served(running));
+            return Invalid(parsed.Errors, served);
         }
 
         using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
@@ -125,7 +154,7 @@ internal sealed partial class ChangeDesk(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new(ChangeOutcome.TooSlow, Served(running));
+            return new(ChangeOutcome.TooSlow, served);
         }
         var mayHaveRead = false;
         try
@@ -133,11 +162,11 @@ internal sealed partial class ChangeDesk(
             texts.AddRange(ready.Connections.Select(c => (c.Key, c.Value)));
             if (StoredPasswords.In(text, texts) is [var (line, source), ..])
             {
-                return new(ChangeOutcome.HoldsPassword, Served(running))
-                {
-                    Errors = [new(line, 0, "")],
-                    Sources = [source],
-                };
+                return new(ChangeOutcome.HoldsPassword, served) { Errors = [new(line, 0, "")], Sources = [source] };
+            }
+            if (order.Kind != ChangeKind.Plan && served is not null && document.Digest == running.Document.Digest)
+            {
+                return new(ChangeOutcome.Same, served, served) { NewConnections = Moved(ready, running) };
             }
 
             try
@@ -146,23 +175,58 @@ internal sealed partial class ChangeDesk(
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                return new(ChangeOutcome.NotSettled, Served(running));
+                return new(ChangeOutcome.NotSettled, served);
             }
             mayHaveRead = true;
-            return await CompileAsync(ready, running, limited.Token, ct);
+            var (answer, compiled) = await CompileAsync(ready, running, limited.Token, ct);
+            if (compiled is null || order.Kind == ChangeKind.Plan)
+            {
+                return answer;
+            }
+
+            try
+            {
+                await gate.WaitAsync(limited.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new(ChangeOutcome.TooSlow, served);
+            }
+            try
+            {
+                // A second look: the wait can end with the gate although the client left, or the server began to stop, at
+                // the same moment. No test can hit it. It is the last way out: after it nothing looks at a token.
+                ct.ThrowIfCancellationRequested();
+                var change = answer with
+                {
+                    Replaced = pointer?.Number,
+                    LayersOff = compiled.Snapshot.Unavailable.Length,
+                    NewConnections = [], // they are in use then
+                };
+                return Finish(change, pointer!.Value, ready, compiled, running);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         finally
         {
-            if (mayHaveRead) // else the reads of an earlier document still count
+            // Asked of the server itself, and not remembered: whatever failed on the way, what is served is never closed.
+            if (!ReferenceEquals(all.Active.State, ready.State))
             {
-                _ending = ready.EndedAsync();
+                if (mayHaveRead) // else the reads of an earlier document still count
+                {
+                    _ending = ready.EndedAsync();
+                }
+                await ready.DisposeAsync();
             }
-            await ready.DisposeAsync();
         }
     }
 
+    /// <summary>Without <see cref="Compiled"/> the answer is a refusal.</summary>
     /// <param name="limited">Ends with <paramref name="ct"/>, or when the time is over.</param>
-    private async Task<ChangeAnswer> CompileAsync(
+    private async Task<(ChangeAnswer Answer, Compiled? Compiled)> CompileAsync(
         PreparedConfiguration ready,
         LiveConfiguration running,
         CancellationToken limited,
@@ -188,31 +252,26 @@ internal sealed partial class ChangeDesk(
         {
             // A driver may report a cancel as an error of the connection.
             ct.ThrowIfCancellationRequested();
-            return new(ChangeOutcome.TooSlow, served);
+            return (new(ChangeOutcome.TooSlow, served), null);
         }
         catch (MapvoltException error) when (error.Kind is ErrorKind.SourceUnavailable or ErrorKind.Busy)
         {
             NoAnswer(error); // the text for the client sends the operator to the log
-            return new(ChangeOutcome.Invalid, served, Reason: error.Message) { Sources = [.. ready.State.DownSources] };
+            return (
+                new(ChangeOutcome.Invalid, served, Reason: error.Message) { Sources = [.. ready.State.DownSources] },
+                null
+            );
         }
         if (result.Snapshot is not { } after)
         {
-            return Invalid(result.Errors, served);
+            return (Invalid(result.Errors, served), null);
         }
 
-        ImmutableArray<string> moved =
-        [
-            .. document
-                .Sources.Select(s => s.Name)
-                .Where(name =>
-                    old.Sources.Any(s => s.Name == name)
-                    && running.Connections.GetValueOrDefault(name) != ready.Connections.GetValueOrDefault(name)
-                ),
-        ];
+        var moved = Moved(ready, running);
         // What is known about its tables may belong to another database.
         if (result.SilentSources.Intersect(moved).ToImmutableArray() is { Length: > 0 } unknown)
         {
-            return new(ChangeOutcome.Invalid, served) { Sources = unknown };
+            return (new(ChangeOutcome.Invalid, served) { Sources = unknown }, null);
         }
 
         var isSame = served is not null && document.Digest == old.Digest;
@@ -222,7 +281,7 @@ internal sealed partial class ChangeDesk(
             withoutPlace = withoutPlace.Prepend(http); // the order of the log
         }
         var lost = served is null ? [] : ClientLosses.Between(before, after);
-        return new(
+        var answer = new ChangeAnswer(
             isSame ? ChangeOutcome.Same : ChangeOutcome.Valid,
             served,
             Changes: DocumentComparison.Describe(
@@ -241,15 +300,50 @@ internal sealed partial class ChangeDesk(
             Sources = result.SilentSources,
             NewConnections = isSame ? moved : [],
         };
+        return (answer, new Compiled(after, result.Unchecked, result.Warnings));
+    }
+
+    /// <summary>The sources of both documents whose connection has another text than the one that the server uses.</summary>
+    private static ImmutableArray<string> Moved(PreparedConfiguration ready, LiveConfiguration running) =>
+        [
+            .. ready
+                .Document.Sources.Select(s => s.Name)
+                .Where(name =>
+                    running.Document.Sources.Any(s => s.Name == name)
+                    && running.Connections.GetValueOrDefault(name) != ready.Connections.GetValueOrDefault(name)
+                ),
+        ];
+
+    /// <summary>
+    /// What <c>active</c> names, null if it cannot be asked, and what is wrong with it for a command. It also tells
+    /// <see cref="NeedsRestart"/>.
+    /// </summary>
+    private (ActiveRevision? Active, ChangeAnswer? Fault) ReadPointer(LiveConfiguration running)
+    {
+        var fault = FaultOfPointer(running, out var active);
+        if (fault is null)
+        {
+            Volatile.Write(ref _difference, null);
+        }
+        else if (fault.Outcome == ChangeOutcome.NeedsRestart)
+        {
+            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, fault.Revision));
+        }
+        else if (_difference is not null)
+        {
+            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, null)); // no restart helps with it
+        }
+        return (active, fault);
     }
 
     /// <summary>
     /// Null: the directory says what the server serves. Else a comparison would be with something that is not active, or
     /// that nobody can go back to.
     /// </summary>
-    private ChangeAnswer? ReadPointer(LiveConfiguration running)
+    private ChangeAnswer? FaultOfPointer(LiveConfiguration running, out ActiveRevision? read)
     {
         var (served, isUnreadable) = (Served(running), running.State.IsUnreadable);
+        read = null;
         long? number = null;
         try
         {
@@ -258,6 +352,7 @@ internal sealed partial class ChangeDesk(
                 return new(ChangeOutcome.PointerIsFolder, served);
             }
             var active = store.ReadActive();
+            read = active;
             number = active.Number;
             // With one revision, the store takes a pointer that is gone for a new directory. Here one was active, and a
             // restart would take all layers away.
@@ -274,8 +369,7 @@ internal sealed partial class ChangeDesk(
         {
             // Not the content is at fault, so another revision would not help.
             StoreNotRead(error);
-            var reason = error is UnauthorizedAccessException ? "no permission" : "the disk gave an error";
-            return new(ChangeOutcome.StoreUnreadable, served, number, Reason: reason);
+            return new(ChangeOutcome.StoreUnreadable, served, number, Reason: WhyNotRead(error));
         }
         return number == served && !isUnreadable ? null : new(ChangeOutcome.NeedsRestart, served, number);
     }
@@ -311,6 +405,17 @@ internal sealed partial class ChangeDesk(
     [LoggerMessage(LogLevel.Warning, "A document could not be checked, because a source gave no answer.")]
     private partial void NoAnswer(Exception error);
 
-    [LoggerMessage(LogLevel.Warning, "The active revision could not be read, so a command was refused.")]
+    [LoggerMessage(LogLevel.Warning, "The active revision could not be read.")]
     private partial void StoreNotRead(Exception error);
+
+    private enum ChangeKind
+    {
+        Plan,
+        Apply,
+    }
+
+    /// <param name="Number">The base of an <c>apply</c>.</param>
+    private sealed record Order(ChangeKind Kind, string Text, long? Number = null);
+
+    private sealed record Difference(long? Served, long? Active);
 }
