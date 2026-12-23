@@ -78,6 +78,8 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
         services.GetRequiredService<ILoggerFactory>().AddProvider(_log);
         _desk = new ChangeDesk(
             new RevisionStore(_folder.Path),
+            services.GetRequiredService<RevisionWriter>(),
+            services.GetRequiredService<RevisionGate>(),
             All,
             services.GetRequiredService<ConfigurationFactory>(),
             services.GetRequiredService<IProjection>(),

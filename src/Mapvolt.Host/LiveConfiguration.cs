@@ -9,6 +9,7 @@ namespace Mapvolt.Host;
 /// that its connections can be closed after the last one.
 /// </summary>
 /// <param name="sources">The connections of the document. They are closed with the configuration.</param>
+/// <param name="ended">What <see cref="EndedAsync"/> waits for. Null: no read can outlive the closing.</param>
 internal sealed class LiveConfiguration(
     ConfigurationDocument document,
     ServerState state,
@@ -16,7 +17,8 @@ internal sealed class LiveConfiguration(
     FeatureReader features,
     SnapshotLoader? loop,
     IAsyncDisposable sources,
-    FrozenDictionary<string, string>? connections = null
+    FrozenDictionary<string, string>? connections = null,
+    Func<Task>? ended = null
 ) : IAsyncDisposable
 {
     private readonly TaskCompletionSource _left = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,4 +95,10 @@ internal sealed class LiveConfiguration(
             await sources.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// After <see cref="DisposeAsync"/>: ends when no read holds a connection any more, also not one whose request has left
+    /// while the database was silent.
+    /// </summary>
+    public Task EndedAsync() => ended?.Invoke() ?? Task.CompletedTask;
 }
