@@ -57,6 +57,8 @@ public sealed class InitCommandLineTests
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
                mapvolt plan <file | -> [--data-dir <folder>]
+               mapvolt apply <file | -> [--base <number>] [--data-dir <folder>]
+               mapvolt rollback <number> [--data-dir <folder>]
                mapvolt history | status [--data-dir <folder>]
                mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
@@ -68,6 +70,9 @@ public sealed class InitCommandLineTests
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
           plan      Shows what a document would change and what clients lose. Changes nothing, draws no map.
+          apply     Makes a document the active revision, without a restart. - reads standard input.
+          rollback  Makes the content of an earlier revision active, as a new revision.
+                    To see first what it changes: mapvolt show 40 | mapvolt plan -
           history   Lists the stored revisions.
           show      Prints a stored document, without a number the active one. Write it to a new file:
                     the shell empties an existing one before the command runs.
@@ -80,6 +85,7 @@ public sealed class InitCommandLineTests
           --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
           --data-dir <folder>  The data directory of the server. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. With --config it must hold no revisions.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
+          --base <number>      For apply: the revision that plan compared with. Needed once one is active.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
           --output <file>     For init: writes the draft to a new file that only you can read, never over one.
