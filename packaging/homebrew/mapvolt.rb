@@ -3,7 +3,7 @@
 class Mapvolt < Formula
   desc "Map server for PostGIS, with WMS"
   homepage "https://github.com/ctnkyrd/mapvolt"
-  version "0.1.0-alpha.4"
+  version "0.1.0-alpha.5"
   license "Apache-2.0"
 
   # Built files of the release, with the .NET runtime inside. Nothing is compiled here, and .NET is not needed.

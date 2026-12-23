@@ -62,7 +62,7 @@ Each release has a container image, archives for Linux and macOS with the .NET r
 Homebrew. All of them are previews.
 
 ```
-docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4
+docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.5
 brew install ctnkyrd/tap/mapvolt
 ```
 
@@ -75,7 +75,7 @@ The image takes the document from the host and the connection string from the en
 ```
 docker run --rm -p 127.0.0.1:8080:8080 -e CITY_DB \
   -v "$PWD/mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
-  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4 serve --config /etc/mapvolt/mapvolt.yaml
+  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.5 serve --config /etc/mapvolt/mapvolt.yaml
 ```
 
 The image does not run as root, so the document must be readable for everyone. In `CITY_DB`, `localhost` is the
@@ -116,7 +116,7 @@ empties a file that exists, also when the command fails, so never name your pres
 fails, do not use the file:
 
 ```
-docker run --rm -e CITY_DB ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4 init --source env:CITY_DB > draft.yaml
+docker run --rm -e CITY_DB ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.5 init --source env:CITY_DB > draft.yaml
 ```
 
 The exit code is 0 for a draft with layers, 2 for a draft without, 1 if there is no complete draft, and 64 for wrong use.
@@ -192,8 +192,7 @@ export MALLOC_MMAP_THRESHOLD_=32768 MALLOC_TRIM_THRESHOLD_=1048576
 ## Change a running server
 
 A server with a data directory takes a new document without a restart, and keeps the earlier ones, so that you can
-take a change back. These commands are new: they are in the source now, and come with the first release after
-0.1.0-alpha.4.
+take a change back.
 
 Keep `--config` when the document is a file that you edit and a restart after a change is fine: it is the simple way.
 Use a data directory when a change must not need a restart, or when you want to see it first and take it back. If your
@@ -275,7 +274,7 @@ The commands run inside the container, so a document goes in on standard input (
 
 ```
 docker run -d --name mapvolt --memory 1g --stop-timeout 15 -p 127.0.0.1:8080:8080 -e CITY_DB \
-  -v mapvolt-data:/var/lib/mapvolt <image>
+  -v mapvolt-data:/var/lib/mapvolt ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.5
 docker exec -i mapvolt dotnet /app/mapvolt.dll apply - < mapvolt.yaml
 # edit mapvolt.yaml, then:
 docker exec -i mapvolt dotnet /app/mapvolt.dll plan - < mapvolt.yaml
@@ -305,7 +304,8 @@ In containers the steps are the same. The second container gets the `-e` and `-v
 document, a volume that does not exist yet, and port 8081:
 
 ```
-docker run -d --name mapvolt-new -p 127.0.0.1:8081:8080 -e CITY_DB -v mapvolt-data:/var/lib/mapvolt <image>
+docker run -d --name mapvolt-new -p 127.0.0.1:8081:8080 -e CITY_DB \
+  -v mapvolt-data:/var/lib/mapvolt ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.5
 docker exec -i mapvolt-new dotnet /app/mapvolt.dll apply - < mapvolt.yaml
 ```
 
