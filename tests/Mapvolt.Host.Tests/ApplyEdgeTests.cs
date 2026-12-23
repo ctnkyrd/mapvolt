@@ -67,6 +67,22 @@ public sealed class ApplyEdgeTests : IClassFixture<SwitchDatabase>, IAsyncLifeti
         Assert.Equal(ChangeOutcome.Active, (await _rig.RollbackAsync(1)).Outcome); // the same command again
     }
 
+    /// <summary>An answer that is too large for the client would look like a rollback that failed.</summary>
+    [Fact]
+    public async Task At_most_100_lines_with_a_password_are_named()
+    {
+        var red = _rig.Red();
+        var lines = string.Concat(Enumerable.Repeat($"# {Secret}\n", 150));
+        _rig.Stored(lines + Recoloured(red), red);
+        _rig.Connection("a", $"{Direct};SSL Password={Secret}");
+        await _rig.StartAsync();
+
+        var answer = await _rig.RollbackAsync(1);
+
+        Assert.Equal(ChangeOutcome.Active, answer.Outcome);
+        Assert.Equal(Enumerable.Range(1, 100), answer.HeldPasswords.Select(h => h.Line));
+    }
+
     private async Task<ChangeOutcome> PlanAsync() =>
         (await _rig.CheckedAsync(ct => _rig.Desk.PlanAsync(_rig.Blue(), ct))).Outcome;
 }

@@ -25,6 +25,9 @@ internal sealed partial class ChangeDesk(
     /// <summary>For the preparation of the sources, the wait before the compile and the compile together.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(120);
 
+    /// <summary>As many lines as a document may have errors. A short password can be in every line of a large one.</summary>
+    private const int MostHeldPasswords = 100;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _stopping = new();
 
@@ -234,7 +237,9 @@ internal sealed partial class ChangeDesk(
                     ContentOf = contentOf,
                     LayersOff = compiled.Snapshot.Unavailable.Length,
                     NewConnections = [], // they are in use then
-                    HeldPasswords = isRollback ? [.. held.Select(h => new HeldPassword(h.Line, h.Source))] : [],
+                    HeldPasswords = isRollback
+                        ? [.. held.Take(MostHeldPasswords).Select(h => new HeldPassword(h.Line, h.Source))]
+                        : [],
                 };
                 return Finish(change, pointer!.Value, ready, compiled, running);
             }
