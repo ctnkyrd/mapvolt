@@ -154,7 +154,7 @@ internal static class AdminText
     public static string Text(JsonElement at, string name) =>
         Draft.Visible(at.GetProperty(name).GetString() ?? throw new JsonException());
 
-    private static JsonElement? Maybe(JsonElement at, string name) =>
+    public static JsonElement? Maybe(JsonElement at, string name) =>
         at.GetProperty(name) is { ValueKind: not JsonValueKind.Null } value ? value : null;
 
     private static string Time(JsonElement at, string form) =>

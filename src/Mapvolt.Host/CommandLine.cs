@@ -13,6 +13,7 @@ namespace Mapvolt.Host;
 /// <param name="DataDirectory">The directory of revisions, as it was given.</param>
 /// <param name="Revision">The number after <c>show</c>.</param>
 /// <param name="IsDataDirectoryGiven">The option named the directory, so a command that is printed names it too.</param>
+/// <param name="Document">The file of <c>plan</c>, or <c>-</c> for standard input.</param>
 internal sealed partial record CommandLine(
     CommandKind Command,
     string? ConfigFile,
@@ -21,7 +22,8 @@ internal sealed partial record CommandLine(
     InitOptions? Init = null,
     string DataDirectory = CommandLine.DefaultDataDirectory,
     bool IsDataDirectoryGiven = false,
-    long? Revision = null
+    long? Revision = null,
+    string? Document = null
 )
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
@@ -35,6 +37,7 @@ internal sealed partial record CommandLine(
     public const string Usage = """
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
+               mapvolt plan <file | -> [--data-dir <folder>]
                mapvolt history | status [--data-dir <folder>]
                mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
@@ -45,6 +48,7 @@ internal sealed partial record CommandLine(
           serve     Starts the server. This is the default command.
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
+          plan      Shows what a document would change and what clients lose. Changes nothing, draws no map.
           history   Lists the stored revisions.
           show      Prints a stored document, without a number the active one. Write it to a new file:
                     the shell empties an existing one before the command runs.
@@ -65,7 +69,8 @@ internal sealed partial record CommandLine(
           --version           Shows the version.
 
         Exit codes: 0 done. 1 failed: the message says why.
-                    2 init wrote a draft with no layers. 64 wrong use.
+                    2 plan: the change is valid, with warnings; init: a draft with no layers.
+                    64 wrong use.
         """;
 
     /// <summary>The arguments win over the environment, the environment over the defaults.</summary>
@@ -107,7 +112,7 @@ internal sealed partial record CommandLine(
                     const string Data = "--data-dir /var/lib/mapvolt";
                     data = NonEmpty(ValueOnce(args, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
                     break;
-                case "status" or "show" or "history" when !commandSeen && inline is null:
+                case "plan" or "status" or "show" or "history" when !commandSeen && inline is null:
                     var ofServe =
                         config is not null ? "--config"
                         : listen is not null ? "--listen"
@@ -133,8 +138,8 @@ internal sealed partial record CommandLine(
     }
 
     /// <summary>
-    /// A command for a running server. It takes the data directory, and <c>show</c> a number. The variables of
-    /// <c>serve</c> do not concern it.
+    /// A command for a running server. It takes the data directory, <c>plan</c> a document and <c>show</c> a number. The
+    /// variables of <c>serve</c> do not concern it.
     /// </summary>
     /// <param name="foreign">An option of serve that stood before the word.</param>
     private static CommandLine ServerCommandOf(
@@ -155,6 +160,7 @@ internal sealed partial record CommandLine(
         }
 
         long? revision = null;
+        string? document = null;
         for (var i = 0; i < rest.Length; i++)
         {
             var (name, inline) = Split(rest[i]);
@@ -166,10 +172,20 @@ internal sealed partial record CommandLine(
                     break;
                 case "--config" or "--listen":
                     throw NotOfServerCommand(word, name);
+                case "--base" when word == "plan":
+                    throw new ArgumentException("--base is an option of apply only.");
                 default:
+                    if (word == "plan")
+                    {
+                        document =
+                            document is null && (name == "-" || !name.StartsWith('-'))
+                                ? rest[i]
+                                : throw new ArgumentException(Takes(word));
+                        break;
+                    }
                     if (word != "show")
                     {
-                        throw new ArgumentException($"{word} takes --data-dir only.");
+                        throw new ArgumentException(Takes(word));
                     }
                     revision =
                         revision is null
@@ -183,29 +199,45 @@ internal sealed partial record CommandLine(
             }
         }
 
+        if (word == "plan" && NonEmpty(document) is null)
+        {
+            throw new ArgumentException(
+                $"plan needs a document, for example {new ProgramName().Of("plan mapvolt.yaml")}. Write - to read standard input."
+            );
+        }
         var given = data is not null;
         data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
-        var kind =
-            word == "status" ? CommandKind.Status
-            : word == "show" ? CommandKind.Show
-            : CommandKind.History;
+        var kind = word switch
+        {
+            "plan" => CommandKind.Plan,
+            "status" => CommandKind.Status,
+            "show" => CommandKind.Show,
+            _ => CommandKind.History,
+        };
         return new CommandLine(kind, null, DefaultListen, DataDirectory: data)
         {
             IsDataDirectoryGiven = given,
             Revision = revision,
+            Document = document,
         };
     }
 
     private static ArgumentException NotOfServerCommand(string word, string option)
     {
-        var takes =
-            word == "show" ? "show takes --data-dir and the number of one revision." : $"{word} takes --data-dir only.";
         return new ArgumentException(
             option == "--config"
-                ? $"--config is an option of serve. {takes} A server started with --config takes no commands."
-                : $"--listen is an option of serve and health. {takes}"
+                ? $"--config is an option of serve. {Takes(word)} A server started with --config takes no commands."
+                : $"--listen is an option of serve and health. {Takes(word)}"
         );
     }
+
+    private static string Takes(string word) =>
+        word switch
+        {
+            "plan" => "plan takes one document and --data-dir only.",
+            "show" => "show takes --data-dir and the number of one revision.",
+            _ => $"{word} takes --data-dir only.",
+        };
 
     /// <summary>An option is named only if it has the form of a name of an option.</summary>
     private static string Unknown(string name) =>
@@ -448,6 +480,7 @@ internal enum CommandKind
     Version,
     KeyNew,
     Init,
+    Plan,
     Status,
     Show,
     History,
