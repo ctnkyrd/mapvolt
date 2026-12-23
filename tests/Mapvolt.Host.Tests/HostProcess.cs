@@ -120,6 +120,16 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return host.Output;
     }
 
+    /// <summary>Starts the program and ends it with SIGKILL after this time, however far its start is then.</summary>
+    public static async Task KilledAsync(string[] args, IReadOnlyDictionary<string, string> environment, TimeSpan after)
+    {
+        await using var host = new HostProcess(args, environment, NewFolder());
+        host.Begin();
+        await Task.Delay(after);
+        Assert.False(host._process.HasExited, host.Output);
+        await host.KillAsync();
+    }
+
     private static string NewFolder() => Directory.CreateTempSubdirectory("mapvolt-host-process-").FullName;
 
     private static async Task<HostProcess> StartAsync(HostProcess host, bool untilReady)
@@ -136,11 +146,16 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return host;
     }
 
-    private async Task RunAsync(bool untilReady)
+    private void Begin()
     {
         _process.Start();
         _process.BeginOutputReadLine();
         _process.BeginErrorReadLine();
+    }
+
+    private async Task RunAsync(bool untilReady)
+    {
+        Begin();
         var first = await Task.WhenAny(_port.Task, _process.WaitForExitAsync(), Task.Delay(Limit));
         if (first != _port.Task)
         {
@@ -209,10 +224,13 @@ internal sealed partial class HostProcess : IAsyncDisposable
         return Output;
     }
 
-    /// <summary>Ends the program with SIGKILL, which it cannot see coming.</summary>
+    /// <summary>
+    /// Ends the program with SIGKILL, which it cannot see coming. It has no children, and to look for some first takes so
+    /// long that the program could finish what the kill is meant to hit.
+    /// </summary>
     public async Task KillAsync()
     {
-        _process.Kill(entireProcessTree: true);
+        _process.Kill();
         await _process.WaitForExitAsync();
     }
 
