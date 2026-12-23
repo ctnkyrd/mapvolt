@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Mapvolt.Config;
 using Mapvolt.Engine;
 
@@ -14,7 +15,8 @@ internal sealed class LiveConfiguration(
     IMapRenderer renderer,
     FeatureReader features,
     SnapshotLoader? loop,
-    IAsyncDisposable sources
+    IAsyncDisposable sources,
+    FrozenDictionary<string, string>? connections = null
 ) : IAsyncDisposable
 {
     private readonly TaskCompletionSource _left = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -28,6 +30,13 @@ internal sealed class LiveConfiguration(
 
     /// <summary>Its snapshots, its doubts and its refusals.</summary>
     public ServerState State => state;
+
+    /// <summary>
+    /// The connection text of each source that has one, by the name of the source: the very text that its pool uses. Only
+    /// for comparing and searching. Never put one into a line, an answer or an exception.
+    /// </summary>
+    public FrozenDictionary<string, string> Connections { get; } =
+        connections ?? FrozenDictionary<string, string>.Empty;
 
     public IMapRenderer Renderer => renderer;
 

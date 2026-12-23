@@ -59,6 +59,11 @@ internal sealed partial class SnapshotLoader(
     private ImmutableArray<string> _unchecked = [];
     private string? _failure;
 
+    // Of a snapshot that was compiled elsewhere: its warnings, null as soon as they are written, and then what they said
+    // about each layer, until that layer is drawn.
+    private ImmutableArray<ConfigurationError>? _adopted;
+    private readonly Dictionary<string, HashSet<ConfigurationError>> _toldAtLoad = new(StringComparer.Ordinal);
+
     private readonly InspectionReport _inspections = new();
 
     // What was said about each layer that does not fit. The silence of its source changes nothing about that.
@@ -66,9 +71,12 @@ internal sealed partial class SnapshotLoader(
 
     /// <summary>
     /// For a state that has its snapshot already: the loop goes on from there and asks these layers, which did not get an
-    /// answer when it was compiled. Call it before <see cref="StartAsync"/>.
+    /// answer when it was compiled. Its first round begins with the lines of the load, so that they come after the switch
+    /// and only if there is one. Call it before <see cref="StartAsync"/>.
     /// </summary>
-    public void Adopt(ImmutableArray<string> notChecked) => _unchecked = notChecked;
+    /// <param name="warnings">Those of the compile. They are written once, and the rounds do not repeat them.</param>
+    public void Adopt(ImmutableArray<string> notChecked, ImmutableArray<ConfigurationError> warnings) =>
+        (_unchecked, _adopted) = (notChecked, warnings);
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -162,6 +170,13 @@ internal sealed partial class SnapshotLoader(
     private async Task<TimeSpan?> RoundAsync(CancellationToken ct)
     {
         var before = state.Current;
+        if (before is not null && _adopted is { } warnings)
+        {
+            // Replaced or stopped before it said a word: then it says none, or a later configuration would come first.
+            ct.ThrowIfCancellationRequested();
+            _adopted = null; // first: if the log fails, the round is tried again, but not these lines
+            TellAdopted(before, warnings);
+        }
         var unexpected = before is null ? null : await AskSilentSourcesAsync(before, ct);
         if (before is not null)
         {
@@ -275,10 +290,31 @@ internal sealed partial class SnapshotLoader(
         LoadLines(snapshot);
         ReportInspections(snapshot, _ => true, result.Warnings);
         state.Activate(snapshot);
+        TellLoaded(snapshot);
+        return true;
+    }
+
+    /// <summary>What <see cref="Start"/> writes, for a snapshot that is active already.</summary>
+    private void TellAdopted(Snapshot snapshot, ImmutableArray<ConfigurationError> warnings)
+    {
+        foreach (var ofLayer in warnings.GroupBy(LayerOf, StringComparer.Ordinal))
+        {
+            _toldAtLoad[ofLayer.Key] = [.. ofLayer];
+        }
+        foreach (var warning in warnings)
+        {
+            WarnedOfDocument(warning);
+        }
+        LoadLines(snapshot);
+        ReportInspections(snapshot, _ => true, warnings);
+        TellLoaded(snapshot);
+    }
+
+    private void TellLoaded(Snapshot snapshot)
+    {
         var layers = Counted(snapshot.Layers.Count + snapshot.Unavailable.Length, "layer", "layers");
         var off = snapshot.Unavailable.Length == 0 ? "" : $", {snapshot.Unavailable.Length:N0} of them unavailable";
         Loaded(layers + off, snapshot.Revision);
-        return true;
     }
 
     /// <summary>
@@ -387,6 +423,10 @@ internal sealed partial class SnapshotLoader(
         {
             _misfits.Remove(name);
         }
+        foreach (var name in _toldAtLoad.Keys.Where(after.Layers.ContainsKey).ToList())
+        {
+            _toldAtLoad.Remove(name); // the same fault later is a new one
+        }
 
         // The names are complete, the texts end at a limit. A layer without a text is news only if its name is.
         var errors = result.Errors.ToLookup(LayerOf, StringComparer.Ordinal);
@@ -395,7 +435,12 @@ internal sealed partial class SnapshotLoader(
         {
             var text = string.Join('\n', errors[name].Select(e => ConfigFile.Line(label, e)));
             var isKnown = _misfits.TryGetValue(name, out var known);
-            if (!isKnown || (known != text && known != "" && text != ""))
+            var isTold =
+                !isKnown
+                && text != ""
+                && _toldAtLoad.TryGetValue(name, out var told)
+                && told.IsSupersetOf(errors[name]);
+            if ((!isKnown && !isTold) || (isKnown && known != text && known != "" && text != ""))
             {
                 news.Add(name);
             }
