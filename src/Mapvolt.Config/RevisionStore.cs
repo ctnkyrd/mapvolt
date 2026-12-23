@@ -7,9 +7,9 @@ namespace Mapvolt.Config;
 /// The revisions in one directory. Reading needs no lock: every file is written once, and <c>active</c> is replaced
 /// by a rename, so a reader sees the old or the new file and never a half. Writing goes through
 /// <see cref="TryOpenWriter"/>. The file operations that this class relies on are: create a file that must not
-/// exist, flush a file, rename within one folder (with and without replacing), and a lock on a file. The only thing
-/// it ever deletes is a leftover temporary pointer of the exact name that <see cref="RevisionWriter.Activate"/> is
-/// about to use.
+/// exist, flush a file, rename within one folder (with and without replacing), and a lock on a file. It never deletes a
+/// revision. It deletes only a leftover temporary pointer of the exact name that <see cref="RevisionWriter.Activate"/>
+/// is about to use, and what a write has just created and could not finish.
 /// </summary>
 public sealed class RevisionStore(string directory, TimeProvider? time = null)
 {
@@ -26,6 +26,12 @@ public sealed class RevisionStore(string directory, TimeProvider? time = null)
     /// fail on every system, because no portable permission rule can.
     /// </summary>
     internal Action<string> SecondFlush { get; init; } = RevisionFiles.FlushAgain;
+
+    /// <summary>
+    /// The flush of a new file while it is written, used by <see cref="RevisionWriter"/>. A test replaces it to make a file
+    /// fail that is there and not finished, as on a full disk.
+    /// </summary>
+    internal Action<FileStream> FirstFlush { get; init; } = stream => stream.Flush(flushToDisk: true);
 
     internal DateTimeOffset Now => (time ?? TimeProvider.System).GetUtcNow();
 
