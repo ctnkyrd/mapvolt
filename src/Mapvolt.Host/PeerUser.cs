@@ -32,7 +32,9 @@ internal static class PeerUser
         {
             return null; // for example, the other end is gone
         }
-        static uint UserIn(ReadOnlySpan<byte> answer) => MemoryMarshal.Read<uint>(answer[4..]);
+        // Linux says that nobody is there with the number that no user can have.
+        static uint? UserIn(ReadOnlySpan<byte> answer) =>
+            MemoryMarshal.Read<uint>(answer[4..]) is var user and not uint.MaxValue ? user : null;
     }
 
     /// <summary>
