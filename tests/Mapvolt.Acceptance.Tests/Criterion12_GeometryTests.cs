@@ -189,12 +189,12 @@ public sealed class Criterion12_GeometryTests(TestDatabase database, Criterion12
     }
 
     /// <summary>
-    /// SRID 0 without <c>srid</c>, and an SRID that this version does not read. Both need a clear text; whether
+    /// SRID 0 without <c>srid</c>, and a system that this server does not offer. Both need a clear text; whether
     /// the program ends or goes on without the layer is not fixed, so only the text is checked here.
     /// </summary>
     [Theory]
     [InlineData("without_srid", "srid")]
-    [InlineData("other_srid", "23036")]
+    [InlineData("other_srid", "2046")]
     public async Task A_layer_that_cannot_be_read_is_refused_with_a_clear_text(string table, string mentions)
     {
         var document = Documents.WithLayers(
