@@ -265,7 +265,7 @@ internal sealed partial class ChangeDesk(
             {
                 return new(ChangeOutcome.PointerDamaged, served);
             }
-            if (number is { } known && WhyUnreadable(known, served, isUnreadable) is { } reason)
+            if (number is { } known && WhyUnreadable(known, served) is { } reason)
             {
                 return new(ChangeOutcome.ActiveUnreadable, served, number, Reason: reason);
             }
@@ -284,7 +284,7 @@ internal sealed partial class ChangeDesk(
     /// Why no start could serve the active revision. Null: it could. The document of the one that is served has no errors, so
     /// only another one is parsed.
     /// </summary>
-    private string? WhyUnreadable(long number, long? served, bool isUnreadable)
+    private string? WhyUnreadable(long number, long? served)
     {
         var (revision, error) = store.Read(number);
         if (revision is null || number == served)
@@ -292,9 +292,13 @@ internal sealed partial class ChangeDesk(
             return error?.Message;
         }
         var errors = ConfigurationDocument.Parse(revision.Text).Errors.Length;
-        return errors == 0 ? null
-            : isUnreadable ? StartChoice.HasErrors(number, errors, "in the log of the server")
-            : $"Revision {number} has {DraftWords.Counted(errors, "error")}, so this version cannot serve it. Do not restart the server: it would then serve no layers.";
+        if (errors == 0)
+        {
+            return null;
+        }
+        var cannot = $"Revision {number} has {DraftWords.Counted(errors, "error")}, so this version cannot serve it.";
+        // Without a served revision there are no layers that a restart could take away.
+        return served is null ? cannot : $"{cannot} Do not restart the server: it would then serve no layers.";
     }
 
     /// <summary>Null: no revision is served.</summary>

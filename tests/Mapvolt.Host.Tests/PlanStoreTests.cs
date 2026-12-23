@@ -100,13 +100,14 @@ public sealed class PlanStoreTests : IAsyncLifetime
         Assert.Equal((ChangeOutcome.NeedsRestart, 1L, 44L, null), await PlanAsync());
     }
 
+    /// <summary>No layers are served, so a restart can take none away.</summary>
     [Fact]
-    public async Task After_a_start_that_could_not_serve_it_the_log_has_the_errors()
+    public async Task After_a_start_that_could_not_serve_it_nothing_is_said_about_a_restart()
     {
         await StartAsync(Good + "server: { titel: x }\n");
 
         Assert.Equal(
-            (ChangeOutcome.ActiveUnreadable, null, 1L, "Revision 1 has 1 error, listed in the log of the server."),
+            (ChangeOutcome.ActiveUnreadable, null, 1L, "Revision 1 has 1 error, so this version cannot serve it."),
             await PlanAsync()
         );
     }
