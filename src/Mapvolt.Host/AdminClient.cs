@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Unicode;
@@ -15,31 +16,33 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
     private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HistoryTime = TimeSpan.FromSeconds(60); // every revision is read for it
-    private static readonly TimeSpan PlanTime = TimeSpan.FromSeconds(150); // the server gives up after 120 s and says so
+    private static readonly TimeSpan ChangeTime = TimeSpan.FromSeconds(150); // the server gives up after 120 s and says so
 
     // A history grows with the revisions. The other answers hold one document at most.
     private const int MostOfAnAnswer = 16 * 1024 * 1024;
     private const int MostOfAHistory = 64 * 1024 * 1024;
 
-    private const string Ended =
-        "The connection to the server ended, or it took too long to answer. This command changes nothing. Try again.";
-
     private readonly string _directory = Path.GetFullPath(line.DataDirectory);
     private readonly ProgramName _program = new(line.IsDataDirectoryGiven ? line.DataDirectory : null);
+
+    private bool IsChange => line.Command is CommandKind.Apply or CommandKind.Rollback;
+
+    private string NotSure =>
+        $"The change may or may not be active. Run {_program.Of("status")} before you do anything else.";
 
     /// <summary>Ends the command with exit code 1 and this message.</summary>
     private sealed class Refusal(string message) : Exception(message);
 
     /// <param name="document">Where <c>show</c> writes the bytes. Null: to a terminal.</param>
-    /// <param name="input">Where <c>plan -</c> reads its document.</param>
+    /// <param name="input">Where <c>plan -</c> and <c>apply -</c> read their document.</param>
     public async Task<int> RunAsync(Stream? document = null, Stream? input = null)
     {
         try
         {
             switch (line.Command)
             {
-                case CommandKind.Plan:
-                    return await PlanAsync(input).ConfigureAwait(false);
+                case CommandKind.Plan or CommandKind.Apply or CommandKind.Rollback:
+                    return await ChangeAsync(input).ConfigureAwait(false);
                 case CommandKind.Show:
                     await ShowAsync(document).ConfigureAwait(false);
                     break;
@@ -117,18 +120,30 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
     }
 
-    private async Task<int> PlanAsync(Stream? input)
+    /// <summary><c>plan</c>, <c>apply</c> and <c>rollback</c>: one request, and the text for how it ended.</summary>
+    private async Task<int> ChangeAsync(Stream? input)
     {
         var file = line.Document == "-" ? null : line.Document;
+        var isRollback = line.Command == CommandKind.Rollback;
+        var (path, not) = line.Command switch
+        {
+            CommandKind.Plan => ("/v1/plan", "Not compared:"),
+            CommandKind.Apply => (line.Base is { } with ? $"/v1/apply?base={with}" : "/v1/apply", "Not applied:"),
+            _ => ($"/v1/rollback?to={line.Revision}", "Not rolled back:"),
+        };
         using var document = new ByteArrayContent(
-            await DocumentAsync(file, input, "Not compared:").ConfigureAwait(false)
+            isRollback ? [] : await DocumentAsync(file, input, not).ConfigureAwait(false)
         );
-        var (code, body, other) = await AskAsync("/v1/plan", PlanTime, document).ConfigureAwait(false);
+        var (code, body, other) = await AskAsync(path, ChangeTime, document).ConfigureAwait(false);
         if (code != 200)
         {
             throw Failed(code);
         }
-        var (exit, text) = Read(body, other, root => ChangeText.Plan(root, file, _program)) ?? throw NotReadable(other);
+        var (exit, text) = Read(body, other, root =>
+            line.Command == CommandKind.Plan
+                ? ChangeText.Plan(root, file, _program)
+                : ChangeText.Change(root, isRollback, file, isRollback ? line.Revision : line.Base, _program)
+        ) ?? throw NotReadable(other);
         if (exit == 1)
         {
             throw new Refusal(text);
@@ -205,6 +220,11 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         try
         {
             using var limit = new CancellationTokenSource(time, clock ?? TimeProvider.System);
+            // Ctrl+C or SIGTERM still ends the program, but first the user reads what is not known.
+            void Stopped(PosixSignalContext signal) =>
+                error.WriteLine($"mapvolt: Stopped while the server was still working. {NotSure}");
+            using var interrupted = IsChange ? PosixSignalRegistration.Create(PosixSignal.SIGINT, Stopped) : null;
+            using var terminated = IsChange ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stopped) : null;
             var method = document is null ? HttpMethod.Get : HttpMethod.Post;
             using var request = new HttpRequestMessage(method, new Uri("http://mapvolt" + path)) { Content = document };
             using var answer = await client
@@ -235,9 +255,14 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         catch (Exception ended)
             when (ended is HttpRequestException or IOException or SocketException or OperationCanceledException)
         {
-            throw new Refusal(Ended);
+            throw Gone();
         }
     }
+
+    private Refusal Gone() =>
+        new(
+            $"The connection to the server ended, or it took too long to answer. {(IsChange ? NotSure : "This command changes nothing. Try again.")}"
+        );
 
     /// <summary>Connects to the server of the directory, if one is there and belongs to the right user.</summary>
     private async Task ConnectAsync(Socket socket)
@@ -280,7 +305,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
 
         // A false server must not be sent anything, and nothing of its answer must be believed.
-        var user = PeerUser.Of(socket) ?? throw new Refusal(Ended); // closed before it could be asked
+        var user = PeerUser.Of(socket) ?? throw Gone(); // closed before it could be asked
         if (user == own)
         {
             return;
