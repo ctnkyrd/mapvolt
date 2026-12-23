@@ -201,12 +201,26 @@ internal sealed partial class AdminServer(
         var request = context.Request;
         if (HttpMethods.IsPost(request.Method) && request.Path == "/v1/plan")
         {
-            return await PlanAsync(context).ConfigureAwait(false);
+            return await WithDocumentAsync(context, answers.PlanAsync).ConfigureAwait(false);
+        }
+        if (HttpMethods.IsPost(request.Method) && request.Path == "/v1/apply")
+        {
+            var number = NumberOf(request, "base");
+            return number is null && request.Query.ContainsKey("base")
+                ? AdminAnswer.Error(400, "base is not the number of a revision.")
+                : await WithDocumentAsync(context, (document, ct) => answers.ApplyAsync(document, number, ct))
+                    .ConfigureAwait(false);
         }
         // No other command has a body, and none is read.
         if (request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0)
         {
             return AdminAnswer.Error(413, "A command has no body.");
+        }
+        if (HttpMethods.IsPost(request.Method) && request.Path == "/v1/rollback")
+        {
+            return NumberOf(request, "to") is { } to
+                ? await answers.RollbackAsync(to, context.RequestAborted).ConfigureAwait(false)
+                : AdminAnswer.Error(400, "to is not the number of a revision.");
         }
         var path = HttpMethods.IsGet(request.Method) ? request.Path.Value : null;
         var ct = context.RequestAborted;
@@ -221,7 +235,10 @@ internal sealed partial class AdminServer(
     }
 
     /// <summary>The body is the document. Only here may a request have one.</summary>
-    private async Task<AdminAnswer> PlanAsync(HttpContext context)
+    private static async Task<AdminAnswer> WithDocumentAsync(
+        HttpContext context,
+        Func<string, CancellationToken, Task<AdminAnswer>> answer
+    )
     {
         context.Features.GetRequiredFeature<IHttpMaxRequestBodySizeFeature>().MaxRequestBodySize =
             ConfigFile.LargestChars;
@@ -243,22 +260,21 @@ internal sealed partial class AdminServer(
                 tooLarge ? "The document is larger than 4 MB." : "The document did not arrive."
             );
         }
-        return await answers.PlanAsync(document, context.RequestAborted).ConfigureAwait(false);
+        return await answer(document, context.RequestAborted).ConfigureAwait(false);
     }
 
     /// <summary>A number is all that is ever taken from a path.</summary>
     private static long? NumberIn(string? path) =>
-        path is not null
-        && path.StartsWith("/v1/revisions/", StringComparison.Ordinal)
-        && long.TryParse(
-            path.AsSpan("/v1/revisions/".Length),
-            NumberStyles.None,
-            CultureInfo.InvariantCulture,
-            out var n
-        )
-        && n > 0
-            ? n
+        path is not null && path.StartsWith("/v1/revisions/", StringComparison.Ordinal)
+            ? Number(path.AsSpan("/v1/revisions/".Length))
             : null;
+
+    /// <summary>Null: it is missing, wrong or given twice.</summary>
+    private static long? NumberOf(HttpRequest request, string name) =>
+        request.Query[name] is [{ } text] ? Number(text) : null;
+
+    private static long? Number(ReadOnlySpan<char> text) =>
+        long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
 
     private static async Task SendAsync(HttpContext context, AdminAnswer answer)
     {

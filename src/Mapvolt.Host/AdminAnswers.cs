@@ -26,7 +26,7 @@ internal sealed class RevisionGate() : SemaphoreSlim(1, 1);
 /// </summary>
 /// <param name="store">The revisions that <c>show</c> and <c>history</c> read.</param>
 /// <param name="gate">Held while they read.</param>
-/// <param name="desk">Answers <c>plan</c>.</param>
+/// <param name="desk">Answers <c>plan</c>, <c>apply</c> and <c>rollback</c>, and knows what they found.</param>
 /// <param name="fault">Why the active revision could not be read when the server started.</param>
 /// <param name="active">The active configuration of the moment, asked once for each answer.</param>
 /// <param name="secrets">Every text that may hold words of others passes through it.</param>
@@ -52,6 +52,14 @@ internal sealed class AdminAnswers(
     public async Task<AdminAnswer> PlanAsync(string document, CancellationToken ct) =>
         Changed(await desk.PlanAsync(document, ct).ConfigureAwait(false));
 
+    /// <summary>What <see cref="ChangeDesk.ApplyAsync"/> says, with the code 200 as for <see cref="PlanAsync"/>.</summary>
+    public async Task<AdminAnswer> ApplyAsync(string document, long? baseNumber, CancellationToken ct) =>
+        Changed(await desk.ApplyAsync(document, baseNumber, ct).ConfigureAwait(false));
+
+    /// <summary>What <see cref="ChangeDesk.RollbackAsync"/> says, with the code 200 as for <see cref="PlanAsync"/>.</summary>
+    public async Task<AdminAnswer> RollbackAsync(long number, CancellationToken ct) =>
+        Changed(await desk.RollbackAsync(number, ct).ConfigureAwait(false));
+
     public Task<AdminAnswer> HistoryAsync(CancellationToken ct) => ReadingAsync(History, ct);
 
     /// <param name="number">Null: the active revision.</param>
@@ -63,6 +71,7 @@ internal sealed class AdminAnswers(
         var live = active();
         var state = live.State;
         var word = state.Status;
+        var needsRestart = desk.NeedsRestart is var (served, named) ? new { served, active = named } : null;
         if (word == "unreadable" && fault is var (number, reason, pointer))
         {
             return AdminAnswer.Json(
@@ -73,6 +82,7 @@ internal sealed class AdminAnswers(
                     pointer,
                     number,
                     reason = Clean(reason),
+                    needs_restart = needsRestart,
                 }
             );
         }
@@ -86,6 +96,7 @@ internal sealed class AdminAnswers(
             new
             {
                 state = word,
+                needs_restart = needsRestart,
                 revision = snapshot.Revision,
                 stored = state.Facts?.Created,
                 content_of = state.Facts?.ContentOf,
