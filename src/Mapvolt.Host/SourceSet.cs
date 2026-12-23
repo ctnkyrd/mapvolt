@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Mapvolt.Config;
 using Mapvolt.Core;
+using Mapvolt.Sources.PostGis;
 
 namespace Mapvolt.Host;
 
@@ -66,6 +67,11 @@ internal sealed class SourceSet : IVectorSources, IAsyncDisposable
         _unconnected.TryGetValue(name, out var down) ? down
         : _pools.TryGetValue(name, out var pool) ? pool.Get(name)
         : throw new MapvoltException(ErrorKind.InvalidParameter, $"There is no source with the name {name}.");
+
+    /// <summary>
+    /// Ends when the pools are closed and no read holds a connection any more, see <see cref="PostGisSources.EndedAsync"/>.
+    /// </summary>
+    public Task EndedAsync() => Task.WhenAll(_pools.Values.OfType<PostGisSources>().Select(pool => pool.EndedAsync()));
 
     /// <summary>Closes every pool, also after one that fails, and then throws the first error.</summary>
     public async ValueTask DisposeAsync()

@@ -183,7 +183,7 @@ internal sealed class PreparedConfiguration(
     ConfigurationDocument document,
     ServerState state,
     IVectorSources sources,
-    IAsyncDisposable pools,
+    SourceSet pools,
     FrozenDictionary<string, string> connections
 ) : IAsyncDisposable
 {
@@ -198,4 +198,7 @@ internal sealed class PreparedConfiguration(
     public FrozenDictionary<string, string> Connections => connections;
 
     public ValueTask DisposeAsync() => pools.DisposeAsync();
+
+    /// <inheritdoc cref="SourceSet.EndedAsync"/>
+    public Task EndedAsync() => pools.EndedAsync();
 }

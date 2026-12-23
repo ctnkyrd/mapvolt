@@ -27,6 +27,7 @@ internal sealed class Secrets
         "uid",
         "password",
         "pwd",
+        "psw",
         "database",
         "db",
         "passfile",
@@ -154,14 +155,14 @@ internal sealed class Secrets
         }
     }
 
-    private static string Normalise(string key) =>
+    internal static string Normalise(string key) =>
         string.Concat(key.Where(c => c is not (' ' or '_' or '-')).Select(char.ToLowerInvariant));
 
     /// <summary>
     /// The pairs of <c>key=value;key=value</c>. A value may be in single or double quotes, and a quote of the same
     /// kind inside it is doubled, as the driver reads it.
     /// </summary>
-    private static IEnumerable<(string Key, string Value)> Pairs(string text)
+    internal static IEnumerable<(string Key, string Value)> Pairs(string text)
     {
         var i = 0;
         while (i < text.Length)
