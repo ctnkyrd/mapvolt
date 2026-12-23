@@ -56,7 +56,7 @@ public sealed class StatePageTests
     {
         await using var host = await RunningHost.StartAsync();
         await ShowAsync(host, "lakes", "roads");
-        Assert.Contains("<p>3 layers, revision 1.</p>", (await GetAsync(host, "/")).Text, StringComparison.Ordinal);
+        Assert.Contains("<p>3 layers, revision 0.</p>", (await GetAsync(host, "/")).Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed class StatePageTests
         var rig = new LoopRig(l => dropped.Contains(l.Name) ? LoopRig.Dropped(l) : LoopRig.Fits(l));
         var document = ConfigurationDocument.Parse(text).Document!;
         var ct = TestContext.Current.CancellationToken;
-        var result = await SnapshotCompiler.CompileActiveAsync(document, 1, rig, new ClosedFormProjection(), ct);
+        var result = await SnapshotCompiler.CompileActiveAsync(document, 0, rig, new ClosedFormProjection(), ct);
         host.Services.GetRequiredService<ServerState>().Activate(result.Snapshot);
         return result.Snapshot;
     }
