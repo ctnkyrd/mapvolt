@@ -15,7 +15,7 @@ namespace Mapvolt.Host;
 /// public one, so no address of the network leads to it. Only the user of this process, or root, is heard. Where there
 /// can be no socket the maps are served without it, unless nothing is active: then nobody could ever apply a revision.
 /// </summary>
-internal sealed partial class AdminServer(StartChoice choice, ILogger<AdminServer> logger)
+internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answers, ILogger<AdminServer> logger)
     : IHostedLifecycleService,
         IAsyncDisposable
 {
@@ -161,20 +161,41 @@ internal sealed partial class AdminServer(StartChoice choice, ILogger<AdminServe
         && PeerUser.Of(socket) is { } user
         && (user == own || user == 0);
 
-    private static async Task HandleAsync(HttpContext context)
+    private async Task HandleAsync(HttpContext context)
     {
         context.Response.Headers["Mapvolt-Version"] = MapvoltHost.Version;
+        try
+        {
+            await SendAsync(context, Answer(context.Request)).ConfigureAwait(false);
+        }
+        catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            CommandFailed(error);
+            if (!context.Response.HasStarted)
+            {
+                var answer = AdminAnswer.Error(500, "The command failed. The log of the server says why.");
+                await SendAsync(context, answer).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private AdminAnswer Answer(HttpRequest request)
+    {
         // No command has a body, and none is read.
-        var request = context.Request;
-        var hasBody = request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0;
-        context.Response.StatusCode = hasBody ? 413 : 404;
-        context.Response.ContentType = "application/json";
-        await context
-            .Response.WriteAsync(
-                hasBody ? """{"error":"A command has no body."}""" : """{"error":"There is no such command."}""",
-                context.RequestAborted
-            )
-            .ConfigureAwait(false);
+        if (request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0)
+        {
+            return AdminAnswer.Error(413, "A command has no body.");
+        }
+        var path = HttpMethods.IsGet(request.Method) ? request.Path.Value : null;
+        return path == "/v1/status" ? answers.Status() : AdminAnswer.Error(404, "There is no such command.");
+    }
+
+    private static async Task SendAsync(HttpContext context, AdminAnswer answer)
+    {
+        context.Response.StatusCode = answer.Code;
+        context.Response.ContentType = answer.Type;
+        context.Response.ContentLength = answer.Body.Length;
+        await context.Response.Body.WriteAsync(answer.Body, context.RequestAborted).ConfigureAwait(false);
     }
 
     [LoggerMessage(LogLevel.Warning, "Commands cannot reach this server: {Reason}. Maps are served as usual.")]
@@ -185,4 +206,7 @@ internal sealed partial class AdminServer(StartChoice choice, ILogger<AdminServe
         "Commands cannot reach this server: {Reason}. It serves no layers, because the active revision cannot be read. Restore the files from a backup and restart the server."
     )]
     private partial void NothingToServe(OperatorText reason);
+
+    [LoggerMessage(LogLevel.Error, "A command could not be answered.")]
+    private partial void CommandFailed(Exception error);
 }

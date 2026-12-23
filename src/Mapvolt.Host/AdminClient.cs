@@ -1,0 +1,149 @@
+using System.Net.Sockets;
+using System.Text.Json;
+using Mapvolt.Config;
+
+namespace Mapvolt.Host;
+
+/// <summary>
+/// A command for a running server: asks the server of the data directory, once, on a connection whose other end was
+/// looked at before anything was sent. What comes back is printed whole or not at all.
+/// </summary>
+internal sealed class AdminClient(CommandLine line, TextWriter output, TextWriter error)
+{
+    private static readonly TimeSpan ConnectTime = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(10);
+
+    private const string Ended =
+        "The connection to the server ended, or it took too long to answer. This command changes nothing. Try again.";
+
+    private readonly string _directory = Path.GetFullPath(line.DataDirectory);
+    private readonly ProgramName _program = new(line.IsDataDirectoryGiven ? line.DataDirectory : null);
+
+    /// <summary>Ends the command with exit code 1 and this message.</summary>
+    private sealed class Refusal(string message) : Exception(message);
+
+    public async Task<int> RunAsync()
+    {
+        try
+        {
+            var (code, body) = await AskAsync("/v1/status").ConfigureAwait(false);
+            if (code != 200)
+            {
+                throw Defect();
+            }
+            await output.WriteAsync(Read(body, root => AdminText.Status(root, _program))).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Refusal refusal)
+        {
+            await error.WriteLineAsync($"mapvolt: {refusal.Message}").ConfigureAwait(false);
+            return 1;
+        }
+    }
+
+    private async Task<(int Code, byte[] Body)> AskAsync(string path)
+    {
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await ConnectAsync(socket).ConfigureAwait(false);
+
+        using var handler = new SocketsHttpHandler
+        {
+            UseProxy = false, // a proxy is for the network
+            AllowAutoRedirect = false,
+            // Only the connection that was looked at. The handler is for one request.
+            ConnectCallback = (_, _) => ValueTask.FromResult<Stream>(new NetworkStream(socket, ownsSocket: true)),
+        };
+        using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        try
+        {
+            using var limit = new CancellationTokenSource(AnswerTime);
+            using var answer = await client
+                .GetAsync(new Uri("http://mapvolt" + path), HttpCompletionOption.ResponseHeadersRead, limit.Token)
+                .ConfigureAwait(false);
+            var body = await answer.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false);
+            return ((int)answer.StatusCode, body);
+        }
+        // macOS gives the bare socket error for a connection that the server closed at once.
+        catch (Exception ended)
+            when (ended is HttpRequestException or IOException or SocketException or OperationCanceledException)
+        {
+            throw new Refusal(Ended);
+        }
+    }
+
+    /// <summary>Connects to the server of the directory, if one is there and belongs to the right user.</summary>
+    private async Task ConnectAsync(Socket socket)
+    {
+        var shown = Draft.Visible(_directory);
+        const string NoUser =
+            "This system cannot say who runs the server, so the command was not sent. Nothing was changed. Commands work on Linux and macOS.";
+        var own = PeerUser.Own() ?? throw new Refusal(NoUser);
+        try
+        {
+            if (AdminPlace.Against(_directory) is { } reason)
+            {
+                throw new Refusal(
+                    $"No command can reach a server in the data directory {shown}: {reason}. Nothing was changed."
+                );
+            }
+            using var limit = new CancellationTokenSource(ConnectTime);
+            var endpoint = new UnixDomainSocketEndPoint(AdminPlace.Socket(_directory));
+            await socket.ConnectAsync(endpoint, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception refused)
+            when (refused is UnauthorizedAccessException
+                || refused is SocketException { SocketErrorCode: SocketError.AccessDenied }
+            )
+        {
+            throw new Refusal(
+                $"You have no right to open the folder 'admin' in the data directory {shown}. Run the command as the user that runs the server. Nothing was changed."
+            );
+        }
+        catch (Exception none) when (none is SocketException or OperationCanceledException)
+        {
+            throw new Refusal(
+                $"No running server answers for the data directory {shown}. Nothing was changed.\n"
+                    + "Start the server, with the same --data-dir or MAPVOLT_DATA_DIR. In a container, run this command inside it with docker exec. If the log of the server says \"Commands cannot reach this server\", the reason stands there.\n"
+                    + "A server that was started with --config takes no commands: see \"From --config to revisions\" in the README."
+            );
+        }
+
+        // A false server must not be sent anything, and nothing of its answer must be believed.
+        var user = PeerUser.Of(socket) ?? throw new Refusal(Ended); // closed before it could be asked
+        if (user == own)
+        {
+            return;
+        }
+        if (!Environment.IsPrivilegedProcess)
+        {
+            throw new Refusal(
+                $"The server of this data directory runs as another user (user id {user}). Nothing was sent, so nothing changed. Run the command as that user."
+            );
+        }
+        await error.WriteLineAsync($"mapvolt: note: the server runs as user id {user}.").ConfigureAwait(false);
+    }
+
+    private Refusal Defect() =>
+        new(
+            $"The server could not do this because of an error in Mapvolt. Its log says more. Run {_program.Of("status")} before you do anything else."
+        );
+
+    private string Read(byte[] body, Func<JsonElement, string> print)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 16 });
+            return print(json.RootElement);
+        }
+        catch (Exception wrong)
+            when (wrong is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            throw NotReadable();
+        }
+    }
+
+    private Refusal NotReadable() =>
+        new(
+            $"The answer of the server is too large or cannot be read. Nothing was printed. Run {_program.Of("status")} to see what is active."
+        );
+}

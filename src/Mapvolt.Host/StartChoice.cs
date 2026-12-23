@@ -27,6 +27,9 @@ internal sealed partial class StartChoice : IDisposable
     /// <summary>The data directory as a full path. Null with <c>--config</c>: no command reaches such a server.</summary>
     public string? DataDirectory { get; private set; }
 
+    /// <summary>Of the active revision, if the server starts with it.</summary>
+    public RevisionFacts? Facts { get; private init; }
+
     /// <summary>What the log says about the directory, in this order. No logger exists yet when they are found.</summary>
     public ImmutableArray<Action<ILogger>> Lines { get; private init; } = [];
 
@@ -164,6 +167,7 @@ internal sealed partial class StartChoice : IDisposable
                 Document = document,
                 Revision = number,
                 Label = label,
+                Facts = revision.Facts,
                 Lines = lines.ToImmutable(),
             };
         }

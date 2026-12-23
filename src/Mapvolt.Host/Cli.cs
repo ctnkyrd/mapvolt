@@ -47,6 +47,8 @@ internal static class Cli
                         PostGisSurvey.RunAsync
                     );
                 }
+            case CommandKind.Status:
+                return await new AdminClient(line, output, error).RunAsync();
             case CommandKind.Health:
                 return await HealthProbe.RunAsync(line, error);
             case CommandKind.KeyNew:
