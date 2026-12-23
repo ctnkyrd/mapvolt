@@ -293,7 +293,7 @@ public sealed class RevisionStore(string directory, TimeProvider? time = null)
             case FileState.TooLarge:
                 return (null, null, Damaged($"{json} is larger than 64 KiB."));
             case FileState.Unusable:
-                return (null, null, Damaged($"{json} is a folder or a broken link, not a file."));
+                return (null, null, Damaged($"{json} cannot be used: it is empty, a folder or a broken link."));
         }
 
         var (parsed, error) = RevisionFiles.ReadFacts(facts.Bytes!, number);
@@ -313,7 +313,7 @@ public sealed class RevisionStore(string directory, TimeProvider? time = null)
                     {
                         FileState.Missing => $"{yaml} is missing, but {json} exists.",
                         FileState.TooLarge => $"{yaml} is larger than 16 MiB.",
-                        _ => $"{yaml} is a folder or a broken link, not a file.",
+                        _ => $"{yaml} cannot be used: it is empty, a folder or a broken link.",
                     }
                 )
             );
