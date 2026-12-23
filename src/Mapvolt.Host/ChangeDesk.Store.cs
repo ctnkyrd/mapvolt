@@ -41,6 +41,9 @@ internal sealed partial class ChangeDesk
             return new(ChangeOutcome.NotStored, served, Reason: WhyNotWritten(error));
         }
 
+        // Built before the pointer names the revision, so that a defect here changes nothing. It is not an outcome: it goes to
+        // the log, and the caller closes the connections.
+        var next = factory.Complete(ready, facts, compiled);
         var number = facts.Number;
         var (failure, flushFailed) = Activate(number);
         if (failure is not null)
@@ -65,7 +68,7 @@ internal sealed partial class ChangeDesk
 
         try
         {
-            all.Switch(factory.Complete(ready, facts, compiled));
+            all.Switch(next);
         }
         catch (Exception error)
         {
