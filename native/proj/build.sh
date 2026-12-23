@@ -86,6 +86,10 @@ cmake --build build --target proj --parallel "$(getconf _NPROCESSORS_ONLN)"
 if [[ "${rid}" == osx-* ]]; then
   cp -L build/lib/libmapvolt_proj.dylib "${out}/"
   install_name_tool -id @rpath/libmapvolt_proj.dylib "${out}/libmapvolt_proj.dylib"
+  # CMake leaves the folder of the build in the library as a place to search for others. It needs none.
+  otool -l "${out}/libmapvolt_proj.dylib" | sed -n '/LC_RPATH/,/path/s/^ *path \(.*\) (offset.*/\1/p' | while read -r path; do
+    install_name_tool -delete_rpath "${path}" "${out}/libmapvolt_proj.dylib"
+  done
   # Signed ad hoc, because Apple silicon loads nothing unsigned.
   codesign --force --sign - --identifier libmapvolt_proj "${out}/libmapvolt_proj.dylib"
 else
