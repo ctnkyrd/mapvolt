@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using Mapvolt.Config;
 using Mapvolt.Core;
 using Mapvolt.Engine;
@@ -54,7 +55,7 @@ internal sealed class ConfigurationFactory(
             [],
             FrozenDictionary<string, CompiledLayer>.Empty
         );
-        return Complete(ready, choice.Label, choice.Revision, empty, compiles: false);
+        return Complete(ready, choice.Label, choice.Revision, new Compiled(empty, [], []), compiles: false);
     }
 
     /// <summary>
@@ -104,24 +105,24 @@ internal sealed class ConfigurationFactory(
 
     /// <summary>
     /// The second step. It opens nothing. The result owns the connections from here on; if this throws, the caller still
-    /// does. A snapshot that was compiled elsewhere needs <see cref="SnapshotLoader.Adopt"/> before the switch.
+    /// does.
     /// </summary>
     /// <param name="label">What lines about the document begin with, such as <c>revision 42</c>.</param>
     /// <param name="revision">The snapshot gets this number too: it was compiled before the number was known.</param>
-    /// <param name="snapshot">Null: there is none yet.</param>
+    /// <param name="compiled">The loop goes on from there. Null: it compiles the first snapshot itself.</param>
     /// <param name="compiles">False: there is nothing to compile, so there is no loop.</param>
     public LiveConfiguration Complete(
         PreparedConfiguration ready,
         string label,
         long revision,
-        Snapshot? snapshot,
+        Compiled? compiled,
         bool compiles = true
     )
     {
         var (document, state, sources) = (ready.Document, ready.State, ready.Sources);
-        if (snapshot is not null)
+        if (compiled is not null)
         {
-            state.Activate(snapshot with { Revision = revision });
+            state.Activate(compiled.Snapshot with { Revision = revision });
         }
         var loop = compiles
             ? new SnapshotLoader(
@@ -141,6 +142,10 @@ internal sealed class ConfigurationFactory(
                 revision
             )
             : null;
+        if (compiled is not null)
+        {
+            loop?.Adopt(compiled.NotChecked, compiled.Warnings);
+        }
         // Maps and pages share the connections.
         return new LiveConfiguration(
             document,
@@ -153,6 +158,18 @@ internal sealed class ConfigurationFactory(
         );
     }
 }
+
+/// <summary>
+/// What a compile gave, as a whole: a snapshot alone would leave layers that nobody asks again, and warnings that nobody
+/// writes.
+/// </summary>
+/// <param name="NotChecked">The layers that got no answer. The loop asks them again.</param>
+/// <param name="Warnings">For the lines of the load.</param>
+internal sealed record Compiled(
+    Snapshot Snapshot,
+    ImmutableArray<string> NotChecked,
+    ImmutableArray<ConfigurationError> Warnings
+);
 
 /// <summary>A document with its connections, before it has a number. Who does not complete it disposes it.</summary>
 internal sealed class PreparedConfiguration(

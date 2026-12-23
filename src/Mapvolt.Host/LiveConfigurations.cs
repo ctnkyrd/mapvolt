@@ -111,8 +111,8 @@ internal sealed partial class LiveConfigurations : ISnapshotProvider, IHostedSer
         configuration.State.Current?.Revision == snapshot.Revision;
 
     /// <summary>
-    /// Ends when no replaced configuration is open. Call it before the sources of the next one are built, so that there
-    /// are never the connections of three.
+    /// Ends when no replaced configuration is open. Call it before the next one is compiled, so that there are never
+    /// the connections of three: nothing before the compile opens one.
     /// </summary>
     public Task UntilSettledAsync(CancellationToken ct) => Volatile.Read(ref _closing).WaitAsync(ct);
 
