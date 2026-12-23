@@ -65,6 +65,12 @@ public sealed class RevisionStore(string directory, TimeProvider? time = null)
         }
     }
 
+    /// <summary>
+    /// Whether <c>active</c> is a folder, or a link to one. <see cref="ReadActive"/> calls that damage too, but nothing can
+    /// replace it: the operator has to remove it. False also if this process may not look.
+    /// </summary>
+    public bool ActiveIsFolder() => Directory.Exists(Path(RevisionFiles.Active));
+
     /// <summary>Reads one revision and checks size, format, number and hash. A missing permission is thrown.</summary>
     public RevisionResult Read(long number)
     {
