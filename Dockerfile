@@ -61,7 +61,8 @@ RUN set -eu; \
     find /app/runtimes -mindepth 1 -maxdepth 1 ! -name "$rid" -exec rm -rf {} +; \
     find /app -name '*.pdb' -delete; \
     find /app/licenses -mindepth 1 -maxdepth 1 -name 'SkiaSharp.NativeAssets.*' ! -name 'SkiaSharp.NativeAssets.Linux.*' \
-      -exec rm -rf {} +
+      -exec rm -rf {} +; \
+    mkdir /data
 
 # ---- the image ----
 FROM ${RUNTIME_IMAGE} AS final
@@ -74,6 +75,8 @@ LABEL org.opencontainers.image.title="Mapvolt" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=app /app/ /app/
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /app/
+# The data directory of the revisions. A new volume that is mounted here gets the owner and the rights of this folder.
+COPY --from=app --chown=$APP_UID:$APP_UID --chmod=700 /data/ /var/lib/mapvolt/
 # WORKDIR comes after the COPY on purpose. It creates /app for the user of the base image if the folder is not there, and
 # the program could then replace its own files. Now /app belongs to root and the process of the image cannot write to it.
 WORKDIR /app

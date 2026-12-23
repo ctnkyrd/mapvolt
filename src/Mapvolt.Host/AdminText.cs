@@ -31,7 +31,7 @@ internal static class AdminText
         if (number == 0)
         {
             return restart // with it, "none is active" would be false, and an apply would be refused
-                ?? $"No revision is active yet, so the server has no layers. Apply a document: {program.Of("apply mapvolt.yaml")}\n";
+                ?? $"No revision is active yet, so the server has no layers. Apply a document: {ApplyNew(program)}\n";
         }
         var stored = Maybe(root, "stored") is { } at ? $" (stored {Time(at, "yyyy-MM-dd HH:mm:ss")} UTC)" : "";
         var of = Maybe(root, "content_of") is { } from ? $", with the content of revision {from.GetInt64()}" : "";
@@ -140,8 +140,7 @@ internal static class AdminText
         var revisions = root.GetProperty("revisions");
         if (revisions.GetArrayLength() == 0)
         {
-            return text.Append($"No revision is stored yet. Apply a document: {program.Of("apply mapvolt.yaml")}\n")
-                .ToString();
+            return text.Append($"No revision is stored yet. Apply a document: {ApplyNew(program)}\n").ToString();
         }
         Row("Revision", "Stored (UTC)", "State", "Note");
         foreach (var entry in revisions.EnumerateArray())
@@ -159,6 +158,10 @@ internal static class AdminText
         void Row(string number, string stored, string state, string note) =>
             text.Append($"{number, -8}  {stored, -19}  {state, -12}  {note}".TrimEnd()).Append('\n');
     }
+
+    /// <summary>A program in a container cannot read a file of the host, so there the document goes in as input.</summary>
+    private static string ApplyNew(ProgramName program) =>
+        ProgramName.IsInContainer ? $"{program.Of("apply -")} < mapvolt.yaml" : program.Of("apply mapvolt.yaml");
 
     /// <summary>Why <c>show</c> got no document. Without a number the fault is in the file <c>active</c>.</summary>
     public static string NotShown(JsonElement root, ProgramName program) =>

@@ -169,25 +169,48 @@ internal static class StartPage
             return;
         }
 
+        const string Nothing = "<p>This server has no configuration document, so it publishes nothing. ";
+        const string Export = "export CITY_DB=\"Host=...;Port=5432;Database=...;Username=...;Password=...\"";
+        const string ReadIt = "</pre><p>Read the file: without <code>clients</code> every layer in it is public. ";
+        const string Init = "init --source env:CITY_DB";
+        html.Append(Nothing);
+        if (ProgramName.IsInContainer)
+        {
+            html.Append(
+                "Start the container again with the connection of a database user that can only read what may be public, and with a volume for the data directory. Then let mapvolt write a draft:</p><pre>"
+            );
+            Lines(
+                html,
+                Export,
+                "docker rm -f <container>",
+                "docker run -d --name mapvolt --memory 1g --stop-timeout 15 -p 127.0.0.1:8080:8080 -e CITY_DB -v mapvolt-data:/var/lib/mapvolt <image>",
+                $"{ProgramName.OnPage(Init)} > mapvolt.yaml"
+            );
+            html.Append(ReadIt).Append("Then make it the active revision:</p><pre>");
+            Lines(html, $"{ProgramName.OnPage("apply -", readsInput: true)} < mapvolt.yaml");
+            html.Append(
+                "</pre><p>In <code>CITY_DB</code>, <code>localhost</code> is the container itself: use the address of the database.</p>"
+            );
+            return;
+        }
+
         html.Append(
-            "<p>This server has no configuration document, so it publishes nothing. Let mapvolt write a draft from your database, with a database user that can only read what may be public:</p><pre>"
+            "Let mapvolt write a draft from your database, with a database user that can only read what may be public:</p><pre>"
         );
+        Lines(html, Export, ProgramName.OnPage($"{Init} --output mapvolt.yaml"));
+        html.Append(ReadIt)
+            .Append(
+                "This server reads <code>env:CITY_DB</code> from its own environment. If it was started without <code>CITY_DB</code>, stop it and start it again in the terminal where you set it. Then make the file the active revision, from another terminal:</p><pre>"
+            );
+        Lines(html, ProgramName.OnPage("apply mapvolt.yaml"));
         html.Append(
-            Encode(
-                """
-                export CITY_DB="Host=...;Port=5432;Database=...;Username=...;Password=..."
-                mapvolt init --source env:CITY_DB --output mapvolt.yaml
-                """
-            )
-        );
-        html.Append(
-            "</pre><p>Read the file: without <code>clients</code> every layer in it is public. Then stop this server and start it with the file:</p>"
-        );
-        html.Append("<pre>mapvolt serve --config mapvolt.yaml</pre>");
-        html.Append(
-            "<p>In a container, leave out <code>--output</code> and send the output to a file on the host. Then mount that file and pass <code>--config</code> with its path.</p>"
+            "</pre><p>If the server was started with <code>--data-dir</code> or <code>MAPVOLT_DATA_DIR</code>, give <code>apply</code> the same folder with <code>--data-dir</code>.</p>"
         );
     }
+
+    /// <summary>Lines of a block, ready to copy.</summary>
+    private static void Lines(StringBuilder html, params string[] lines) =>
+        html.Append(Encode(string.Join('\n', lines)));
 
     private static string Encode(string text) => WebUtility.HtmlEncode(text);
 }
