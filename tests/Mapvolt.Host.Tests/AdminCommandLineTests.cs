@@ -117,7 +117,7 @@ public sealed class AdminCommandLineTests : IDisposable
         var container = new Dictionary<string, string> { ["DOTNET_RUNNING_IN_CONTAINER"] = "true" };
         var none = new Dictionary<string, string> { ["DOTNET_RUNNING_IN_CONTAINER"] = "" };
 
-        var option = $"history --data-dir \"{data}\"";
+        var option = $"history --data-dir '{data}'";
         await SaysAsync($"mapvolt {option}", "mapvolt", container, "show", "9", "--data-dir", data);
         await SaysAsync($"dotnet {dll} history", "dotnet", none, dll, "show", "9");
         await SaysAsync(

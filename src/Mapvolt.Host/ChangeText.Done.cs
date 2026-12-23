@@ -7,9 +7,6 @@ namespace Mapvolt.Host;
 /// <summary>The texts of <c>apply</c> and <c>rollback</c>.</summary>
 internal static partial class ChangeText
 {
-    // As many as the server names, so with this number there may be more.
-    private const int MostHeldPasswords = 100;
-
     /// <param name="file">The document of <c>apply</c> as the command line named it. Null: standard input.</param>
     /// <param name="asked">The number on the command line: <c>--base</c> of apply, the revision of rollback.</param>
     /// <returns>As <see cref="Plan"/>. Null: an outcome that a change does not have.</returns>
@@ -114,9 +111,9 @@ internal static partial class ChangeText
                 $"Line {held.GetProperty("line").GetInt32()} of revision {content} holds the password of source {AdminText.Text(held, "source")}. Change that password in the database: stored revisions are never deleted.\n"
             );
         }
-        if (lines.GetArrayLength() == MostHeldPasswords)
+        if (lines.GetArrayLength() == HeldPassword.Most)
         {
-            text.Append($"Only the first {MostHeldPasswords} lines are named.\n");
+            text.Append($"Only the first {HeldPassword.Most} lines are named.\n");
         }
     }
 

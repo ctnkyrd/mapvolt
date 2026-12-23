@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -246,8 +247,9 @@ public sealed class ApplyServerTests : IClassFixture<SwitchDatabase>, IAsyncLife
     }
 
     /// <summary>
-    /// At moments spread over the length of a whole apply, which is measured first. Whatever the client reads is what the next start serves, and that start finds
-    /// the lock free.
+    /// At moments spread over the length of a whole apply, which is measured first. Whatever the client reads is what the
+    /// next start serves, and that start finds the lock free. A request that the server has not read when it stops may end
+    /// without an answer. Then nothing is stored.
     /// </summary>
     [Fact]
     public async Task A_stop_at_any_moment_of_an_apply_leaves_what_the_client_was_told()
@@ -269,18 +271,30 @@ public sealed class ApplyServerTests : IClassFixture<SwitchDatabase>, IAsyncLife
             using var socket = _rig.Socket();
             // The two documents in turn, by what is served, so that none is the active one.
             var next = _rig.Folder.Read(served).Text == texts[0] ? texts[1] : texts[0];
+            var before = _rig.Files();
             var work = SendAsync(socket, $"/v1/apply?base={served}", next);
             await Task.Delay(length * n / Stops, Ct);
 
             await _rig.App.StopAsync(Ct).WaitAsync(Limit, Ct);
 
-            var answer = await work.WaitAsync(Limit, Ct);
-            var isActive = Outcome(answer) == "active";
-            Assert.True(isActive || Outcome(answer) == "stopping", $"Round {n}: {answer}");
-            told.Add(Outcome(answer));
+            JsonElement? answer = null;
+            try
+            {
+                answer = await work.WaitAsync(Limit, Ct);
+            }
+            catch (Exception ended) when (ended is HttpRequestException or SocketException)
+            {
+                // On macOS the client itself can fail with a SocketException, if the server goes away while it connects.
+                Assert.Equal(before, _rig.Files());
+            }
+            var outcome = answer is { } read ? Outcome(read) : "closed";
+            Assert.True(outcome is "active" or "stopping" or "closed", $"Round {n}: {answer}");
+            told.Add(outcome);
             Assert.Equal(0, _rig.App.Services.GetRequiredService<Outcome>().ExitCode);
-            Assert.Equal(isActive ? answer.GetProperty("revision").GetInt64() : served, await _rig.StartAgainAsync());
+            var expected = outcome == "active" ? answer!.Value.GetProperty("revision").GetInt64() : served;
+            Assert.Equal(expected, await _rig.StartAgainAsync());
         }
+        Assert.Contains(told, outcome => outcome != "closed");
         TestContext.Current.TestOutputHelper?.WriteLine(string.Join(' ', told));
     }
 }

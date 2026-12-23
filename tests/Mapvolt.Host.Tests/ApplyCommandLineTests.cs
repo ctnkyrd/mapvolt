@@ -27,10 +27,14 @@ public sealed class ApplyCommandLineTests : IDisposable
         "rollback needs the number of a revision, for example mapvolt rollback 41. List them with mapvolt history.";
     private const string NoDocument =
         "apply needs a document, for example mapvolt apply mapvolt.yaml. Write - to read standard input.";
-    private const string Base = "--base takes the number of a revision, as plan prints it.";
+    private const string Base = "--base takes the number of a revision, as mapvolt plan prints it.";
     private const string Damaged =
         "--base takes a number. If the file 'active' is damaged or missing, run mapvolt history, then mapvolt rollback N.";
     private const string OfApply = "--base is an option of apply only.";
+    private const string BaseTwice =
+        "--base is given more than once. apply compares with one revision: remove all but one.";
+    private const string NoFolder =
+        "--data-dir needs a value, for example --data-dir /var/lib/mapvolt. Add the value after --data-dir.";
     private const string NoWait = "--no-wait is not built yet. Leave it out: apply waits until the revision is active.";
     private const string Twice =
         "--data-dir is given more than once. A command takes one data directory: remove all but one.";
@@ -54,10 +58,18 @@ public sealed class ApplyCommandLineTests : IDisposable
     [InlineData("rollback|\u0661", Number)]
     [InlineData("rollback|99999999999999999999", Number)]
     [InlineData("rollback|--data-dir|hunter2", Number)]
+    [InlineData("rollback|-1", Number)]
     [InlineData("apply|a.yaml|--base|hunter2", Base)]
     [InlineData("apply|--base=0|a.yaml", Base)]
     [InlineData("apply|a.yaml|--base=99999999999999999999", Base)]
+    [InlineData("apply|a.yaml|--base", Base)]
+    [InlineData("apply|a.yaml|--base=", Base)]
+    [InlineData("apply|a.yaml|--base|--data-dir|hunter2", Base)]
     [InlineData("apply|a.yaml|--base|damaged", Damaged)]
+    [InlineData("apply|a.yaml|--base|41|--base|hunter2", BaseTwice)]
+    [InlineData("apply|--base=41|--base=41|a.yaml", BaseTwice)]
+    [InlineData("serve|--base|hunter2", OfApply)]
+    [InlineData("serve|--base=hunter2", OfApply)]
     [InlineData("rollback|40|--base|hunter2", OfApply)]
     [InlineData("status|--base|hunter2", OfApply)]
     [InlineData("history|--base=hunter2", OfApply)]
@@ -70,6 +82,9 @@ public sealed class ApplyCommandLineTests : IDisposable
     [InlineData("apply|-|-", Apply)]
     [InlineData("apply|--hunter2|a.yaml", Apply)]
     [InlineData("apply|a.yaml|-hunter2", Apply)]
+    [InlineData("apply|a.yaml|--data-dir", NoFolder)]
+    [InlineData("rollback|40|--data-dir=", NoFolder)]
+    [InlineData("rollback|40|--no-wait", Rollback)]
     [InlineData("rollback|40|hunter2", Rollback)]
     [InlineData("rollback|40|41", Rollback)]
     [InlineData("rollback|--hunter2|40", Rollback)]
@@ -84,25 +99,6 @@ public sealed class ApplyCommandLineTests : IDisposable
     [InlineData("--listen=hunter2|rollback|40", Listen + Rollback)]
     public async Task Wrong_use_is_64_and_repeats_no_value(string args, string text) =>
         Assert.Equal((64, "", $"mapvolt: {text}\n"), await OfAsync(args.Split('|')));
-
-    /// <summary>No sentence is decided for these. What is certain: it is wrong use, and a value is not repeated.</summary>
-    [Theory]
-    [InlineData("apply|a.yaml|--base")]
-    [InlineData("apply|a.yaml|--base=")]
-    [InlineData("apply|a.yaml|--base|--data-dir|hunter2")]
-    [InlineData("apply|a.yaml|--base|41|--base|hunter2")]
-    [InlineData("rollback|-1")]
-    [InlineData("rollback|40|--no-wait")]
-    [InlineData("apply|a.yaml|--data-dir")]
-    [InlineData("rollback|40|--data-dir=")]
-    public async Task A_value_that_is_forgotten_or_given_twice_is_64(string args)
-    {
-        var (code, output, error) = await OfAsync(args.Split('|'));
-
-        Assert.Equal((64, ""), (code, output));
-        Assert.StartsWith("mapvolt: ", error, StringComparison.Ordinal);
-        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
-    }
 
     [Fact]
     public async Task The_help_has_both_commands()
@@ -262,15 +258,19 @@ public sealed class ApplyCommandLineTests : IDisposable
         var after = await StatusAsync(Ready.Replace("\"needs_restart\": null", needs, StringComparison.Ordinal));
 
         Assert.StartsWith("Revision 41 is active", before, StringComparison.Ordinal);
-        Assert.StartsWith(text, after, StringComparison.Ordinal);
-        Assert.EndsWith(before, after, StringComparison.Ordinal);
-        Assert.Equal(text.Length + before.Length, after.Replace("\n\n" + before, "\n" + before).Length);
+        Assert.Equal(text + before, after);
         Assert.StartsWith("The file 'active' is damaged", await StatusAsync(Unreadable), StringComparison.Ordinal);
         // The advice of that state is old by now, so it is left out.
         Assert.Equal(
             text,
             await StatusAsync(Unreadable.Replace("\"needs_restart\": null", needs, StringComparison.Ordinal))
         );
+        // Nothing is served yet: "no revision is active" would contradict it.
+        var none = Ready
+            .Replace("\"needs_restart\": null", needs, StringComparison.Ordinal)
+            .Replace("\"revision\": 41", "\"revision\": 0", StringComparison.Ordinal);
+        Assert.Contains("\"revision\": 0", none, StringComparison.Ordinal);
+        Assert.Equal(text, await StatusAsync(none));
 
         async Task<string> StatusAsync(string answer)
         {

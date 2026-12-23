@@ -111,9 +111,11 @@ public sealed partial class ApplyCommandDatabaseTests : IClassFixture<SwitchData
     /// with the signal as a terminal gives it.
     /// </summary>
     [Theory]
-    [InlineData("apply")]
-    [InlineData("rollback")]
-    public async Task Ctrl_C_says_that_the_change_may_be_active_and_frees_the_server(string command)
+    [InlineData("apply", "INT")]
+    [InlineData("apply", "TERM")]
+    [InlineData("rollback", "INT")]
+    [InlineData("rollback", "TERM")]
+    public async Task A_signal_says_that_the_change_may_be_active_and_frees_the_server(string command, string signal)
     {
         var (host, file) = await ServeAsync();
         await using var _ = host;
@@ -124,7 +126,7 @@ public sealed partial class ApplyCommandDatabaseTests : IClassFixture<SwitchData
         var end = AdminRig.EndAsync(work);
         await LoopRig.UntilAsync(() => _proxy.Accepted > 0, "a table is asked");
 
-        await _rig.RunAsync("/bin/kill", ["-INT", $"{work.Id}"]);
+        await _rig.RunAsync("/bin/kill", [$"-{signal}", $"{work.Id}"]);
 
         var ran = await end.WaitAsync(_soon, Ct);
         Assert.NotEqual(0, ran.Code);
@@ -239,7 +241,7 @@ public sealed partial class ApplyCommandDatabaseTests : IClassFixture<SwitchData
         await using var database = await SwitchDatabase.OpenAsync();
         await SwitchDatabase.RunAsync(database, $"CREATE VIEW {View} AS SELECT id, geom FROM switch_tests_a.places");
         var text = Document('a', Connection("a", $"{TestDatabase.ConnectionString()};SSL Password={Secret}"));
-        _rig.Folder.WriteRevision(1, null, $"# {Secret}\n{text}");
+        _rig.Folder.WriteRevision(1, null, string.Concat(Enumerable.Repeat($"# {Secret}\n", 150)) + text);
         _rig.Folder.WriteRevision(2, 1, text.Replace("switch_tests_a.places", View, StringComparison.Ordinal));
         _rig.Folder.WriteRevision(3, 2, text.Replace("Schema a", "Schema b", StringComparison.Ordinal));
         _rig.Folder.Write("active", "3\n");
@@ -250,11 +252,12 @@ public sealed partial class ApplyCommandDatabaseTests : IClassFixture<SwitchData
         var gone = await _rig.FailsAsync("rollback", "2");
 
         Assert.EndsWith(
-            "\nLine 1 of revision 1 holds the password of source city_a. Change that password in the database: stored revisions "
-                + "are never deleted.\n",
+            "\nLine 100 of revision 1 holds the password of source city_a. Change that password in the database: stored revisions "
+                + "are never deleted.\nOnly the first 100 lines are named.\n",
             held,
             StringComparison.Ordinal
         );
+        Assert.Equal(100, held.Split(" holds the password of source ").Length - 1); // a limit, as errors have
         Assert.DoesNotContain(Secret, held, StringComparison.Ordinal);
         Assert.StartsWith("mapvolt: Not rolled back: revision 2 no longer fits your database:\n", gone);
         Assert.Contains("places", gone, StringComparison.Ordinal);
