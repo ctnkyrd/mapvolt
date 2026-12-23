@@ -22,12 +22,20 @@ internal sealed partial class HostProcess : IAsyncDisposable
     private readonly TaskCompletionSource<int> _port = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <param name="args">What follows <c>serve</c>, besides the address.</param>
-    private HostProcess(string[] args, IReadOnlyDictionary<string, string>? environment, string folder)
+    /// <param name="shell">What a shell does before it becomes the program, for example <c>umask 0</c>.</param>
+    private HostProcess(
+        string[] args,
+        IReadOnlyDictionary<string, string>? environment,
+        string folder,
+        string? shell = null
+    )
     {
         _folder = folder;
+        var program = Path.Combine(AppContext.BaseDirectory, "mapvolt");
+        string[] all = ["serve", .. args, "--listen", "127.0.0.1:0"];
         var start = new ProcessStartInfo(
-            Path.Combine(AppContext.BaseDirectory, "mapvolt"),
-            ["serve", .. args, "--listen", "127.0.0.1:0"]
+            shell is null ? program : "/bin/sh",
+            shell is null ? all : ["-c", shell + "; exec \"$0\" \"$@\"", program, .. all]
         )
         {
             WorkingDirectory = folder,
@@ -91,8 +99,9 @@ internal sealed partial class HostProcess : IAsyncDisposable
     public static Task<HostProcess> StartWithAsync(
         string[] args,
         IReadOnlyDictionary<string, string>? environment = null,
-        bool untilReady = true
-    ) => StartAsync(new HostProcess(args, environment, NewFolder()), untilReady);
+        bool untilReady = true,
+        string? shell = null
+    ) => StartAsync(new HostProcess(args, environment, NewFolder(), shell), untilReady);
 
     /// <summary>
     /// A start that must be refused. The program has to end by itself with exit code 1 before it opens a port. Returns

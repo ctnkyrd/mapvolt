@@ -113,7 +113,7 @@ internal sealed class AccessHost : IAsyncDisposable
             tripping ? trip = new TrippingClock(rig.Clock) : rig.Clock,
             rig.Logs
         ));
-        var data = Path.Combine(Path.GetTempPath(), $"mapvolt-access-{Guid.NewGuid():N}"); // the server makes it
+        var data = Path.Combine(Path.GetTempPath(), $"mapvolt-access-{Guid.NewGuid().ToString("N")[..12]}"); // the server makes it
         var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0", "--data-dir", data]);
         var logs = new Logs();
         app.Services.GetRequiredService<ILoggerFactory>().AddProvider(new LogsProvider(logs));
