@@ -29,6 +29,10 @@ public sealed class PlanCommandTests : IDisposable
     private const string Twice =
         "--data-dir is given more than once. A command takes one data directory: remove all but one.";
     private const string Base = "--base is an option of apply only.";
+    private const string OneDocument = "plan takes one document and --data-dir only.";
+    private const string Config =
+        $"--config is an option of serve. {OneDocument} A server started with --config takes no commands.";
+    private const string Listen = $"--listen is an option of serve and health. {OneDocument}";
 
     [Theory]
     [InlineData("plan", NoDocument)]
@@ -39,30 +43,28 @@ public sealed class PlanCommandTests : IDisposable
     [InlineData("plan|--base=hunter2|-", Base)]
     [InlineData("plan|-|--data-dir|hunter2|--data-dir|hunter2", Twice)]
     [InlineData("--data-dir|hunter2|plan|-|--data-dir=hunter2", Twice)]
+    [InlineData("plan|a.yaml|hunter2", OneDocument)]
+    [InlineData("plan|-|-", OneDocument)]
+    [InlineData("plan|a.yaml|hunter2|c", OneDocument)]
+    [InlineData("plan|--hunter2|a.yaml", OneDocument)]
+    [InlineData("plan|a.yaml|--hunter2=1", OneDocument)]
+    [InlineData("plan|-hunter2", OneDocument)]
+    [InlineData("plan|a.yaml|--config|hunter2", Config)]
+    [InlineData("--config=hunter2|plan|a.yaml", Config)]
+    [InlineData("plan|--listen|hunter2|a.yaml", Listen)]
+    [InlineData("--listen|hunter2|plan|a.yaml", Listen)]
     public async Task Wrong_use_is_64_and_repeats_no_value(string args, string text) =>
         Assert.Equal((64, "", $"mapvolt: {text}\n"), await OfAsync(args.Split('|')));
 
-    /// <summary>The texts have no words of their own for these, so only what is sure is asked: it names what is wrong.</summary>
     [Theory]
-    [InlineData("plan|a.yaml|hunter2", "plan ")]
-    [InlineData("plan|-|-", "plan ")]
-    [InlineData("plan|a.yaml|hunter2|c", "plan ")]
-    [InlineData("plan|--hunter2|a.yaml", "")]
-    [InlineData("plan|-hunter2", "")]
-    [InlineData("plan|a.yaml|--no-wait", "")]
-    [InlineData("plan|a.yaml|--config|hunter2", "--config is an option of serve. ")]
-    [InlineData("--config=hunter2|plan|a.yaml", "--config is an option of serve. ")]
-    [InlineData("plan|--listen|hunter2|a.yaml", "--listen is an option of serve and health. ")]
-    [InlineData("--listen|hunter2|plan|a.yaml", "--listen is an option of serve and health. ")]
-    [InlineData("plan|a.yaml|--data-dir", "--data-dir needs a value")]
-    [InlineData("plan|a.yaml|--data-dir=", "--data-dir needs a value")]
-    public async Task Other_wrong_use_is_64_and_repeats_no_value(string args, string start)
+    [InlineData("plan|a.yaml|--data-dir")]
+    [InlineData("plan|a.yaml|--data-dir=")]
+    public async Task A_folder_that_is_forgotten_is_64(string args)
     {
         var (code, output, error) = await OfAsync(args.Split('|'));
 
         Assert.Equal((64, ""), (code, output));
-        Assert.StartsWith("mapvolt: " + start, error, StringComparison.Ordinal);
-        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
+        Assert.StartsWith("mapvolt: --data-dir needs a value", error, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -136,6 +138,11 @@ public sealed class PlanCommandTests : IDisposable
         _rig.Folder.Write("mapvolt.yaml", Titled);
 
         Assert.Equal(AdminRig.NoServer(_rig.Data), await _rig.FailsAsync("plan", _rig.Folder.File("mapvolt.yaml")));
+        // To see this one, no server is needed.
+        Assert.Equal(
+            "mapvolt: Not compared: /nowhere/mapvolt.yaml cannot be read: it does not exist.\n",
+            await _rig.FailsAsync("plan", "/nowhere/mapvolt.yaml")
+        );
     }
 
     /// <summary>
@@ -158,7 +165,11 @@ public sealed class PlanCommandTests : IDisposable
 
         var error = await _rig.FailsAsync("plan", _rig.Folder.File("mapvolt.yaml"));
 
-        Assert.StartsWith("mapvolt: Not compared: Source ", error, StringComparison.Ordinal);
+        Assert.StartsWith(
+            "mapvolt: Not compared: source city cannot be checked. Source ",
+            error,
+            StringComparison.Ordinal
+        );
         Assert.Contains(", layer wells: the database does not answer", error, StringComparison.Ordinal);
         Assert.EndsWith(" Nothing was changed.\n", error, StringComparison.Ordinal);
     }
@@ -295,6 +306,39 @@ public sealed class PlanCommandDatabaseTests : IClassFixture<SwitchDatabase>, ID
             ran.Text,
             StringComparison.Ordinal
         );
+    }
+
+    /// <summary>The operator did nothing to the document, and still clients would lose a column with the next start.</summary>
+    [Fact]
+    public async Task The_same_document_tells_what_a_changed_table_takes_away()
+    {
+        const string View = "CREATE VIEW switch_tests_a.owned AS SELECT id, geom";
+        await using var database = await SwitchDatabase.OpenAsync();
+        await SwitchDatabase.RunAsync(database, $"{View}, 'x'::text AS owner FROM switch_tests_a.places");
+        var text = $$"""
+            version: 1
+            sources: { city: { type: postgis, connection: "file:{{Connection(
+                "a",
+                TestDatabase.ConnectionString()
+            )}}" } }
+            layers: { owned: { source: city, table: switch_tests_a.owned, key: [id] } }
+            """;
+        _rig.Folder.WriteRevision(1, null, text);
+        _rig.Folder.Write("active", "1\n");
+        _rig.Folder.Write("mapvolt.yaml", text);
+        await using var host = await _rig.ServeAsync();
+        const string Same = "No change. The documents say the same; only comments or layout may differ.\n";
+        const string Lost =
+            "\nThe document is the same, but the tables have changed.\nClients lose:\n  column owner of owned (WFS)\n\n";
+
+        var before = await _rig.AnswerAsync("plan", _rig.Folder.File("mapvolt.yaml"));
+        await SwitchDatabase.RunAsync(database, $"DROP VIEW switch_tests_a.owned; {View} FROM switch_tests_a.places");
+        var after = await _rig.AnswerAsync("plan", _rig.Folder.File("mapvolt.yaml"));
+
+        Assert.StartsWith(Same, before, StringComparison.Ordinal);
+        Assert.DoesNotContain("lients", before, StringComparison.Ordinal);
+        Assert.StartsWith(Same + Lost, after, StringComparison.Ordinal);
+        Assert.Contains(" Nothing to apply.\n", after, StringComparison.Ordinal);
     }
 
     /// <summary>

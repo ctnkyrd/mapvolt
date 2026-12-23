@@ -202,7 +202,7 @@ internal sealed partial class StartChoice : IDisposable
     }
 
     /// <summary>The reason for a stored document that this version cannot read. <paramref name="where"/> has the errors.</summary>
-    internal static string HasErrors(long number, int errors, string where) =>
+    private static string HasErrors(long number, int errors, string where) =>
         $"Revision {number} has {DraftWords.Counted(errors, "error")}, listed {where}.";
 
     [LoggerMessage(LogLevel.Information, "Revisions: {Folder}, active revision {Revision}.")]

@@ -24,7 +24,8 @@ public sealed class UnconnectedStartTests : IClassFixture<WfsDatabase>, IDisposa
     private const string Format =
         " Write it as Host=...;Port=5432;Database=...;Username=...;Password=... A text that starts with postgresql:// is not "
         + "supported.";
-    private const string Restart = " The server reads connections only when it starts, so restart it after the change.";
+    private const string Restart =
+        " After the change, restart the server, unless it is the file of a new source: plan and apply read that one again.";
     private const string Degraded = """{"status":"degraded","sources":["city"],"unavailable_layers":2}""";
 
     private readonly RevisionFolder _folder = new();

@@ -88,7 +88,7 @@ public sealed class InitCommandLineTests
           --version           Shows the version.
 
         Exit codes: 0 done. 1 failed: the message says why.
-                    2 plan: valid with warnings (it does not say whether anything changes); init: a draft with no layers.
+                    2 plan: the change is valid, with warnings; init: a draft with no layers.
                     64 wrong use.
         """;
 
