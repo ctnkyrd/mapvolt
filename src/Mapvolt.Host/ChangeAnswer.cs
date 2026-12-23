@@ -39,6 +39,9 @@ internal sealed record ErrorLine(int Line, int Column, string Message)
     public static ErrorLine Of(ConfigurationError error) => new(error.Line, error.Column, error.Message);
 }
 
+/// <summary>A line of a stored revision that holds the password of a source.</summary>
+internal sealed record HeldPassword(int Line, string Source);
+
 /// <param name="ComparedWith">The revision that the server serves. Null: none.</param>
 /// <param name="Revision">The revision that <c>active</c> names, if it is another one or cannot be read; the new one after a change.</param>
 /// <param name="Reason">Why, where <paramref name="Outcome"/> does not say it and no line of the document is at fault.</param>
@@ -79,4 +82,10 @@ internal sealed record ChangeAnswer(
     /// could serve it, so a restart would take all layers away.
     /// </summary>
     public long? ActiveNow { get; init; }
+
+    /// <summary>
+    /// Only with <see cref="ChangeOutcome.Active"/> after a <c>rollback</c>: the lines of <see cref="ContentOf"/> with a
+    /// password. The names of the sources are never cleaned.
+    /// </summary>
+    public ImmutableArray<HeldPassword> HeldPasswords { get; init; } = [];
 }
