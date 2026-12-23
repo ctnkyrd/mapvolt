@@ -165,7 +165,7 @@ internal static class InitCommand
             Say(
                 error,
                 layers > 0
-                    ? $"Wrote {file}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{file}\""
+                    ? $"Wrote {file}. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config \"{file}\". For a server that runs from a data directory, run mapvolt plan \"{file}\": it prints the command that applies it."
                     : $"Wrote {file}. It has no layers: read the comments in it for what to do."
             );
         }
@@ -173,7 +173,7 @@ internal static class InitCommand
         {
             Say(
                 error,
-                "The draft went to standard output. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config with the file that holds it."
+                "The draft went to standard output. Without clients every layer in it is public, so read it first. Then run mapvolt serve --config with the file that holds it. For a server that runs from a data directory, run mapvolt plan with that file: it says how to apply it."
             );
         }
 
