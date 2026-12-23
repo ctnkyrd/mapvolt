@@ -90,34 +90,38 @@ public sealed class SecretsOfConnectionsTests
     }
 
     /// <summary>
-    /// The file of a connection changes while the server starts. It may be read more than once, but no text that was read
-    /// may be unknown to the filter: one of them is the text that is used.
+    /// The file of a connection changes while the server starts. The text that is used must be one that the filter knows,
+    /// so it may not come from another read. That these are the texts in use is checked where a second configuration is.
     /// </summary>
     [Fact]
     public async Task Every_text_of_a_connection_that_was_read_is_hidden()
     {
-        using var file = new ChangingFile(read => Text($"user-of-{read}", $"pw-of-{read}"));
+        using var file = new ChangingFile(number => Text($"user-of-{number}", $"pw-of-{number}"));
         var folder = Directory.CreateTempSubdirectory("mapvolt-secrets-").FullName;
         try
         {
             var document = Path.Combine(folder, "mapvolt.yaml");
             await File.WriteAllTextAsync(
                 document,
-                $$"""
-                version: 1
-                sources: { city: { type: postgis, connection: "file:{{file.Path}}" } }
-                layers: { roads: { source: city, table: public.roads } }
-                """,
+                $"version: 1\nsources: {{ {file.Sources(50)} }}\n",
                 TestContext.Current.CancellationToken
             );
-
-            await using var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0", "--config", document]);
-            var secrets = app.Services.GetRequiredService<Secrets>();
-
-            Assert.InRange(file.Reads, 1, 10);
-            for (var read = 1; read <= file.Reads; read++)
+            var seen = new HashSet<string>();
+            for (var end = DateTime.UtcNow.AddSeconds(30); seen.Count < ChangingFile.Enough; )
             {
-                Assert.Equal("*** and ***", secrets.Clean($"user-of-{read} and pw-of-{read}"));
+                Assert.True(DateTime.UtcNow < end, "The file did not change while it was read.");
+                await using var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0", "--config", document]);
+                var secrets = app.Services.GetRequiredService<Secrets>();
+                var used = app.Services.GetRequiredService<LiveConfigurations>().Active.Connections;
+
+                Assert.Equal(50, used.Count);
+                foreach (var text in used.Values)
+                {
+                    var number = text[(text.LastIndexOf('-') + 1)..];
+                    Assert.Equal(Text($"user-of-{number}", $"pw-of-{number}"), text);
+                    Assert.Equal("*** and ***", secrets.Clean($"user-of-{number} and pw-of-{number}"));
+                    seen.Add(number);
+                }
             }
         }
         finally
