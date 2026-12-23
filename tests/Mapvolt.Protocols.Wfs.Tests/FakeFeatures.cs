@@ -122,6 +122,9 @@ internal sealed class TestProjection : IProjection
     /// <summary>Every vertex fails.</summary>
     public bool HasNoPlace { get; set; }
 
+    /// <summary>How much larger bounds become.</summary>
+    public double Factor { get; init; } = 1000;
+
     public Crs Resolve(string id) =>
         id switch
         {
@@ -140,5 +143,5 @@ internal sealed class TestProjection : IProjection
     public int Transform(ICpuSlot slot, Crs from, Crs to, Span<double> xy) => HasNoPlace && xy.Length > 0 ? 0 : -1;
 
     public Box? TransformBounds(ICpuSlot slot, Crs from, Crs to, Box box) =>
-        new Box(box.MinX * 1000, box.MinY * 1000, box.MaxX * 1000, box.MaxY * 1000);
+        new Box(box.MinX * Factor, box.MinY * Factor, box.MaxX * Factor, box.MaxY * Factor);
 }
