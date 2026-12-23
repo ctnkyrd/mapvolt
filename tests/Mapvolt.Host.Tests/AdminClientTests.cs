@@ -208,6 +208,21 @@ public sealed partial class AdminClientTests : IDisposable
         );
     }
 
+    /// <summary>The normal case after an upgrade while the old server still runs: it lacks a field that is needed.</summary>
+    [Theory]
+    [InlineData("status", """{"state":"ready","revision":1}""")]
+    [InlineData("history", """{"revisions":[{}]}""")]
+    public async Task An_answer_of_another_version_that_cannot_be_read_names_both_versions(string command, string body)
+    {
+        await using var server = new FalseServer(_rig, Http(body).Replace(MapvoltHost.Version, "0.0.1"));
+
+        Assert.Equal(
+            $"mapvolt: The running server is version 0.0.1 and this command is version {MapvoltHost.Version}. Restart the "
+                + $"server with version {MapvoltHost.Version}. Run mapvolt status to see what is active.\n",
+            await _rig.FailsAsync(command)
+        );
+    }
+
     /// <summary>A proxy is for the network. Its variables must not lead a command away from the socket.</summary>
     [Fact]
     public async Task The_variables_of_a_proxy_change_nothing()

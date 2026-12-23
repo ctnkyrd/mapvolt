@@ -61,12 +61,12 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
 
     private async Task PrintAsync(string path, TimeSpan time, Func<JsonElement, ProgramName, string> text)
     {
-        var (code, body, _) = await AskAsync(path, time).ConfigureAwait(false);
+        var (code, body, other) = await AskAsync(path, time).ConfigureAwait(false);
         var printed = code switch
         {
-            200 => Read(body, root => text(root, _program)),
+            200 => Read(body, other, root => text(root, _program)),
             409 when line.Command == CommandKind.History => throw new Refusal(
-                $"The revisions cannot be listed: {Read(body, root => AdminText.Text(root, "error"))}."
+                $"The revisions cannot be listed: {Read(body, other, root => AdminText.Text(root, "error"))}."
             ),
             _ => throw Failed(code),
         };
@@ -75,7 +75,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
 
     private async Task ShowAsync(Stream? document)
     {
-        var (code, body, _) = await AskAsync($"/v1/revisions/{line.Revision?.ToString() ?? "active"}", AnswerTime)
+        var (code, body, other) = await AskAsync($"/v1/revisions/{line.Revision?.ToString() ?? "active"}", AnswerTime)
             .ConfigureAwait(false);
         switch (code)
         {
@@ -89,7 +89,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
             case 404:
                 throw new Refusal($"There is no revision {line.Revision}. List them with {_program.Of("history")}.");
             case 409:
-                throw new Refusal(Read(body, root => AdminText.NotShown(root, _program)));
+                throw new Refusal(Read(body, other, root => AdminText.NotShown(root, _program)));
             default:
                 throw Failed(code);
         }
@@ -128,8 +128,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         {
             throw Failed(code);
         }
-        var (exit, text) = Read(body, root => ChangeText.Plan(root, file, _program))
-            ?? throw (other is null ? NotReadable() : OtherVersion(other));
+        var (exit, text) = Read(body, other, root => ChangeText.Plan(root, file, _program)) ?? throw NotReadable(other);
         if (exit == 1)
         {
             throw new Refusal(text);
@@ -230,7 +229,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         }
         catch (HttpRequestException large) when (large.HttpRequestError == HttpRequestError.ConfigurationLimitExceeded)
         {
-            throw NotReadable();
+            throw NotReadable(null);
         }
         // macOS gives the bare socket error for a connection that the server closed at once.
         catch (Exception ended)
@@ -305,7 +304,7 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
             $"The server could not do this because of an error in Mapvolt. Its log says more. Run {_program.Of("status")} before you do anything else."
         );
 
-    private T Read<T>(byte[] body, Func<JsonElement, T> print)
+    private T Read<T>(byte[] body, string? other, Func<JsonElement, T> print)
     {
         try
         {
@@ -315,12 +314,18 @@ internal sealed class AdminClient(CommandLine line, TextWriter output, TextWrite
         catch (Exception wrong)
             when (wrong is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         {
-            throw NotReadable();
+            throw NotReadable(other);
         }
     }
 
-    private Refusal NotReadable() =>
-        new(
-            $"The answer of the server is too large or cannot be read. Nothing was printed. Run {_program.Of("status")} to see what is active."
-        );
+    /// <summary>
+    /// A server of another version is the likely reason for an answer that cannot be read, so then both versions are
+    /// named.
+    /// </summary>
+    private Refusal NotReadable(string? other) =>
+        other is null
+            ? new(
+                $"The answer of the server is too large or cannot be read. Nothing was printed. Run {_program.Of("status")} to see what is active."
+            )
+            : OtherVersion(other);
 }
