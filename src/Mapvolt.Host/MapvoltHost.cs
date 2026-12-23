@@ -1,4 +1,5 @@
 using System.Reflection;
+using Mapvolt.Config;
 using Mapvolt.Core;
 using Mapvolt.Engine;
 using Mapvolt.Projection;
@@ -145,14 +146,21 @@ public static class MapvoltHost
         // the first configuration is compiled. With --config there is no directory and no socket.
         if (choice.DataDirectory is { } data)
         {
+            // One of each for all commands, so that none reads while another one writes.
+            builder.Services.AddSingleton(new RevisionStore(data));
+            builder.Services.AddSingleton<RevisionGate>();
+            builder.Services.AddSingleton<ChangeDesk>();
             builder.Services.AddSingleton(services => new AdminAnswers(
-                data,
+                services.GetRequiredService<RevisionStore>(),
+                services.GetRequiredService<RevisionGate>(),
+                services.GetRequiredService<ChangeDesk>(),
                 choice.Fault,
                 () => services.GetRequiredService<LiveConfigurations>().Active,
                 secrets
             ));
             builder.Services.AddHostedService(services => new AdminServer(
                 choice,
+                services.GetRequiredService<ChangeDesk>(),
                 services.GetRequiredService<AdminAnswers>(),
                 services.GetRequiredService<ILogger<AdminServer>>()
             ));

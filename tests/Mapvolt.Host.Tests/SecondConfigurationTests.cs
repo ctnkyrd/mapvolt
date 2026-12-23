@@ -264,47 +264,65 @@ public sealed class SecondConfigurationTests : IClassFixture<SwitchDatabase>, ID
     }
 
     /// <summary>
-    /// Each read of the file gives another text, as when an operator changes it at the wrong moment. No assertion here
-    /// prints a text: the output of a test is public.
+    /// The file changes between any two reads, as when an operator writes it at the wrong moment. The text that is told
+    /// is the one that the driver uses, and the log hides it. No assertion here prints a text: the output of a test is
+    /// public.
     /// </summary>
+    [Fact]
+    public async Task The_text_of_each_connection_that_can_be_asked_is_the_one_in_use()
+    {
+        using var database = new UserListener();
+        using var file = new ChangingFile(n => $"{database.Connection};Username=user-of-{n};Password=pw-of-{n}");
+        await using var server = await StartAsync(1, Document('a', Connection("a")));
+        var secrets = server.Services.GetRequiredService<Secrets>();
+        var document = RevisionFolder.Document($"version: 1\nsources: {{ {file.Sources(20)} }}\n");
+        var layer = server.All.Active.Document.Layers[0];
+        var seen = new HashSet<string>();
+        for (var end = DateTime.UtcNow.AddSeconds(30); seen.Count < ChangingFile.Enough; )
+        {
+            Assert.True(DateTime.UtcNow < end, "The file did not change while it was read.");
+            await using var ready = server.Factory.Prepare(document);
+            Assert.Equal(20, ready.Connections.Count);
+            foreach (var (source, known) in ready.Connections)
+            {
+                await Assert.ThrowsAsync<MapvoltException>(async () =>
+                    await ready.Sources.Get(source).InspectAsync(layer with { Source = source }, Ct)
+                );
+                var number = database.Last!["user-of-".Length..];
+                Assert.True(
+                    known == $"{database.Connection};Username=user-of-{number};Password=pw-of-{number}",
+                    "Not the text that is used."
+                );
+                Assert.True(secrets.Clean(known) == "***", "The log would show the text.");
+                Assert.True(secrets.Clean($"a pw-of-{number}") == "a ***", "The log would show the password.");
+                seen.Add(number);
+            }
+        }
+    }
+
     [Fact]
     public async Task The_text_of_each_connection_can_be_asked_and_nothing_shows_it()
     {
         const string Password = "pw-of-read-";
-        using var odd = new StallingProxy(TestDatabase.ConnectionString());
-        using var even = new StallingProxy(TestDatabase.ConnectionString());
-        using var file = new ChangingFile(read =>
-            $"{(read % 2 == 1 ? odd : even).ConnectionString};SSL Password={Password}{read}"
-        );
+        using var proxy = new StallingProxy(TestDatabase.ConnectionString());
         var original = $"{TestDatabase.ConnectionString()};SSL Password={Password}first";
         await using var server = await StartAsync(1, Document('a', Connection("a", original)));
         Assert.True(server.All.Active.Connections["city_a"] == original, "Not the text of the first configuration.");
-        var text = Document('b', file.Path)
+        var second = $"{proxy.ConnectionString};SSL Password={Password}second";
+        var text = Document('b', Connection("b", second))
             .Replace("sources: {", "sources: { none: { type: postgis, connection: \"env:NOT_SET_HERE\" },");
 
-        var ready = server.Factory.Prepare(RevisionFolder.Document(text));
-        var known = ready.Connections["city_b"];
-        Assert.True(
-            server.Services.GetRequiredService<Secrets>().Clean(known) == "***",
-            "The log would show the text."
-        );
-        Assert.Equal(["city_b"], ready.Connections.Keys); // the other one has no text
-        await ready.Sources.Get("city_b").InspectAsync(ready.Document.Layers[0], Ct);
-        var used = odd.Accepted > 0 ? odd : even;
-        Assert.True(known.StartsWith(used.ConnectionString, StringComparison.Ordinal), "Not the text that is used.");
-        await ready.DisposeAsync();
-
         var next = await BuildAsync(server.Services, 2, text);
-        Assert.Equal(["city_b"], next.Connections.Keys);
+        Assert.Equal(["city_b"], next.Connections.Keys); // the other one has no text
+        Assert.True(next.Connections["city_b"] == second, "Not the text of the second configuration.");
         server.All.Switch(next);
         await server.LoadedAsync(2);
-        used.Dispose();
-        (used == odd ? even : odd).Dispose();
+        proxy.Dispose();
         using var failed = await server.Client.GetAsync(Map, Ct); // the driver has something to say now
         Assert.Equal(503, (int)failed.StatusCode);
         string[] shown =
         [
-            $"{ready} {next} {ready.Connections} {next.Connections}",
+            $"{next} {next.Connections}",
             await failed.Content.ReadAsStringAsync(Ct),
             .. server.Log.Lines.Select(l => $"{l.Text} {l.Error}"),
         ];
