@@ -26,13 +26,17 @@ internal sealed class Database : IAsyncDisposable
 
     private readonly NpgsqlDataSource _connections;
     private readonly SemaphoreSlim _free;
+    private readonly int _places;
     private readonly TimeSpan _deadline;
+    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _isClosed;
 
     public Database(SourceDefinition definition, Func<string, string?> resolve, PostGisLimits limits)
     {
         Name = definition.Name;
         _deadline = limits.Deadline;
-        _free = new SemaphoreSlim(limits.MaxConnections, limits.MaxConnections);
+        _places = limits.MaxConnections;
+        _free = new SemaphoreSlim(_places, _places);
         var text = resolve(definition.Connection);
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -108,11 +112,11 @@ internal sealed class Database : IAsyncDisposable
 
         try
         {
-            return new ConnectionLease(await _connections.OpenConnectionAsync(ct).ConfigureAwait(false), _free);
+            return new ConnectionLease(await _connections.OpenConnectionAsync(ct).ConfigureAwait(false), this);
         }
         catch
         {
-            _free.Release();
+            GiveBack();
             throw;
         }
     }
@@ -317,7 +321,44 @@ internal sealed class Database : IAsyncDisposable
     /// place back after that, so the places are not disposed: nobody asks for their wait handle, so they hold nothing
     /// that has to be released.
     /// </summary>
-    public ValueTask DisposeAsync() => _connections.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await _connections.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _isClosed = true;
+            EndIfUnused();
+        }
+    }
+
+    /// <summary>
+    /// Ends when the pool is closed and every call of the driver has ended, also one that was cancelled and that nobody
+    /// waits for. The connection that the driver opens to cancel a statement is closed by then. It takes no place itself,
+    /// so a read that comes later is refused at once, as without it.
+    /// </summary>
+    public Task EndedAsync() => _ended.Task;
+
+    /// <summary>For who took a place and does not use its connection any more.</summary>
+    internal void GiveBack()
+    {
+        _free.Release();
+        EndIfUnused();
+    }
+
+    // One side closes and then counts, the other gives its place back and then looks whether it is closed. The barrier
+    // keeps the two steps in this order for other cores, so the last one sees both; without it both could miss the end.
+    // A read that takes a place after that finds the pool closed and opens nothing.
+    private void EndIfUnused()
+    {
+        Interlocked.MemoryBarrier();
+        if (_isClosed && _free.CurrentCount == _places)
+        {
+            _ended.TrySetResult();
+        }
+    }
 
     /// <summary>
     /// The table is not the one that the configuration was checked with. The error names the layer, so that the host
@@ -437,7 +478,7 @@ internal sealed class Database : IAsyncDisposable
 }
 
 /// <summary>An open connection and the right to hold it.</summary>
-internal sealed class ConnectionLease(NpgsqlConnection connection, SemaphoreSlim free) : IAsyncDisposable
+internal sealed class ConnectionLease(NpgsqlConnection connection, Database database) : IAsyncDisposable
 {
     private bool _disposed;
 
@@ -457,7 +498,7 @@ internal sealed class ConnectionLease(NpgsqlConnection connection, SemaphoreSlim
         }
         finally
         {
-            free.Release();
+            database.GiveBack();
         }
     }
 }
