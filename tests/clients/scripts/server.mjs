@@ -35,7 +35,7 @@ export function freePort() {
  * @param {object} [options]
  * @param {string[]} [options.origins] Origins for server.cors. Empty: no CORS key at all.
  * @param {string} [options.document] Document template with the line "cors: __CORS__". Default documents/clients.yaml.
- * @param {boolean} [options.empty] Start without a document: no layers.
+ * @param {boolean} [options.empty] Start without a document, from a new data directory: no layers.
  * @param {Record<string,string>} [options.env] Extra environment variables for the server.
  */
 export async function startServer(options = {}) {
@@ -51,6 +51,8 @@ export async function startServer(options = {}) {
     const file = path.join(workDir, "mapvolt.yaml");
     writeFileSync(file, text);
     args.push("--config", file);
+  } else {
+    args.push("--data-dir", path.join(workDir, "data"));
   }
   args.push("--listen", `127.0.0.1:${port}`);
 
