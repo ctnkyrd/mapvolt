@@ -70,4 +70,13 @@ internal sealed record ChangeAnswer(
     /// server uses. Never cleaned.
     /// </summary>
     public ImmutableArray<string> NewConnections { get; init; } = [];
+
+    /// <summary>Only with <see cref="ChangeOutcome.Active"/>: how many layers cannot be drawn now.</summary>
+    public int LayersOff { get; init; }
+
+    /// <summary>
+    /// Only with <see cref="ChangeOutcome.TwoWriters"/>: the revision that is active now. Null: it is not known, or no start
+    /// could serve it, so a restart would take all layers away.
+    /// </summary>
+    public long? ActiveNow { get; init; }
 }
