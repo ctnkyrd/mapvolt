@@ -96,9 +96,9 @@ public sealed class PlanCommandTests : IDisposable
         var first =
             $"Compared with no revision: none is active yet.\n\n{changes}\n\nValid. Nothing has changed yet.\n{Checked}";
 
-        Assert.Equal($"{first}To activate: mapvolt apply \"{file}\"\n", await _rig.AnswerAsync("plan", file));
+        Assert.Equal($"{first}To activate: mapvolt apply '{file}'\n", await _rig.AnswerAsync("plan", file));
         Assert.Equal(
-            $"{first}To activate: mapvolt apply \"{file}\" --data-dir {_rig.Data}\n",
+            $"{first}To activate: mapvolt apply '{file}' --data-dir {_rig.Data}\n",
             await _rig.AnswerAsync("plan", file, "--data-dir", _rig.Data)
         );
         var ran = await AdminRig.EndAsync(Start("plan", "-"), RevisionBytes(Titled));

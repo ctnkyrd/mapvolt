@@ -39,18 +39,21 @@ public sealed class ApplyCommandTests : IDisposable
     private static string LineOf(string text, string start) =>
         Assert.Single(text.Split('\n'), l => l.StartsWith(start, StringComparison.Ordinal))[start.Length..];
 
-    /// <summary>The way of an operator who copies every line that is printed. The names of the folder and the file have a space.</summary>
-    [Fact]
-    public async Task Every_printed_command_works_as_it_is_printed()
+    /// <summary>The way of an operator who copies every line that is printed. A shell changes some signs in a name.</summary>
+    [Theory]
+    [InlineData("my data", "'my data'", "'my data.yaml'")]
+    [InlineData("a'$HOME", @"'a'\''$HOME'", @"'a'\''$HOME.yaml'")]
+    [InlineData("+,:=@%", "+,:=@%", "+,:=@%.yaml")]
+    public async Task Every_printed_command_works_as_it_is_printed(string name, string shown, string shownFile)
     {
-        _rig.Data = _rig.Folder.File("my data");
+        _rig.Data = _rig.Folder.File(name);
         Directory.CreateDirectory(_rig.Data);
         _rig.Folder.Write("my maps.yaml", One);
-        _rig.Folder.Write("two.yaml", Two);
+        _rig.Folder.Write($"{name}.yaml", Two);
         await using var host = await _rig.ServeAsync(untilReady: false);
-        const string Folder = "--data-dir \"my data\"";
+        var folder = $"--data-dir {shown}";
 
-        var first = await DoneAsync($"mapvolt apply - {Folder} < 'my maps.yaml'");
+        var first = await DoneAsync($"mapvolt apply - {folder} < 'my maps.yaml'");
         Assert.EndsWith(
             "\n\nRevision 1 is active and maps are served from it. It is the first one, so there is no earlier one to go back "
                 + "to.\n",
@@ -58,10 +61,11 @@ public sealed class ApplyCommandTests : IDisposable
             StringComparison.Ordinal
         );
         Assert.DoesNotContain("lients", first, StringComparison.Ordinal);
-        var plan = await DoneAsync($"mapvolt plan two.yaml {Folder}");
+        var plan = await DoneAsync($"mapvolt plan {shownFile} {folder}");
+        Assert.Contains($"mapvolt apply {shownFile} ", plan, StringComparison.Ordinal);
         var second = await DoneAsync(LineOf(plan, "To activate: "));
         Assert.EndsWith(
-            $"\nRevision 2 is active and maps are served from it.\nTo undo: mapvolt rollback 1 {Folder}\n",
+            $"\nRevision 2 is active and maps are served from it.\nTo undo: mapvolt rollback 1 {folder}\n",
             second,
             StringComparison.Ordinal
         );
@@ -75,7 +79,7 @@ public sealed class ApplyCommandTests : IDisposable
         var third = await DoneAsync(LineOf(second, "To undo: "));
         Assert.Contains(
             "\nRevision 3 is active and maps are served from it. It has the content of revision 1 and replaces revision 2.\n"
-                + $"To undo: mapvolt rollback 2 {Folder}\nNot taken back: ",
+                + $"To undo: mapvolt rollback 2 {folder}\nNot taken back: ",
             third,
             StringComparison.Ordinal
         );
@@ -84,17 +88,17 @@ public sealed class ApplyCommandTests : IDisposable
 
         Assert.StartsWith(
             "Revision 3 is active",
-            await DoneAsync($"mapvolt status {Folder}"),
+            await DoneAsync($"mapvolt status {folder}"),
             StringComparison.Ordinal
         );
         Assert.Equal(
             "Nothing to do: revision 3 is active and has the same content as revision 1. No revision was stored.\n",
-            await DoneAsync($"mapvolt rollback 1 {Folder}")
+            await DoneAsync($"mapvolt rollback 1 {folder}")
         );
         Assert.Equal(
             "Nothing to apply: the active revision 3 says the same. Nothing was changed, and a changed comment is not stored "
                 + "either.\n",
-            await DoneAsync($"mapvolt apply mapvolt-3.yaml --base 3 {Folder}")
+            await DoneAsync($"mapvolt apply mapvolt-3.yaml --base 3 {folder}")
         );
         var log = await host.StopAsync();
         Assert.Equal(3, Regex.Count(log, @"Revision \d is active\."));
@@ -132,6 +136,46 @@ public sealed class ApplyCommandTests : IDisposable
         );
         Assert.Equal("code 0\n", cut.Error);
         Assert.StartsWith("Revision 2 is active", await _rig.AnswerAsync("status"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Nothing was sent yet, so there is nothing to say. The start of the document is longer than what a pipe holds: once it
+    /// is written, the command reads and waits for the rest.
+    /// </summary>
+    [Theory]
+    [InlineData("apply", "INT")]
+    [InlineData("apply", "TERM")]
+    [InlineData("plan", "INT")]
+    [InlineData("plan", "TERM")]
+    public async Task A_signal_before_anything_is_sent_ends_the_command_without_a_word(string command, string signal)
+    {
+        await using var server = await FalseServer.StartAsync(_rig, "{}");
+        var program = Path.Combine(AppContext.BaseDirectory, "mapvolt");
+        // A shell that starts a job in the background lets it ignore Ctrl+C, and the command would inherit that.
+        using var work = _rig.Start(
+            "/usr/bin/perl",
+            ["-e", "$SIG{INT} = 'DEFAULT'; exec @ARGV", program, command, "-"]
+        );
+        try
+        {
+            var start = new byte[1024 * 1024];
+            Array.Fill(start, (byte)'#');
+            await work.StandardInput.BaseStream.WriteAsync(start, Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+            await _rig.RunAsync("/bin/kill", [$"-{signal}", $"{work.Id}"]);
+            await work.WaitForExitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            Assert.NotEqual(0, work.ExitCode);
+            Assert.Equal(
+                "",
+                await work.StandardOutput.ReadToEndAsync(Ct) + await work.StandardError.ReadToEndAsync(Ct)
+            );
+            Assert.Empty(server.Requests);
+        }
+        finally
+        {
+            work.Kill();
+        }
     }
 
     /// <summary>Of two with the same base one wins. The other one is told, and what the winner sent is what is active.</summary>
