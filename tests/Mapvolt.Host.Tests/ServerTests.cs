@@ -64,7 +64,7 @@ public sealed class ServerTests
 
         Assert.Equal("text/html", answer.Content.Headers.ContentType?.MediaType);
         Assert.Contains("Mapvolt 0.", page, StringComparison.Ordinal);
-        Assert.Contains("mapvolt serve --config mapvolt.yaml", page, StringComparison.Ordinal);
+        Assert.Contains("mapvolt apply mapvolt.yaml", page, StringComparison.Ordinal);
         Assert.Contains($"127.0.0.1:{host.Client.BaseAddress!.Port}", page, StringComparison.Ordinal);
         Assert.Contains("/wms?SERVICE=WMS&amp;REQUEST=GetCapabilities", page, StringComparison.Ordinal);
         Assert.DoesNotContain("<script", page, StringComparison.OrdinalIgnoreCase);
