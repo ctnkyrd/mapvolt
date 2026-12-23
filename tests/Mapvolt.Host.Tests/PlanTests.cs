@@ -23,6 +23,12 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
 
     /// <summary>For what must not wait for a silent database: the driver holds such a connection for the deadline.</summary>
     private static readonly TimeSpan _soon = TimeSpan.FromSeconds(4);
+
+    /// <summary>
+    /// A part of the first message of the driver. A connection holds its place while the database is silent only from then
+    /// on: a driver that is given up while it still connects lets go at once.
+    /// </summary>
+    private const string LogIn = "application_name";
     private readonly string _direct = TestDatabase.ConnectionString(); // before the folder: without a database it skips
     private readonly RevisionFolder _folder = new();
     private readonly CapturedLog _log = new();
@@ -519,10 +525,10 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
     {
         await StartAsync(Document('a', Connection("a", $"{_direct};SSL Password={Secret}")));
         var text = Document('b', Connection("b", _proxy.ConnectionString), deadline: 60);
-        _proxy.Freeze();
+        _proxy.FreezeWhenClientSends(LogIn);
         using var client = new CancellationTokenSource();
         var left = _desk.PlanAsync(text, client.Token);
-        await LoopRig.UntilAsync(() => _proxy.Accepted > 0, "the first plan asks the database");
+        await _proxy.Frozen.WaitAsync(_limit, Ct);
         await client.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left.WaitAsync(_soon, Ct));
         var asked = _proxy.Accepted;
@@ -556,7 +562,7 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
     {
         await StartAsync(null);
         using var broken = new StallingProxy(_direct);
-        _proxy.Freeze();
+        _proxy.FreezeWhenClientSends(LogIn);
         broken.Freeze();
         var refused = _desk.PlanAsync(
             $$"""
@@ -571,7 +577,8 @@ public sealed class PlanTests : IClassFixture<SwitchDatabase>, IAsyncLifetime
             """,
             Ct
         );
-        await LoopRig.UntilAsync(() => broken.Accepted > 0 && _proxy.Accepted > 0, "both databases are asked");
+        await _proxy.Frozen.WaitAsync(_limit, Ct);
+        await LoopRig.UntilAsync(() => broken.Accepted > 0, "both databases are asked");
         broken.Dispose();
         var answer = await refused.WaitAsync(_soon, Ct);
         Assert.Equal(ChangeOutcome.Invalid, answer.Outcome);
