@@ -22,8 +22,7 @@ public sealed class UnconnectedStartTests : IClassFixture<WfsDatabase>, IDisposa
           roads: { source: city, table: {{WfsDatabase.Schema}}.places }
         """;
     private const string Format =
-        " Write it as Host=...;Port=5432;Database=...;Username=...;Password=... A text that starts with postgresql:// is not "
-        + "supported.";
+        " Write it as Host=...;Port=5432;Database=...;Username=...;Password=... An address with :// is not supported.";
     private const string Restart =
         " After the change, restart the server, unless it is the file of a new source: plan and apply read that one again.";
     private const string Degraded = """{"status":"degraded","sources":["city"],"unavailable_layers":2}""";
