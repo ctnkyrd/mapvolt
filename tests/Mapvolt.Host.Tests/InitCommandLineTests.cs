@@ -56,6 +56,7 @@ public sealed class InitCommandLineTests
     private const string Help = """
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
+               mapvolt plan <file | -> [--data-dir <folder>]
                mapvolt history | status [--data-dir <folder>]
                mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
@@ -66,6 +67,7 @@ public sealed class InitCommandLineTests
           serve     Starts the server. This is the default command.
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
+          plan      Shows what a document would change and what clients lose. Changes nothing, draws no map.
           history   Lists the stored revisions.
           show      Prints a stored document, without a number the active one. Write it to a new file:
                     the shell empties an existing one before the command runs.
@@ -86,7 +88,8 @@ public sealed class InitCommandLineTests
           --version           Shows the version.
 
         Exit codes: 0 done. 1 failed: the message says why.
-                    2 init wrote a draft with no layers. 64 wrong use.
+                    2 plan: valid with warnings (it does not say whether anything changes); init: a draft with no layers.
+                    64 wrong use.
         """;
 
     private static async Task<(int Code, string Output, string Error)> RunAsync(params string[] args)
