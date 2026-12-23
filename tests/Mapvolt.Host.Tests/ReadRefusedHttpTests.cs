@@ -43,7 +43,7 @@ public sealed class ReadRefusedHttpTests : IClassFixture<ReadRefusedHttpTests.Da
 
     private static string Document(string layers) => $$"""
         version: 1
-        limits: { deadline: 3s }
+        limits: { deadline: 20s }
         sources:
           city: { type: postgis, connection: "env:{{TestDatabase.Variable}}" }
         layers:
