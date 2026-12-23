@@ -29,9 +29,9 @@ internal sealed partial class ChangeDesk
             var stored = writer.Store(ready.Document, expected, author: null, change.ContentOf).Stored;
             if (stored is null)
             {
-                // Somebody else moved 'active' while the tables were asked. If it is as before again, only a new try helps.
-                return ReadPointer(running).Fault
-                    ?? new(ChangeOutcome.NotStored, served, Reason: "the file 'active' changed meanwhile");
+                // Somebody else changed 'active' while the tables were asked. If nothing is wrong with it now, the same
+                // command would work, but not on what this one was compared with.
+                return ReadPointer(running).Fault ?? new(ChangeOutcome.ActiveMoved, served);
             }
             facts = stored;
         }

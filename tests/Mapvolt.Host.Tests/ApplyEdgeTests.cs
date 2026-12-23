@@ -41,6 +41,32 @@ public sealed class ApplyEdgeTests : IClassFixture<SwitchDatabase>, IAsyncLifeti
         Assert.Equal("null", _rig.NeedsRestart());
     }
 
+    /// <summary>
+    /// The rollback was to repair a directory that somebody repairs by hand meanwhile. Nothing is wrong with it now, but it
+    /// is not what the rollback was made for.
+    /// </summary>
+    [Fact]
+    public async Task A_pointer_that_is_put_back_during_a_rollback_stops_it_before_it_is_stored()
+    {
+        _rig.Stored(_rig.Blue(), _rig.Red());
+        await _rig.StartAsync();
+        _rig.Folder.Write("active", "x");
+        var files = _rig.Files();
+        _rig.Proxy.Freeze();
+
+        var answer = await _rig.RollbackAsync(1, () =>
+        {
+            Assert.True(SpinWait.SpinUntil(() => _rig.Proxy.Accepted > 0, Limit), "No table is asked.");
+            _rig.Folder.Write("active", "2\n");
+            _rig.Proxy.Thaw();
+        });
+
+        Assert.Equal((ChangeOutcome.ActiveMoved, 2L, null), (answer.Outcome, answer.ComparedWith, answer.Reason));
+        Assert.Equal(files, _rig.Files());
+        Assert.Equal("null", _rig.NeedsRestart());
+        Assert.Equal(ChangeOutcome.Active, (await _rig.RollbackAsync(1)).Outcome); // the same command again
+    }
+
     private async Task<ChangeOutcome> PlanAsync() =>
         (await _rig.CheckedAsync(ct => _rig.Desk.PlanAsync(_rig.Blue(), ct))).Outcome;
 }
