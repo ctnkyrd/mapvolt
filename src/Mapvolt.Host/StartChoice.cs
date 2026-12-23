@@ -11,8 +11,6 @@ namespace Mapvolt.Host;
 /// </summary>
 internal sealed partial class StartChoice : IDisposable
 {
-    private IDisposable? _lock;
-
     /// <summary>Empty without <c>--config</c>, if nothing is active or the active revision cannot be read.</summary>
     public required ConfigurationDocument Document { get; init; }
 
@@ -32,6 +30,12 @@ internal sealed partial class StartChoice : IDisposable
 
     /// <summary>The data directory as a full path. Null with <c>--config</c>: no command reaches such a server.</summary>
     public string? DataDirectory { get; private set; }
+
+    /// <summary>
+    /// Holds the lock of the data directory, and only it can change what is active. Null with <c>--config</c>. Whoever uses
+    /// it does not dispose it: the lock goes last, with this object.
+    /// </summary>
+    public RevisionWriter? Writer { get; private set; }
 
     /// <summary>Of the active revision, if the server starts with it.</summary>
     public RevisionFacts? Facts { get; private init; }
@@ -61,7 +65,7 @@ internal sealed partial class StartChoice : IDisposable
         try
         {
             var choice = Read(store, directory);
-            (choice._lock, choice.DataDirectory) = (writer, directory);
+            (choice.Writer, choice.DataDirectory) = (writer, directory);
             return choice;
         }
         catch
@@ -71,7 +75,7 @@ internal sealed partial class StartChoice : IDisposable
         }
     }
 
-    public void Dispose() => _lock?.Dispose();
+    public void Dispose() => Writer?.Dispose();
 
     /// <summary>Something is or was active here. A directory that this user cannot read is not used.</summary>
     private static bool HoldsActive(RevisionStore store)

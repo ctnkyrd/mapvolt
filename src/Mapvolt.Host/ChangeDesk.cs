@@ -9,8 +9,14 @@ namespace Mapvolt.Host;
 /// Checks a document against the running server, one at a time. The second of two is refused at once: what it is compared
 /// with would be old when its turn comes.
 /// </summary>
+/// <param name="writer">Stores and activates. The desk does not own it.</param>
+/// <param name="gate">Held while a revision is stored and activated, so that no list sees half of it.</param>
+#pragma warning disable CS9113 // Checking a document needs neither of the two. A change does.
 internal sealed partial class ChangeDesk(
     RevisionStore store,
+    RevisionWriter writer,
+    RevisionGate gate,
+#pragma warning restore CS9113
     LiveConfigurations all,
     ConfigurationFactory factory,
     IProjection projection,

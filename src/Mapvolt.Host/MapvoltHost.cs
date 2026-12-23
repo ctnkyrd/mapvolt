@@ -144,10 +144,11 @@ public static class MapvoltHost
 
         // Before every other hosted service: a start that it refuses has opened nothing, and commands are answered while
         // the first configuration is compiled. With --config there is no directory and no socket.
-        if (choice.DataDirectory is { } data)
+        if (choice is { DataDirectory: { } data, Writer: { } writer })
         {
             // One of each for all commands, so that none reads while another one writes.
             builder.Services.AddSingleton(new RevisionStore(data));
+            builder.Services.AddSingleton(writer); // as an object, so that the container does not dispose it
             builder.Services.AddSingleton<RevisionGate>();
             builder.Services.AddSingleton<ChangeDesk>();
             builder.Services.AddSingleton(services => new AdminAnswers(

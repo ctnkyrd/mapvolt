@@ -183,6 +183,13 @@ internal sealed partial class LiveConfigurations : ISnapshotProvider, IHostedSer
             {
                 await old.DisposeAsync().ConfigureAwait(false); // also after an error of the loop
             }
+            // A cancelled request has left, but a silent database can hold its read, and the next compile must not start
+            // beside it. When the server ends there is none.
+            await old.EndedAsync().WaitAsync(_disposing.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_disposing.IsCancellationRequested)
+        {
+            // The process ends, and the connections with it.
         }
         catch (Exception error)
         {

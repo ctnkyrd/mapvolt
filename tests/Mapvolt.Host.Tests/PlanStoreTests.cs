@@ -41,6 +41,8 @@ public sealed class PlanStoreTests : IAsyncLifetime
         var all = services.GetRequiredService<LiveConfigurations>();
         _desk = new ChangeDesk(
             services.GetRequiredService<RevisionStore>(),
+            services.GetRequiredService<RevisionWriter>(),
+            services.GetRequiredService<RevisionGate>(),
             all,
             services.GetRequiredService<ConfigurationFactory>(),
             services.GetRequiredService<IProjection>(),
