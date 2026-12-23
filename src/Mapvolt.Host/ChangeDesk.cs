@@ -9,8 +9,14 @@ namespace Mapvolt.Host;
 /// Checks a document against the running server, one at a time. The second of two is refused at once: what it is compared
 /// with would be old when its turn comes.
 /// </summary>
+/// <param name="writer">Stores and activates. The desk does not own it.</param>
+/// <param name="gate">Held while a revision is stored and activated, so that no list sees half of it.</param>
+#pragma warning disable CS9113 // Checking a document needs neither of the two. A change does.
 internal sealed partial class ChangeDesk(
     RevisionStore store,
+    RevisionWriter writer,
+    RevisionGate gate,
+#pragma warning restore CS9113
     LiveConfigurations all,
     ConfigurationFactory factory,
     IProjection projection,
@@ -187,7 +193,7 @@ internal sealed partial class ChangeDesk(
         catch (MapvoltException error) when (error.Kind is ErrorKind.SourceUnavailable or ErrorKind.Busy)
         {
             NoAnswer(error); // the text for the client sends the operator to the log
-            return new(ChangeOutcome.Invalid, served, Reason: error.Message);
+            return new(ChangeOutcome.Invalid, served, Reason: error.Message) { Sources = [.. ready.State.DownSources] };
         }
         if (result.Snapshot is not { } after)
         {
@@ -215,6 +221,7 @@ internal sealed partial class ChangeDesk(
         {
             withoutPlace = withoutPlace.Prepend(http); // the order of the log
         }
+        var lost = served is null ? [] : ClientLosses.Between(before, after);
         return new(
             isSame ? ChangeOutcome.Same : ChangeOutcome.Valid,
             served,
@@ -222,7 +229,8 @@ internal sealed partial class ChangeDesk(
                 DocumentComparison.Compare(old, document),
                 DocumentComparison.UnchangedLayers(old, document)
             ),
-            Losses: served is null ? null : ClientLosses.Describe(ClientLosses.Between(before, after))
+            // With the same document, clients are mentioned only if a changed table takes something from them.
+            Losses: served is null || (isSame && lost.IsEmpty) ? null : ClientLosses.Describe(lost)
         )
         {
             Warnings =

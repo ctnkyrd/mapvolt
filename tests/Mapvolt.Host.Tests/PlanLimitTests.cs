@@ -34,6 +34,8 @@ public sealed class PlanLimitTests : IAsyncLifetime
         var services = _app.Services;
         return new ChangeDesk(
             services.GetRequiredService<Config.RevisionStore>(),
+            services.GetRequiredService<Config.RevisionWriter>(),
+            services.GetRequiredService<RevisionGate>(),
             services.GetRequiredService<LiveConfigurations>(),
             services.GetRequiredService<ConfigurationFactory>(),
             services.GetRequiredService<IProjection>(),

@@ -7,5 +7,7 @@
   <ItemGroup>
     <!-- For tests of parts without a public door, such as Scalars and RevisionStore.SecondFlush. -->
     <InternalsVisibleTo Include="Mapvolt.Config.Tests" />
+    <!-- For a store whose second flush fails, or does something in the middle of a change. -->
+    <InternalsVisibleTo Include="Mapvolt.Host.Tests" />
   </ItemGroup>
 </Project>

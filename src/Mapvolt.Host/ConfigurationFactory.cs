@@ -177,7 +177,8 @@ internal sealed class ConfigurationFactory(
             new FeatureReader(sources, projection, budget, slots),
             loop,
             ready,
-            ready.Connections
+            ready.Connections,
+            ready.EndedAsync
         );
     }
 }
