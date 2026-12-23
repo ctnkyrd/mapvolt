@@ -338,6 +338,7 @@ public sealed partial class PlanTextTests : IDisposable
 
     [Theory]
     [InlineData("""{"outcome":"later"}""", 200, "0.0.1", "older")]
+    [InlineData("""{"outcome":"valid"}""", 200, "0.0.1", "older")]
     [InlineData("""{"error":"x"}""", 404, "0.0.1", "older")]
     [InlineData("""{"error":"x"}""", 404, null, "defect")]
     [InlineData("""{"error":"x"}""", 413, null, "defect")]
