@@ -1,4 +1,5 @@
 using Mapvolt.Core;
+using Mapvolt.Projection;
 using Npgsql;
 
 namespace Mapvolt.Sources.PostGis.Tests;
@@ -124,6 +125,24 @@ public sealed class SourceErrorTests
         Assert.Contains("postgresql:// is not supported", error.Message, StringComparison.Ordinal);
         string[] secrets = ["spyuser", "hunter2", "hidden", "6543", "Pasword"];
         Assert.All(secrets, secret => Assert.DoesNotContain(secret, error.ToString(), StringComparison.Ordinal));
+    }
+
+    /// <summary>A variable of the terminal in which a command is typed does not help, so the text says whose it is.</summary>
+    [Theory]
+    [InlineData("env:CITY_DB", "env:CITY_DB has no value in the environment of the server. Write it as ")]
+    [InlineData("file:/run/city", "file:/run/city has no value. Write it as ")]
+    public void A_connection_without_a_value_says_where_it_was_looked_for(string reference, string expected)
+    {
+        var error = Assert.Throws<MapvoltException>(() =>
+            new PostGisSources(
+                [new SourceDefinition("city", reference, GeometryEncoding.Twkb, 1.1)],
+                _ => null,
+                new ClosedFormProjection(),
+                new PostGisLimits()
+            )
+        );
+
+        Assert.StartsWith($"Source city: the connection {expected}", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
