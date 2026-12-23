@@ -238,10 +238,10 @@ public sealed class SwitchTests
         {
             await rig.SettledAsync();
             Assert.Same(before, rig.First.Live.State.Current);
-            Assert.Empty(rig.OldLog.Lines);
+            Assert.Empty(FakeConfiguration.AfterLoad(rig.OldLog));
             return;
         }
-        await LoopRig.UntilAsync(() => rig.OldLog.Lines.Length > 0, "the layer can be drawn");
+        await LoopRig.UntilAsync(() => FakeConfiguration.AfterLoad(rig.OldLog).Length > 0, "the layer can be drawn");
         Assert.NotSame(before, rig.First.Live.State.Current);
         await rig.All.StopAsync(Ct);
     }

@@ -1,17 +1,13 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text;
 using Mapvolt.Config;
+using Mapvolt.Config.Tests;
 using Mapvolt.Core;
-using Mapvolt.Engine;
-using Mapvolt.Render;
-using Mapvolt.Sources.PostGis;
 using Mapvolt.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -173,49 +169,26 @@ internal sealed class SwitchHost : IAsyncDisposable
     public string Reference { get; private init; } = "";
 
     /// <summary>Waits until no replaced configuration is open, then builds the next one and switches to it.</summary>
-    /// <param name="connections">The most connections of the next one. Null: as the host has it.</param>
-    public async Task SwitchAsync(long revision, string text, int? connections = null)
+    public async Task SwitchAsync(long revision, string text)
+    {
+        await All.UntilSettledAsync(TestContext.Current.CancellationToken);
+        var next = await BuildAsync(_app.Services, revision, text);
+        _schemas[$"{revision}"] = SchemaOf(text); // before an answer can show it
+        All.Switch(next);
+    }
+
+    /// <summary>The next configuration of this server, as <c>apply</c> builds it. The snapshot is compiled without its number.</summary>
+    public static async Task<LiveConfiguration> BuildAsync(IServiceProvider services, long revision, string text)
     {
         var ct = TestContext.Current.CancellationToken;
-        await All.UntilSettledAsync(ct);
-        var parsed = ConfigurationDocument.Parse(text);
-        Assert.True(parsed.IsValid, "The document is refused:\n" + string.Join("\n", parsed.Errors));
-        var services = _app.Services;
-        var limits = PostGisLimits.From(parsed.Document!.Server.Limits);
-        var projection = services.GetRequiredService<IProjection>();
-        var postgres = new PostGisSources(
-            parsed.Document.Sources,
-            ConnectionReference.Resolve,
-            projection,
-            limits with
-            {
-                MaxConnections = connections ?? limits.MaxConnections,
-            }
-        );
-        var state = new ServerState();
-        var sources = new ObservedSources(postgres, state);
-        var result = await SnapshotCompiler.CompileAsync(parsed.Document, revision, sources, projection, ct);
+        var factory = services.GetRequiredService<ConfigurationFactory>();
+        var (document, projection) = (RevisionFolder.Document(text), services.GetRequiredService<IProjection>());
+        var ready = factory.Prepare(document);
+        var result = await SnapshotCompiler.CompileAsync(document, 0, ready.Sources, projection, ct);
         Assert.True(result.IsValid, string.Join("\n", result.Errors));
-        state.Activate(result.Snapshot);
-        var loop = new SnapshotLoader(
-            parsed.Document,
-            "next.yaml",
-            sources,
-            projection,
-            state,
-            new Outcome(),
-            services.GetRequiredService<Secrets>(),
-            services.GetRequiredService<IHostApplicationLifetime>(),
-            services.GetRequiredService<ILogger<SnapshotLoader>>(),
-            TextWriter.Null,
-            SnapshotLoader.RetryEvery
-        );
-        loop.Adopt(ImmutableArray<string>.Empty);
-        var (budget, slots) = (services.GetRequiredService<MemoryBudget>(), services.GetRequiredService<CpuSlots>());
-        var maps = new MapRenderer(sources, projection, new SkiaRasterizer(), new PngEncoder(), budget, slots);
-        var features = new FeatureReader(sources, projection, budget, slots);
-        _schemas[$"{revision}"] = SchemaOf(text); // before an answer can show it
-        All.Switch(new LiveConfiguration(parsed.Document, state, maps, features, loop, postgres));
+        var next = factory.Complete(ready, $"revision {revision}", revision, result.Snapshot);
+        next.Loop!.Adopt(result.Unchecked, result.Warnings);
+        return next;
     }
 
     public async Task<Got> GetAsync(string path)
