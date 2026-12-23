@@ -181,11 +181,14 @@ internal static class StartPage
             )
         );
         html.Append(
-            "</pre><p>Read the file: without <code>clients</code> every layer in it is public. Then stop this server and start it with the file:</p>"
+            "</pre><p>Read the file: without <code>clients</code> every layer in it is public. Then make it the active revision of this server, without a restart:</p>"
         );
-        html.Append("<pre>mapvolt serve --config mapvolt.yaml</pre>");
+        html.Append("<pre>mapvolt apply mapvolt.yaml</pre>");
         html.Append(
-            "<p>In a container, leave out <code>--output</code> and send the output to a file on the host. Then mount that file and pass <code>--config</code> with its path.</p>"
+            "<p><code>env:CITY_DB</code> is read from the environment of this server: if it was started without <code>CITY_DB</code>, set it and start the server again before <code>apply</code>. If it was started with <code>--data-dir</code>, give <code>apply</code> the same.</p>"
+        );
+        html.Append(
+            "<p>In a container, write <code>docker exec -i &lt;container&gt; dotnet /app/mapvolt.dll</code> in place of <code>mapvolt</code>. Leave out <code>--output</code> and send the output of <code>init</code> to a file on the host, then run <code>apply - &lt; mapvolt.yaml</code>.</p>"
         );
     }
 
