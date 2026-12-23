@@ -189,8 +189,8 @@ public sealed partial class InitReaderTests : IAsyncLifetime
     {
         await SqlAsync(
             $"""
-            CREATE TABLE parcels (id int PRIMARY KEY, name text, geom geometry(Polygon, 5254));
-            INSERT INTO parcels VALUES (1, 'a', ST_Transform({Area}, 5254));
+            CREATE TABLE parcels (id int PRIMARY KEY, name text, geom geometry(Polygon, 2046));
+            INSERT INTO parcels VALUES (1, 'a', ST_Transform({Area}, 2046));
             CREATE TABLE tracks (id int PRIMARY KEY, name text, geom geography(Polygon, 4326));
             INSERT INTO tracks VALUES (1, 'b', {Area}::geography);
             GRANT SELECT ON ALL TABLES IN SCHEMA {Schema} TO {Reader};
