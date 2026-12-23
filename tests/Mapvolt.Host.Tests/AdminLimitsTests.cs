@@ -161,7 +161,7 @@ public sealed class AdminLimitsTests : IDisposable
             // Which of the nine is one too many is not said. It gets no answer, and the others stay.
             Assert.Equal("", await await Task.WhenAny(slow.Select(s => s.End)));
             Assert.Equal(8, slow.Count(s => !s.End.IsCompleted));
-            Assert.StartsWith("mapvolt: ", await _rig.FailsAsync("status"), StringComparison.Ordinal);
+            Assert.Equal(AdminClientTests.Ended, await _rig.FailsAsync("status"));
             Assert.Equal((200, "0"), await StatusAsync(host.Client));
 
             Assert.DoesNotContain(await Task.WhenAll(slow.Select(s => s.End)), a =>

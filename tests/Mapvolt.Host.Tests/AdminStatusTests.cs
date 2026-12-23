@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Mapvolt.Config.Tests;
 using Mapvolt.Engine;
+using Mapvolt.Sources.PostGis.Tests;
 using Mapvolt.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -72,7 +74,7 @@ public sealed class AdminStatusTests : IClassFixture<WfsDatabase>, IDisposable
               Layer    Public  State
               parcels  maps    ok
               roads    all     ok
-              wells    no      cannot be drawn: Source *** cannot be read at the moment.
+              wells    no      cannot be drawn: Its table in source *** cannot be read at the moment.
 
             """,
             text
@@ -84,6 +86,67 @@ public sealed class AdminStatusTests : IClassFixture<WfsDatabase>, IDisposable
             Assert.DoesNotMatch("hidden_user|hunter2|Port=|ayse", json);
             Assert.Equal(path == "/v1/status", json.Contains("env:ADMIN_TESTS_ARCHIVE", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>The line has the sentence of the log, and it goes when the file is in order.</summary>
+    [Fact]
+    public async Task A_problem_with_the_file_of_keys_has_a_line()
+    {
+        _rig.Folder.ApplyMany("one");
+        var keys = _rig.Folder.File("keys");
+        await using var host = await _rig.ServeAsync(new Dictionary<string, string> { [KeyFile.Variable] = keys });
+        var problem = $"The file {keys} named by MAPVOLT_KEYS does not exist. No key is valid.";
+        Assert.Contains($"keys: {problem}", StartTexts.Logged(host.Output, "warn"));
+
+        var text = await _rig.AnswerAsync("status");
+
+        Assert.Equal(["Server: degraded", $"Keys: {problem}", ""], text.Split('\n')[1..4]);
+        _rig.Folder.Write("keys", KeyRig.Format);
+        for (var watch = Stopwatch.StartNew(); text.Contains("Keys", StringComparison.Ordinal); )
+        {
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), text);
+            text = await _rig.AnswerAsync("status");
+        }
+        Assert.Equal(["Server: ready", ""], text.Split('\n')[1..3]);
+    }
+
+    /// <summary>
+    /// A map got no answer, and the server asks the database itself, for at most 7 s here. Until that is over nobody knows
+    /// whether the source works.
+    /// </summary>
+    [Fact]
+    public async Task A_source_in_doubt_is_neither_called_working_nor_away()
+    {
+        using var proxy = new StallingProxy(TestDatabase.ConnectionString());
+        _rig.Folder.WriteRevision(
+            1,
+            null,
+            $$"""
+            version: 1
+            limits: { deadline: 2s }
+            sources: { city: { type: postgis, connection: "env:ADMIN_TESTS_CITY" } }
+            layers: { parcels: { source: city, table: {{WfsDatabase.Schema}}.places } }
+            """
+        );
+        _rig.Folder.Write("active", "1\n");
+        await using var host = await _rig.ServeAsync(
+            new Dictionary<string, string> { ["ADMIN_TESTS_CITY"] = proxy.ConnectionString }
+        );
+        Assert.Contains("\n  city  answers\n", await _rig.AnswerAsync("status"), StringComparison.Ordinal);
+
+        proxy.Freeze();
+        var map = await StartTexts.GetAsync(
+            host.Client,
+            "/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=parcels&STYLES=&CRS=EPSG:3857"
+                + "&BBOX=2900000,4000000,5100000,5300000&WIDTH=64&HEIGHT=64&FORMAT=image/png"
+        );
+
+        Assert.Equal(503, map.Status);
+        Assert.Contains(
+            "\n  city  did not answer a request. The server is asking it now.\n",
+            await _rig.AnswerAsync("status"),
+            StringComparison.Ordinal
+        );
     }
 
     /// <summary>The socket is open before the first look at a database, which here takes the connection and says nothing.</summary>

@@ -15,43 +15,62 @@ public sealed class AdminCommandLineTests : IDisposable
         return (await Cli.RunAsync(args, output, error), output.ToString(), error.ToString());
     }
 
+    private const string Twice =
+        "--data-dir is given more than once. A command takes one data directory: remove all but one.";
+    private const string OneNumber =
+        "show takes the number of one revision, for example mapvolt show 41. List them with mapvolt history.";
+    private const string Config =
+        "--config is an option of serve. {0} takes --data-dir only. A server started with --config takes no commands.";
+    private const string Listen = "--listen is an option of serve and health. {0} takes --data-dir only.";
+    private const string OnlyData = "{0} takes --data-dir only.";
+
     /// <summary>A value may be a password in the wrong place, so no refusal repeats one.</summary>
     [Theory]
-    [InlineData("status hunter2")]
-    [InlineData("status --hunter2=1")]
-    [InlineData("status --config hunter2")]
-    [InlineData("--config hunter2 status")]
-    [InlineData("history --listen hunter2")]
-    [InlineData("--listen=127.0.0.1:1 history")]
-    [InlineData("history 3")]
-    [InlineData("show 1 2")]
-    [InlineData("show hunter2")]
-    [InlineData("show 0")]
-    [InlineData("show -1")]
-    [InlineData("show +1")]
-    [InlineData("show 1.0")]
-    [InlineData("show ١")]
-    [InlineData("show 99999999999999999999")]
-    [InlineData("status --data-dir")]
-    [InlineData("status --data-dir=")]
-    [InlineData("show --data-dir --hunter2")]
-    [InlineData("status show")]
-    [InlineData(
-        "status --data-dir hunter2 --data-dir hunter2",
-        "mapvolt: --data-dir is given more than once. A command takes one data directory: remove all but one.\n"
-    )]
-    [InlineData(
-        "--data-dir hunter2 status --data-dir hunter2",
-        "mapvolt: --data-dir is given more than once. A command takes one data directory: remove all but one.\n"
-    )]
-    public async Task Wrong_use_is_64_and_repeats_no_value(string args, string? text = null)
+    [InlineData("status hunter2", OnlyData)]
+    [InlineData("status --hunter2=1", OnlyData)]
+    [InlineData("status --source hunter2", OnlyData)]
+    [InlineData("status show", OnlyData)]
+    [InlineData("history 3", OnlyData)]
+    [InlineData("status --config hunter2", Config)]
+    [InlineData("status --config=hunter2", Config)]
+    [InlineData("--config hunter2 status", Config)]
+    [InlineData("history --config hunter2", Config)]
+    [InlineData("history --listen hunter2", Listen)]
+    [InlineData("--listen=127.0.0.1:1 history", Listen)]
+    [InlineData("--listen hunter2 status", Listen)]
+    [InlineData("show 1 2", OneNumber)]
+    [InlineData("show hunter2", OneNumber)]
+    [InlineData("show --hunter2", OneNumber)]
+    [InlineData("show 0", OneNumber)]
+    [InlineData("show -1", OneNumber)]
+    [InlineData("show +1", OneNumber)]
+    [InlineData("show 1.0", OneNumber)]
+    [InlineData("show ١", OneNumber)]
+    [InlineData("show 99999999999999999999", OneNumber)]
+    [InlineData("status --data-dir hunter2 --data-dir hunter2", Twice)]
+    [InlineData("--data-dir hunter2 status --data-dir hunter2", Twice)]
+    public async Task Wrong_use_is_64_and_repeats_no_value(string args, string text)
+    {
+        var words = args.Split(' ');
+        var command = words.First(w => w is "status" or "history" or "show");
+
+        Assert.Equal((64, "", $"mapvolt: {text.Replace("{0}", command)}\n"), await OfAsync(words));
+    }
+
+    /// <summary><c>show</c> takes a number too, so here only the parts of the sentence stand that are true for it.</summary>
+    [Theory]
+    [InlineData("show --config hunter2", "--config is an option of serve. ")]
+    [InlineData("--listen hunter2 show 1", "--listen is an option of serve and health. ")]
+    [InlineData("status --data-dir", "--data-dir needs a value")]
+    [InlineData("status --data-dir=", "--data-dir needs a value")]
+    [InlineData("show --data-dir --hunter2", "--data-dir needs a value")]
+    public async Task Other_wrong_use_is_64_and_names_the_option(string args, string start)
     {
         var (code, output, error) = await OfAsync(args.Split(' '));
 
         Assert.Equal((64, ""), (code, output));
-        Assert.StartsWith("mapvolt: ", error, StringComparison.Ordinal);
-        Assert.DoesNotContain("hunter2", error.Replace("'--hunter2'", ""), StringComparison.Ordinal);
-        Assert.Equal(text ?? error, error);
+        Assert.StartsWith("mapvolt: " + start, error, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", error, StringComparison.Ordinal);
     }
 
     /// <summary>The folder is the only address: without the option and the variable it is the one that a server takes.</summary>
