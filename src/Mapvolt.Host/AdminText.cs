@@ -22,18 +22,19 @@ internal static class AdminText
         {
             return $"The server is still starting. Run {program.Of("status")} again in a moment.\n";
         }
+        var restart = Restart(root, program);
         if (state == "unreadable")
         {
-            return Unreadable(root, program);
+            return restart ?? Unreadable(root, program); // the advice for that state is old by then
         }
         var number = root.GetProperty("revision").GetInt64();
         if (number == 0)
         {
-            return $"No revision is active yet, so the server has no layers. Apply a document: {program.Of("apply mapvolt.yaml")}\n";
+            return $"{restart}No revision is active yet, so the server has no layers. Apply a document: {program.Of("apply mapvolt.yaml")}\n";
         }
         var stored = Maybe(root, "stored") is { } at ? $" (stored {Time(at, "yyyy-MM-dd HH:mm:ss")} UTC)" : "";
         var of = Maybe(root, "content_of") is { } from ? $", with the content of revision {from.GetInt64()}" : "";
-        var text = new StringBuilder($"Revision {number} is active{stored}{of}.\nServer: {state}\n");
+        var text = new StringBuilder($"{restart}Revision {number} is active{stored}{of}.\nServer: {state}\n");
         if (Maybe(root, "keys") is not null)
         {
             text.Append($"Keys: {Text(root, "keys")}\n");
@@ -41,6 +42,19 @@ internal static class AdminText
         Sources(text, root.GetProperty("sources"));
         Layers(text, root.GetProperty("layers"));
         return text.ToString();
+    }
+
+    /// <summary>Another revision is active than the server serves. Null: not so, or the server does not say it.</summary>
+    private static string? Restart(JsonElement root, ProgramName program)
+    {
+        if (!root.TryGetProperty("needs_restart", out var needs) || needs.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        var served = Maybe(needs, "served") is { } number ? $"revision {number.GetInt64()}" : "no revision";
+        return Maybe(needs, "active") is { } active
+            ? $"Restart needed: the server serves {served}, but revision {active.GetInt64()} is active in the data directory.\nUntil then it takes no plan, apply or rollback.\n"
+            : $"The server serves {served}, but it is not known which revision is active in the data directory.\nDo not restart the server yet. Check the permissions and the disk of the data directory, run {program.Of("history")}, then choose the live revision with {program.Of("rollback N")}.\n";
     }
 
     private static string Unreadable(JsonElement root, ProgramName program)
