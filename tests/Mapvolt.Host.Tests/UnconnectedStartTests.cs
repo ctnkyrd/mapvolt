@@ -45,8 +45,8 @@ public sealed class UnconnectedStartTests : IClassFixture<WfsDatabase>, IDisposa
     }
 
     [Theory]
-    [InlineData(null, "has no value")]
-    [InlineData(" ", "has no value")]
+    [InlineData(null, "has no value in the environment of the server")]
+    [InlineData(" ", "has no value in the environment of the server")]
     [InlineData("Host=db.hidden.example;Password=hunter2;Bogus", "cannot be read")]
     public async Task A_source_without_a_connection_is_down_and_the_others_are_served(string? city, string what)
     {
@@ -120,8 +120,8 @@ public sealed class UnconnectedStartTests : IClassFixture<WfsDatabase>, IDisposa
         var error = await HostProcess.RefusedAsync(["--config", file, "--data-dir", _folder.File("data")]);
 
         Assert.Equal(
-            $"{file}: Source city: the connection env:START_TESTS_CITY has no value.{Format}\n"
-                + $"{file}: Source town: the connection env:START_TESTS_TOWN has no value.{Format}\n",
+            $"{file}: Source city: the connection env:START_TESTS_CITY has no value in the environment of the server.{Format}\n"
+                + $"{file}: Source town: the connection env:START_TESTS_TOWN has no value in the environment of the server.{Format}\n",
             error
         );
     }
