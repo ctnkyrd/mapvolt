@@ -18,7 +18,7 @@ internal sealed record FeatureRules
     public long FirstBytes { get; init; } = MemoryBudget.WorkBytes;
 }
 
-/// <summary>Reads pages of features. One instance for the server. Owns neither the budget nor the slots.</summary>
+/// <summary>Reads pages of features. One instance for each configuration. Owns neither the budget nor the slots.</summary>
 public sealed class FeatureReader
 {
     private const long CountBytes = 1L << 20;
