@@ -93,7 +93,10 @@ public sealed class SourceDisposalTests
     [Fact]
     public async Task A_silent_database_does_not_hold_up_the_disposal()
     {
-        var deadline = TimeSpan.FromSeconds(3);
+        // The driver gives up its connection at the deadline too, with another error. So the callers leave long before it:
+        // whatever ends within the limit has not waited for the database.
+        var deadline = TimeSpan.FromSeconds(30);
+        var limit = TimeSpan.FromSeconds(10);
         using var proxy = new StallingProxy(TestDatabase.ConnectionString());
         var sources = ReaderDatabase.Sources(
             limits: new PostGisLimits { Deadline = deadline },
@@ -105,7 +108,6 @@ public sealed class SourceDisposalTests
         await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Layers.ReadAsync(source, [query], ct: Ct)));
         using var lease = new TestLease();
         using var end = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        end.CancelAfter(deadline);
         var accepted = proxy.Accepted;
         proxy.Freeze();
         var reads = Enumerable
@@ -117,11 +119,13 @@ public sealed class SourceDisposalTests
             await Task.Delay(10, Ct);
         }
 
-        await sources.DisposeAsync().AsTask().WaitAsync(_soon, Ct);
+        await sources.DisposeAsync().AsTask().WaitAsync(limit, Ct);
 
+        Assert.All(reads, read => Assert.False(read.IsCompleted));
+        await end.CancelAsync();
         foreach (var read in reads)
         {
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(deadline + _soon, Ct));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(limit, Ct));
         }
         proxy.Dispose(); // the steps that were given up end now
         await UntilAsync(() => Task.FromResult(lease.Blocks == 0), "the blocks of the abandoned reads came back");
