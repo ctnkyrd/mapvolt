@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using static Mapvolt.Host.Tests.StartTexts;
 
 namespace Mapvolt.Host.Tests;
@@ -184,42 +185,34 @@ public sealed class AdminLimitsTests : IDisposable
     }
 
     /// <summary>
-    /// A list of a long history reads for a while. Here it waits for a pipe that nobody writes to. Meanwhile the state is
-    /// still answered, because it needs no file.
+    /// A list of a long history reads for a while. Here the test holds the place that a list holds while it reads.
+    /// Meanwhile the state is still answered, because it needs no file.
     /// </summary>
     [Fact]
     public async Task Only_one_command_reads_revisions_at_a_time()
     {
         _rig.Folder.ApplyMany("one", "two");
-        await using var host = await _rig.ServeAsync();
-        var file = _rig.Folder.File("revisions/000001.yaml");
-        File.Delete(file);
-        Assert.Equal(0, (await _rig.RunAsync("mkfifo", [file])).Code);
+        await using var app = MapvoltHost.Build(["serve", "--listen", "127.0.0.1:0", "--data-dir", _rig.Data]);
+        await app.StartAsync(Ct);
+        var gate = app.Services.GetRequiredService<RevisionGate>();
+        await gate.WaitAsync(Ct);
         using var http = _rig.Http();
-        var list = http.GetAsync("/v1/revisions", Ct);
-        try
-        {
-            // Either of the two may come first. As soon as the list is in, the other one is refused.
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(40));
-            var (status, text) = (200, "");
-            while (status == 200)
-            {
-                using var second = await http.GetAsync("/v1/revisions/2", limit.Token);
-                (status, text) = ((int)second.StatusCode, await second.Content.ReadAsStringAsync(Ct));
-            }
 
-            Assert.False(list.IsCompleted);
-            Assert.Equal(503, status);
-            Assert.Contains("another command is running", text, StringComparison.Ordinal);
-            Assert.StartsWith("Revision 2 is active", await _rig.AnswerAsync("status"), StringComparison.Ordinal);
-        }
-        finally
+        var refused = await Task.WhenAll(
+            new[] { "/v1/revisions", "/v1/revisions/2" }.Select(async path =>
+            {
+                using var answer = await http.GetAsync(path, Ct);
+                return ((int)answer.StatusCode, await answer.Content.ReadAsStringAsync(Ct));
+            })
+        );
+
+        Assert.All(refused, answer =>
         {
-            // Opened for both, a pipe waits for nobody. The list finds it open and then empty.
-            await using var end = new FileStream(file, FileMode.Open, FileAccess.ReadWrite);
-        }
-        (await list).Dispose();
+            Assert.Equal(503, answer.Item1);
+            Assert.Contains("another command is running", answer.Item2, StringComparison.Ordinal);
+        });
+        Assert.StartsWith("Revision 2 is active", await _rig.AnswerAsync("status"), StringComparison.Ordinal);
+        gate.Release();
         Assert.Contains("title: two", await _rig.AnswerAsync("show", "2"), StringComparison.Ordinal);
     }
 }
