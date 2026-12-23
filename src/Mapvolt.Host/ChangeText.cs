@@ -9,7 +9,7 @@ namespace Mapvolt.Host;
 /// What a command that checks or changes the configuration prints for a <see cref="ChangeAnswer"/>. The outcome is read
 /// first. An answer of another form throws, and every text of the server is made safe for a terminal.
 /// </summary>
-internal static class ChangeText
+internal static partial class ChangeText
 {
     private const string Unchanged = "Nothing was changed.";
 
@@ -33,8 +33,13 @@ internal static class ChangeText
         {
             ChangeOutcome.Valid => Valid(root, shown, program),
             ChangeOutcome.Same => (0, Same(root, shown)),
-            ChangeOutcome.Invalid => (1, Invalid(root, shown, Not)),
-            ChangeOutcome.HoldsPassword => (1, HoldsPassword(root)),
+            ChangeOutcome.Invalid => (
+                1,
+                Lines(root, "errors", shown) is { Length: > 0 } errors
+                    ? Listed("Not valid:", errors)
+                    : Unchecked(root, Not)
+            ),
+            ChangeOutcome.HoldsPassword => (1, HoldsPassword(root, "Not valid:")),
             _ => Refusal(root, outcome, program) is { } why ? (1, $"{Not} {why} {Unchanged}") : null,
         };
     }
@@ -87,13 +92,12 @@ internal static class ChangeText
         return text.Append(Checked(root)).ToString();
     }
 
-    private static string Invalid(JsonElement root, string? file, string not)
+    private static string Listed(string start, string[] errors) =>
+        $"{start} {DraftWords.Counted(errors.Length, "error")}. {Unchanged}\n{string.Join('\n', errors)}";
+
+    /// <summary>An answer without errors in the document: why a source could not be checked.</summary>
+    private static string Unchecked(JsonElement root, string not)
     {
-        var errors = Lines(root, "errors", file);
-        if (errors.Length > 0)
-        {
-            return $"Not valid: {DraftWords.Counted(errors.Length, "error")}. {Unchanged}\n{string.Join('\n', errors)}";
-        }
         var sources = Names(root, "sources");
         if (AdminText.Maybe(root, "reason") is not null)
         {
@@ -111,7 +115,7 @@ internal static class ChangeText
         };
     }
 
-    private static string HoldsPassword(JsonElement root)
+    private static string HoldsPassword(JsonElement root, string start)
     {
         var errors = root.GetProperty("errors");
         var sources = Names(root, "sources");
@@ -119,7 +123,7 @@ internal static class ChangeText
         {
             throw new JsonException();
         }
-        return $"Not valid: line {errors[0].GetProperty("line").GetInt32()} of the document holds the password of {Named(sources)}. Stored revisions are never deleted, so this document is not stored. Take the password out of that line. If the word stands there for another reason, the password is too easy to guess: change it in the database. {Unchanged}";
+        return $"{start} line {errors[0].GetProperty("line").GetInt32()} of the document holds the password of {Named(sources)}. Stored revisions are never deleted, so this document is not stored. Take the password out of that line. If the word stands there for another reason, the password is too easy to guess: change it in the database. {Unchanged}";
     }
 
     /// <summary>A refusal that says nothing about the document. Null: none of these.</summary>
@@ -143,7 +147,7 @@ internal static class ChangeText
                 $"the active revision {root.GetProperty("revision").GetInt64()} cannot be read: {Sentence(AdminText.Text(root, "reason"))} Go back to an earlier one: run {history}, then {rollback}.",
             // Another revision would not help here, so none is offered.
             ChangeOutcome.StoreUnreadable =>
-                $"{(Number(root, "revision") is { } number ? $"the active revision {number}" : "'active'")} cannot be read: {AdminText.Text(root, "reason")}. Check the permissions and the disk of the data directory. The log of the server says more.",
+                $"{(Number(root, "content_of") is { } old ? $"revision {old}" : Number(root, "revision") is { } number ? $"the active revision {number}" : "'active'")} cannot be read: {AdminText.Text(root, "reason")}. Check the permissions and the disk of the data directory. The log of the server says more.",
             ChangeOutcome.NeedsRestart =>
                 $"the server serves {(Number(root, "compared_with") is { } served ? $"revision {served}" : "no revision")}, but revision {root.GetProperty("revision").GetInt64()} is active in the data directory. Restart the server, then run {program.Of("status")}.",
             _ => null,
