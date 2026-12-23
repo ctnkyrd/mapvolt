@@ -43,9 +43,10 @@ you are named in the fix if you like.
   psql, `\dn+ public` shows who may create objects there. To close it, run
   `REVOKE CREATE ON SCHEMA public FROM PUBLIC;` as the owner of the schema or a superuser. Check first that no
   application creates tables in `public`: it would stop working. To undo it, run
-  `GRANT CREATE ON SCHEMA public TO PUBLIC;`. If PostGIS is in another schema, use that name. The server warns about
-  such roles when it inspects a layer. On a managed database service the warning may list the administrator role of
-  the service. That role is trusted, and the warning stays.
+  `GRANT CREATE ON SCHEMA public TO PUBLIC;`. If PostGIS is in another schema, use that name. The server writes a
+  warning about such roles to the log when it inspects a layer. Versions up to 0.1.0-alpha.3 did not write it. On a
+  managed database service the warning may list the administrator role of the service. That role is trusted, and the
+  warning stays.
 - `mapvolt init` only sends reads, but it inspects every view that its role can read, and a view runs code of its owner
   with the rights of that role. So it refuses a superuser, a role with `REPLICATION`, and roles that can run programs or
   read or write files on the database server, also through a membership. It warns about `BYPASSRLS`,

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>mapvolt</AssemblyName>
     <RootNamespace>Mapvolt.Host</RootNamespace>
-    <Version>0.1.0-alpha.3</Version>
+    <Version>0.1.0-alpha.4</Version>
     <!--
       Memory, section 8: the managed heap holds only small objects and gets 40% of the container. The native budget
       takes another 40% (MemoryBudget reads this value to find the size of the container).

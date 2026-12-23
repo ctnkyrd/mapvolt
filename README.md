@@ -59,7 +59,7 @@ Each release has a container image, archives for Linux and macOS with the .NET r
 Homebrew. All of them are previews.
 
 ```
-docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.3
+docker pull ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4
 brew install ctnkyrd/tap/mapvolt
 ```
 
@@ -72,7 +72,7 @@ The image takes the document from the host and the connection string from the en
 ```
 docker run --rm -p 127.0.0.1:8080:8080 -e CITY_DB \
   -v "$PWD/mapvolt.yaml:/etc/mapvolt/mapvolt.yaml:ro" \
-  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.3 serve --config /etc/mapvolt/mapvolt.yaml
+  ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4 serve --config /etc/mapvolt/mapvolt.yaml
 ```
 
 The image does not run as root, so the document must be readable for everyone. In `CITY_DB`, `localhost` is the
@@ -83,8 +83,7 @@ container itself: use the address of the database.
 You need a database with PostGIS, and Mapvolt from a release (see [Install](#install)) or the .NET SDK 10.0.302
 or a later 10.0 feature band to run it from the source.
 
-Let `mapvolt init` write the first document. It reads the tables of the database and only sends reads. The command
-is new: it is in the source now, and comes with the first release after 0.1.0-alpha.3.
+Let `mapvolt init` write the first document. It reads the tables of the database and only sends reads.
 
 ```
 export CITY_DB="Host=localhost;Port=5432;Database=city;Username=reader;Password=..."
@@ -109,10 +108,12 @@ GRANT SELECT ON osm.roads TO reader;
 Only you can read a file that `--output` wrote. Before you give it to the image, run `chmod 644 mapvolt.yaml`: the
 program in the image is another user.
 
-With the image, leave out `--output` and send the draft to a file on the host. If the command fails, do not use the file:
+With the image, leave out `--output` and send the draft to a new file on the host. The `>` of the shell
+empties a file that exists, also when the command fails, so never name your present document there. If the command
+fails, do not use the file:
 
 ```
-docker run --rm -e CITY_DB <image> init --source env:CITY_DB > mapvolt.yaml
+docker run --rm -e CITY_DB ghcr.io/ctnkyrd/mapvolt:0.1.0-alpha.4 init --source env:CITY_DB > draft.yaml
 ```
 
 The exit code is 0 for a draft with layers, 2 for a draft without, 1 if there is no complete draft, and 64 for wrong use.
