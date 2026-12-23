@@ -167,6 +167,11 @@ internal sealed class Secrets
         var i = 0;
         while (i < text.Length)
         {
+            if (text[i] == ';' || char.IsWhiteSpace(text[i]))
+            {
+                i++; // an empty pair, which the driver skips as well
+                continue;
+            }
             var equals = text.IndexOf('=', i);
             if (equals < 0)
             {
@@ -174,7 +179,7 @@ internal sealed class Secrets
             }
             var key = text[i..equals].Trim();
             i = equals + 1;
-            while (i < text.Length && text[i] == ' ')
+            while (i < text.Length && char.IsWhiteSpace(text[i]))
             {
                 i++;
             }
@@ -206,7 +211,8 @@ internal sealed class Secrets
             {
                 var end = text.IndexOf(';', i);
                 end = end < 0 ? text.Length : end;
-                value.Append(text, i, end - i);
+                // The driver leaves out a NUL at the end of the text, and a file can end with one.
+                value.Append(text.AsSpan(i, end - i).TrimEnd("\0 \t\r\n"));
                 i = end;
             }
             i++; // the semicolon
