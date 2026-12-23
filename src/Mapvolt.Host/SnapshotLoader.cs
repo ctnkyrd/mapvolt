@@ -364,11 +364,17 @@ internal sealed partial class SnapshotLoader(
             }
         }
 
-        if (snapshot.Clients.Count > 0 && snapshot.Server.PublicUrl is not { Scheme: "https" })
+        if (PlainHttpWarning(snapshot) is { } warning)
         {
-            PlainHttp();
+            Warned(warning);
         }
     }
+
+    /// <summary>The warning for a document with clients whose keys travel as plain text. Null: they do not.</summary>
+    internal static string? PlainHttpWarning(Snapshot snapshot) =>
+        snapshot.Clients.Count > 0 && snapshot.Server.PublicUrl is not { Scheme: "https" }
+            ? "clients are named, but server.public_url is missing or does not start with https:, so access keys travel as plain text. Set public_url to an https address, or put a proxy with TLS in front."
+            : null;
 
     /// <summary>
     /// A later round. It never ends the process, and it activates a snapshot only if something changed: Capabilities are
@@ -537,12 +543,6 @@ internal sealed partial class SnapshotLoader(
         "keys: {Keys} belong to clients that this configuration does not name: {Clients}. They work again if a client of that name returns."
     )]
     private partial void KeysWithoutClient(string keys, string clients);
-
-    [LoggerMessage(
-        LogLevel.Warning,
-        "Configuration: clients are named, but server.public_url is missing or does not start with https:, so access keys travel as plain text. Set public_url to an https address, or put a proxy with TLS in front."
-    )]
-    private partial void PlainHttp();
 
     [LoggerMessage(LogLevel.Warning, "Configuration: {Warning}")]
     private partial void Warned(string warning);

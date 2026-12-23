@@ -170,10 +170,9 @@ internal sealed partial class StartChoice : IDisposable
                         (Action<ILogger>)(log => WrongDocument(log, Draft.Visible(ConfigFile.Line(label, e))))
                     )
                 );
-                var count = DraftWords.Counted(parsed.Errors.Length, "error");
                 return Unreadable(
-                    $"Revision {number} has {count}, listed above.",
-                    $"Revision {number} has {count}, listed in the log of the server."
+                    HasErrors(number.Value, parsed.Errors.Length, "above"),
+                    HasErrors(number.Value, parsed.Errors.Length, "in the log of the server")
                 );
             }
             lines.Add(log => ActiveRevision(log, shown, revision.Facts.Number));
@@ -197,6 +196,10 @@ internal sealed partial class StartChoice : IDisposable
             return Unreadable(error.Message);
         }
     }
+
+    /// <summary>The reason for a stored document that this version cannot read. <paramref name="where"/> has the errors.</summary>
+    internal static string HasErrors(long number, int errors, string where) =>
+        $"Revision {number} has {DraftWords.Counted(errors, "error")}, listed {where}.";
 
     [LoggerMessage(LogLevel.Information, "Revisions: {Folder}, active revision {Revision}.")]
     private static partial void ActiveRevision(ILogger logger, OperatorText folder, long revision);
