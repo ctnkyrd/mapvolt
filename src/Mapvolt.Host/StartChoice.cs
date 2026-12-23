@@ -145,7 +145,7 @@ internal sealed partial class StartChoice : IDisposable
             var active = store.ReadActive();
             if (active.IsDamaged)
             {
-                pointer = Directory.Exists(Path.Combine(directory, "active")) ? "folder" : "damaged";
+                pointer = store.ActiveIsFolder() ? "folder" : "damaged";
                 return Unreadable(
                     "The file 'active' is damaged or missing, so it is not known which revision is live."
                 );
