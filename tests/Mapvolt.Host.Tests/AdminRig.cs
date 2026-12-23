@@ -70,7 +70,11 @@ internal sealed class AdminRig : IDisposable
     public Task<Ran> RunAsync(IReadOnlyDictionary<string, string>? environment, params string[] args) =>
         RunAsync(Path.Combine(AppContext.BaseDirectory, "mapvolt"), args, environment);
 
-    public async Task<Ran> RunAsync(string file, string[] args, IReadOnlyDictionary<string, string>? environment = null)
+    public Task<Ran> RunAsync(string file, string[] args, IReadOnlyDictionary<string, string>? environment = null) =>
+        EndAsync(Start(file, args, environment));
+
+    /// <summary>Starts a command, for a test that does something while it runs. <see cref="EndAsync"/> waits for it.</summary>
+    public Process Start(string file, string[] args, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(file, args)
         {
@@ -85,10 +89,24 @@ internal sealed class AdminRig : IDisposable
         {
             start.Environment[name] = value;
         }
-        using var process = Process.Start(start)!;
-        process.StandardInput.Close();
+        return Process.Start(start)!;
+    }
+
+    /// <param name="input">What the command finds on standard input. A command that ends early need not read it.</param>
+    public static async Task<Ran> EndAsync(Process started, byte[]? input = null)
+    {
+        using var process = started;
         try
         {
+            try
+            {
+                await process.StandardInput.BaseStream.WriteAsync(input ?? [], Ct);
+                process.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+                // It has ended.
+            }
             using var output = new MemoryStream();
             var error = process.StandardError.ReadToEndAsync(Ct);
             await process.StandardOutput.BaseStream.CopyToAsync(output, Ct).WaitAsync(TimeSpan.FromSeconds(60), Ct);
