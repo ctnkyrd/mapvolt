@@ -18,7 +18,7 @@ internal sealed partial class ChangeDesk(
     TimeProvider? time = null
 ) : IAsyncDisposable
 {
-    /// <summary>For the wait before the compile and the compile together.</summary>
+    /// <summary>For the preparation of the sources, the wait before the compile and the compile together.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(120);
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -110,7 +110,17 @@ internal sealed partial class ChangeDesk(
             return Invalid(parsed.Errors, Served(running));
         }
 
-        var ready = factory.Prepare(document);
+        using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        PreparedConfiguration ready;
+        try
+        {
+            ready = factory.PrepareUntil(document, limited.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new(ChangeOutcome.TooSlow, Served(running));
+        }
         var mayHaveRead = false;
         try
         {
@@ -124,8 +134,6 @@ internal sealed partial class ChangeDesk(
                 };
             }
 
-            using var limit = new CancellationTokenSource(Limit, time ?? TimeProvider.System);
-            using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
             try
             {
                 await Task.WhenAll(all.UntilSettledAsync(limited.Token), _ending.WaitAsync(limited.Token));
