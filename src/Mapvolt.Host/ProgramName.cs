@@ -22,5 +22,9 @@ internal sealed class ProgramName(string? directory = null)
             : $"dotnet {program}";
     }
 
-    public static string Quoted(string path) => path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path;
+    /// <summary>As a shell reads it back: in single quotes, unless no sign of it can mean something to one.</summary>
+    public static string Quoted(string path) =>
+        path.All(c => char.IsAsciiLetterOrDigit(c) || "/._-+,:=@%".Contains(c, StringComparison.Ordinal))
+            ? path
+            : $"'{path.Replace("'", @"'\''", StringComparison.Ordinal)}'";
 }

@@ -29,9 +29,9 @@ internal sealed partial class ChangeDesk
             var stored = writer.Store(ready.Document, expected, author: null, change.ContentOf).Stored;
             if (stored is null)
             {
-                // Somebody else moved 'active' while the tables were asked. If it is as before again, only a new try helps.
-                return ReadPointer(running).Fault
-                    ?? new(ChangeOutcome.NotStored, served, Reason: "the file 'active' changed meanwhile");
+                // Somebody else changed 'active' while the tables were asked. If nothing is wrong with it now, the same
+                // command would work, but not on what this one was compared with.
+                return ReadPointer(running).Fault ?? new(ChangeOutcome.ActiveMoved, served);
             }
             facts = stored;
         }
@@ -41,6 +41,9 @@ internal sealed partial class ChangeDesk
             return new(ChangeOutcome.NotStored, served, Reason: WhyNotWritten(error));
         }
 
+        // Built before the pointer names the revision, so that a defect here changes nothing. It is not an outcome: it goes to
+        // the log, and the caller closes the connections.
+        var next = factory.Complete(ready, facts, compiled);
         var number = facts.Number;
         var (failure, flushFailed) = Activate(number);
         if (failure is not null)
@@ -54,10 +57,6 @@ internal sealed partial class ChangeDesk
                     return new(ChangeOutcome.NotActivated, served, number, Reason: failure);
                 }
                 var known = fault is null or { Outcome: ChangeOutcome.NeedsRestart } ? now?.Number : null;
-                if (fault is not null)
-                {
-                    Volatile.Write(ref _difference, new Difference(served, known));
-                }
                 return new(ChangeOutcome.TwoWriters, served, number) { ActiveNow = known };
             }
             flushFailed = true;
@@ -65,7 +64,7 @@ internal sealed partial class ChangeDesk
 
         try
         {
-            all.Switch(factory.Complete(ready, facts, compiled));
+            all.Switch(next);
         }
         catch (Exception error)
         {

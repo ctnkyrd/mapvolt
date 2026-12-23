@@ -25,6 +25,9 @@ internal sealed partial class ChangeDesk(
     /// <summary>For the preparation of the sources, the wait before the compile and the compile together.</summary>
     public static readonly TimeSpan Limit = TimeSpan.FromSeconds(120);
 
+    /// <summary>As many lines as a document may have errors. A short password can be in every line of a large one.</summary>
+    private const int MostHeldPasswords = 100;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _stopping = new();
 
@@ -36,9 +39,9 @@ internal sealed partial class ChangeDesk(
     private Difference? _difference;
 
     /// <summary>
-    /// The last command found that the server serves another revision than the directory names. For <c>status</c> only:
-    /// every command looks again. <c>Active</c> is null if it is not known, or if no start could serve it: then a restart
-    /// would take all layers away.
+    /// What the last command found, if the directory does not name the revision that the server serves. For <c>status</c>
+    /// only: every command looks again. <c>Active</c> is null if it is not known, or if no start could serve it: then a
+    /// restart would take all layers away.
     /// </summary>
     public (long? Served, long? Active)? NeedsRestart =>
         Volatile.Read(ref _difference) is { } found ? (found.Served, found.Active) : null;
@@ -234,7 +237,9 @@ internal sealed partial class ChangeDesk(
                     ContentOf = contentOf,
                     LayersOff = compiled.Snapshot.Unavailable.Length,
                     NewConnections = [], // they are in use then
-                    HeldPasswords = isRollback ? [.. held.Select(h => new HeldPassword(h.Line, h.Source))] : [],
+                    HeldPasswords = isRollback
+                        ? [.. held.Take(MostHeldPasswords).Select(h => new HeldPassword(h.Line, h.Source))]
+                        : [],
                 };
                 return Finish(change, pointer!.Value, ready, compiled, running);
             }
@@ -355,18 +360,15 @@ internal sealed partial class ChangeDesk(
     private (ActiveRevision? Active, ChangeAnswer? Fault) ReadPointer(LiveConfiguration running)
     {
         var fault = FaultOfPointer(running, out var active);
-        if (fault is null)
+        var found = fault switch
         {
-            Volatile.Write(ref _difference, null);
-        }
-        else if (fault.Outcome == ChangeOutcome.NeedsRestart)
-        {
-            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, fault.Revision));
-        }
-        else if (_difference is not null)
-        {
-            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, null)); // no restart helps with it
-        }
+            null => null,
+            { Outcome: ChangeOutcome.NeedsRestart } => new Difference(fault.ComparedWith, fault.Revision),
+            // The start found it too, and the status has its reason already.
+            _ when running.State.IsUnreadable => null,
+            _ => new Difference(fault.ComparedWith, null), // a restart would take all layers away
+        };
+        Volatile.Write(ref _difference, found);
         return (active, fault);
     }
 

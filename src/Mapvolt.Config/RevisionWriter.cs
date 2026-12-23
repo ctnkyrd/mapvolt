@@ -63,9 +63,20 @@ public sealed class RevisionWriter : IDisposable
             // 2 and 3. The document first, then the facts under a temporary name. Both are created with CreateNew, so a
             // second writer that the lock did not stop (a host and a container on one shared folder) fails here and
             // cannot overwrite anything. Each is flushed before it is closed. A kill leaves a file that no reader looks
-            // at, and the number is used up, never used again.
-            RevisionFiles.WriteFlushed(yaml, content);
-            RevisionFiles.WriteFlushed(temporary, RevisionFiles.WriteFacts(facts));
+            // at, and its number is not used again. After an error both are deleted, so that a full disk does not get
+            // fuller with every try. The next revision may then take the number, which nobody was told.
+            RevisionFiles.WriteFlushed(yaml, content, _store.FirstFlush);
+            // Only around this write. Before it the document may be a file of somebody else, and from the next step on an
+            // error can come although the revision exists.
+            try
+            {
+                RevisionFiles.WriteFlushed(temporary, RevisionFiles.WriteFacts(facts), _store.FirstFlush);
+            }
+            catch
+            {
+                RevisionFiles.Discard(yaml);
+                throw;
+            }
 
             // 4. The rename is the moment the revision exists. A reader lists revisions by the name 000042.json.
             if (File.Exists(json))
@@ -140,11 +151,15 @@ public sealed class RevisionWriter : IDisposable
             // 2. The new pointer under a temporary name, flushed before it is closed. A kill leaves the old pointer. The
             // name has the number, so a leftover of this exact name is of a killed attempt for the same revision. It is
             // removed first, and the file is made with CreateNew: no link that somebody put there is followed, and no old
-            // mode stays. This is the only thing that the store ever deletes.
+            // mode stays. Besides this the store deletes only what a write could not finish.
             var temporary = _store.Path($"active.{RevisionFiles.Name(number)}.tmp");
             var path = _store.Path(RevisionFiles.Active);
             File.Delete(temporary);
-            RevisionFiles.WriteFlushed(temporary, System.Text.Encoding.ASCII.GetBytes($"{number}\n"));
+            RevisionFiles.WriteFlushed(
+                temporary,
+                System.Text.Encoding.ASCII.GetBytes($"{number}\n"),
+                _store.FirstFlush
+            );
 
             // 3. The switch. One rename in one folder replaces the old file, so a reader has the old or the new one.
             File.Move(temporary, path, overwrite: true);

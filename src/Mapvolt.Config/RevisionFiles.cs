@@ -271,15 +271,43 @@ internal static class RevisionFiles
         }
     }
 
-    /// <summary>Creates a file that must not exist yet, writes it and flushes it to the disk before it is closed.</summary>
-    public static void WriteFlushed(string path, ReadOnlySpan<byte> content)
+    /// <summary>
+    /// Creates a file that must not exist yet, writes it and flushes it to the disk before it is closed. If that fails, the
+    /// file goes: on a full disk the rest of it would take the space that the next try needs.
+    /// </summary>
+    public static void WriteFlushed(string path, ReadOnlySpan<byte> content, Action<FileStream> flush)
     {
         using var stream = new FileStream(
             path,
             Options(FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)
         );
-        stream.Write(content);
-        stream.Flush(flushToDisk: true);
+        // Not around the open: a file that is there already belongs to somebody else.
+        try
+        {
+            stream.Write(content);
+            flush(stream);
+        }
+        catch
+        {
+            Discard(path);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Deletes a file that this process has just created and that no reader knows. If that fails too, the first error is
+    /// the one to tell, and the file is a leftover as after a kill.
+    /// </summary>
+    public static void Discard(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The caller is about to throw what went wrong first.
+        }
     }
 
     /// <summary>
