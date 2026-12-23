@@ -56,6 +56,8 @@ public sealed class InitCommandLineTests
     private const string Help = """
         Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
+               mapvolt history | status [--data-dir <folder>]
+               mapvolt show [<number>] [--data-dir <folder>]
                mapvolt health [--listen <host:port>]
                mapvolt key new <client>
                mapvolt --help | --version
@@ -64,6 +66,10 @@ public sealed class InitCommandLineTests
           serve     Starts the server. This is the default command.
           init      Reads a PostGIS database and writes a draft of the configuration document. It only sends reads.
                     Use a database user that can only read what may be public. A superuser is refused.
+          history   Lists the stored revisions.
+          show      Prints a stored document, without a number the active one. Write it to a new file:
+                    the shell empties an existing one before the command runs.
+          status    Shows the active revision, the sources and the layers.
           health    Asks a running server on this machine whether it answers; exit code 0 or 1.
           key new   Prints a new access key for a client, once, and the line for the file of keys. It writes nothing.
                     Run it with docker exec, not docker run, so that the key is not in the log of the container.
