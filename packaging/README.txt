@@ -28,14 +28,17 @@ at https://github.com/ctnkyrd/mapvolt says what else to check.
    In QGIS, add http://127.0.0.1:8080/wms as a WMS connection (Layer, Add Layer, Add WMS/WMTS Layer, New), and ask for
    the image format PNG. The features come over WFS at http://127.0.0.1:8080/wfs (Layer, Add Layer, Add WFS Layer).
 
-To change the document without a restart, start the server with a data directory in place of --config, and send the
-document to it from a second terminal, in the same folder:
+To change the document without a restart, stop the server of step 2 and use a data directory in place of --config.
+In the terminal where CITY_DB is set, start the server:
 
     ./mapvolt serve --data-dir mapvolt-data
+
+In a second terminal, in the same folder, send it the document:
+
     ./mapvolt apply mapvolt.yaml --data-dir mapvolt-data
 
-The server reads CITY_DB from its own environment, so set it in the terminal of the server. "plan" shows first what
-a document changes, and "rollback" takes a change back. See "Change a running server" in the README at https://github.com/ctnkyrd/mapvolt.
+"plan" shows first what a changed document does, and "rollback" takes a change back. See "Change a running server" in
+the README at https://github.com/ctnkyrd/mapvolt.
 
 To restrict layers to named clients with access keys, see the section "Access keys" of the README at
 https://github.com/ctnkyrd/mapvolt. "./mapvolt key new <client>" makes a key.
