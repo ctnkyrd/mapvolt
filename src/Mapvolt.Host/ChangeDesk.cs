@@ -36,9 +36,9 @@ internal sealed partial class ChangeDesk(
     private Difference? _difference;
 
     /// <summary>
-    /// The last command found that the server serves another revision than the directory names. For <c>status</c> only:
-    /// every command looks again. <c>Active</c> is null if it is not known, or if no start could serve it: then a restart
-    /// would take all layers away.
+    /// What the last command found, if the directory does not name the revision that the server serves. For <c>status</c>
+    /// only: every command looks again. <c>Active</c> is null if it is not known, or if no start could serve it: then a
+    /// restart would take all layers away.
     /// </summary>
     public (long? Served, long? Active)? NeedsRestart =>
         Volatile.Read(ref _difference) is { } found ? (found.Served, found.Active) : null;
@@ -355,18 +355,15 @@ internal sealed partial class ChangeDesk(
     private (ActiveRevision? Active, ChangeAnswer? Fault) ReadPointer(LiveConfiguration running)
     {
         var fault = FaultOfPointer(running, out var active);
-        if (fault is null)
+        var found = fault switch
         {
-            Volatile.Write(ref _difference, null);
-        }
-        else if (fault.Outcome == ChangeOutcome.NeedsRestart)
-        {
-            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, fault.Revision));
-        }
-        else if (_difference is not null)
-        {
-            Volatile.Write(ref _difference, new Difference(fault.ComparedWith, null)); // no restart helps with it
-        }
+            null => null,
+            { Outcome: ChangeOutcome.NeedsRestart } => new Difference(fault.ComparedWith, fault.Revision),
+            // The start found it too, and the status has its reason already.
+            _ when running.State.IsUnreadable => null,
+            _ => new Difference(fault.ComparedWith, null), // a restart would take all layers away
+        };
+        Volatile.Write(ref _difference, found);
         return (active, fault);
     }
 
