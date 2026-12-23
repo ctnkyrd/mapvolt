@@ -214,14 +214,23 @@ internal static class RevisionFiles
     }
 
     /// <summary>
-    /// A file of at most <paramref name="limit"/> bytes. A missing file, a file that is too large, and a folder or a
-    /// broken link in its place are values: they are damage, and one of them must not hide the whole history. A missing
+    /// A file of at most <paramref name="limit"/> bytes. A missing file, a file that is too large or empty, and a folder or
+    /// a broken link in its place are values: they are damage, and one of them must not hide the whole history. A missing
     /// permission is thrown, because a repair on top of it would lose what the file says.
     /// </summary>
     public static FileContent ReadLimited(string path, long limit)
     {
         try
         {
+            // Before the open: that of a pipe waits for a writer that may never come. A pipe or a device says that its
+            // length is 0. A link says the length of its own text, so the file at its end is asked.
+            var file = new FileInfo(path);
+            var end = file.LinkTarget is null ? file : file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo;
+            if (end is { Exists: true, Length: 0 })
+            {
+                return new FileContent(null, FileState.Unusable);
+            }
+
             using var stream = new FileStream(
                 path,
                 new FileStreamOptions
