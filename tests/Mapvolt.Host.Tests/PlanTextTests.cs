@@ -100,9 +100,12 @@ public sealed partial class PlanTextTests : IDisposable
                 .Replace(_rig.Folder.Path + "/", "", StringComparison.Ordinal);
     }
 
-    private async Task<(int Code, string Output, string Error)> OfAsync(ChangeAnswer answer, string document)
+    private Task<(int Code, string Output, string Error)> OfAsync(ChangeAnswer answer, string document) =>
+        OfAsync(JsonSerializer.Serialize(answer, _names), document);
+
+    private async Task<(int Code, string Output, string Error)> OfAsync(string answer, string document)
     {
-        await using var server = await FalseServer.StartAsync(_rig, JsonSerializer.Serialize(answer, _names));
+        await using var server = await FalseServer.StartAsync(_rig, answer);
         var ran = await PlanAsync(document, new MemoryStream("version: 1\n"u8.ToArray()));
         Assert.Equal("POST /v1/plan", Assert.Single(server.Requests).What); // nothing is asked twice
         return ran;
@@ -118,7 +121,7 @@ public sealed partial class PlanTextTests : IDisposable
         new(ChangeOutcome.Valid, with, Changes: Changes, Losses: with is null ? null : Losses);
 
     private static ChangeAnswer Same() =>
-        new(ChangeOutcome.Same, 41, Changes: "No change. The documents say the same.", Losses: "Not for this case.");
+        new(ChangeOutcome.Same, 41, Changes: "No change. The documents say the same.", Losses: null);
 
     [Fact]
     public async Task A_valid_document_is_compared_and_the_next_command_is_printed()
@@ -164,6 +167,16 @@ public sealed partial class PlanTextTests : IDisposable
                 Sources = ["city"],
             }
         );
+        await PrintsAsync(
+            0,
+            $"Compared with revision 41 (active).\n\n{Changes}\n\n{Losses}\n\nValid. Nothing has changed yet.\nNo map was "
+                + "drawn. The tables of sources city, roads were not checked, because they do not answer.\n"
+                + Apply,
+            Valid() with
+            {
+                Sources = ["city", "roads"],
+            }
+        );
     }
 
     [Fact]
@@ -179,13 +192,25 @@ public sealed partial class PlanTextTests : IDisposable
                 NewConnections = ["city", "roads"],
             }
         );
-        // The texts have no row for this one: the words are put together from the rows for warnings and for no change.
+        // Nothing changes with it, so its warnings are not news, and the exit code is not 2.
         await PrintsAsync(
-            2,
+            0,
             $"{Compared}Warnings:\nlayers.a: No index.\nValid, 1 warning. Nothing to apply.\n{Checked}",
             Same() with
             {
                 Warnings = [new(0, 0, "layers.a: No index.")],
+            }
+        );
+        const string Lost = $"{Compared}\nThe document is the same, but the tables have changed.\n{Losses}\n\n";
+        await PrintsAsync(0, $"{Lost}Valid. Nothing to apply.\n{Checked}", Same() with { Losses = Losses });
+        await PrintsAsync(
+            0,
+            $"{Lost}Warnings:\nlayers.a: No index.\nValid, 1 warning. Nothing to apply.\n{Moved("city")}{Checked}",
+            Same() with
+            {
+                Losses = Losses,
+                Warnings = [new(0, 0, "layers.a: No index.")],
+                NewConnections = ["city"],
             }
         );
 
@@ -207,7 +232,6 @@ public sealed partial class PlanTextTests : IDisposable
             }
         );
         await RefusesAsync($"Not valid: 1 error. {Untouched}\nOne.", two with { Errors = [new(0, 0, "One.")] });
-        // The texts have no name for a document without a file.
         await RefusesAsync(
             $"Not valid: 2 errors. {Untouched}\nstandard input:12:3: One.\nstandard input:14:1: Two.",
             two,
@@ -218,15 +242,23 @@ public sealed partial class PlanTextTests : IDisposable
     [Fact]
     public async Task Every_other_refusal_says_why_and_what_to_do()
     {
-        const string Read = "Give the user of the server the right to read the data directory.";
+        const string Silent = "Source city, layer wells: the database does not answer. Try again later.";
         (ChangeAnswer Answer, string Text)[] all =
         [
             (
-                new(
-                    ChangeOutcome.Invalid,
-                    Reason: "Source city, layer wells: the database does not answer. Try again later."
-                ),
-                "Source city, layer wells: the database does not answer. Try again later."
+                new(ChangeOutcome.Invalid, Reason: Silent) { Sources = ["city"] },
+                $"source city cannot be checked. {Silent}"
+            ),
+            (
+                new(ChangeOutcome.Invalid, Reason: Silent) { Sources = ["city", "roads"] },
+                $"sources city, roads cannot be checked. {Silent}"
+            ),
+            (new(ChangeOutcome.Invalid, Reason: Silent), Silent),
+            (
+                new(ChangeOutcome.Invalid, 41) { Sources = ["city", "roads"] },
+                "the connections of sources city, roads have changed, and their databases do not answer. What is known about "
+                    + "their tables may belong to another database. Try again when they answer, or put the old connections "
+                    + "back."
             ),
             (
                 new(ChangeOutcome.Invalid, 41) { Sources = ["city"] },
@@ -260,14 +292,6 @@ public sealed partial class PlanTextTests : IDisposable
                     + "mapvolt rollback N."
             ),
             (
-                new(ChangeOutcome.ActiveUnreadable, 41, Reason: "no permission"),
-                $"'active' cannot be read: no permission. {Read}"
-            ),
-            (
-                new(ChangeOutcome.ActiveUnreadable, 41, 41, Reason: "no permission"),
-                $"the active revision 41 cannot be read: no permission. {Read}"
-            ),
-            (
                 new(ChangeOutcome.NeedsRestart, 41, 43),
                 "the server serves revision 41, but revision 43 is active in the data directory. Restart the server, then run "
                     + "mapvolt status."
@@ -287,6 +311,28 @@ public sealed partial class PlanTextTests : IDisposable
                 + "document is not stored. Take the password out of that line. If the word stands there for another reason, "
                 + $"the password is too easy to guess: change it in the database. {Untouched}",
             new(ChangeOutcome.HoldsPassword, 41) { Errors = [new(12, 0, "")], Sources = ["city"] }
+        );
+    }
+
+    /// <summary>Another revision would not help here, so none is offered.</summary>
+    [Theory]
+    [InlineData(null, "no permission", "'active'")]
+    [InlineData(41, "no permission", "the active revision 41")]
+    [InlineData(41, "the disk gave an error", "the active revision 41")]
+    public async Task A_folder_that_cannot_be_read_is_told_from_a_damaged_revision(int? active, string why, string what)
+    {
+        var answer = JsonSerializer
+            .Serialize(new ChangeAnswer(ChangeOutcome.ActiveUnreadable, 41, active, Reason: why), _names)
+            .Replace("active_unreadable", "store_unreadable", StringComparison.Ordinal);
+
+        Assert.Equal(
+            (
+                1,
+                "",
+                $"mapvolt: Not compared: {what} cannot be read: {why}. Check the permissions and the disk of the data "
+                    + $"directory. The log of the server says more. {Untouched}\n"
+            ),
+            await OfAsync(answer, "mapvolt.yaml")
         );
     }
 
@@ -401,7 +447,6 @@ public sealed partial class PlanTextTests : IDisposable
         await SaysAsync("wide.yaml", $"wide.yaml {NotText}");
         await SaysAsync("-", $"standard input {Large}", large);
         await SaysAsync("-", $"standard input {NotText}", latin);
-        // The texts do not list the reasons. These are proposed.
         await SaysAsync("missing.yaml", "missing.yaml cannot be read: it does not exist.");
         await SaysAsync("no/mapvolt.yaml", "no/mapvolt.yaml cannot be read: it does not exist.");
         await SaysAsync("folder", "folder cannot be read: it is a folder.");
