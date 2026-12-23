@@ -45,7 +45,7 @@ internal sealed class SourceSet : IVectorSources, IAsyncDisposable
                     if (stored)
                     {
                         const string Restart =
-                            "The server reads connections only when it starts, so restart it after the change.";
+                            "After the change, restart the server, unless it is the file of a new source: plan and apply read that one again.";
                         set._unconnected.Add(source.Name, new UnconnectedSource($"{error.Message} {Restart}"));
                     }
                     else
