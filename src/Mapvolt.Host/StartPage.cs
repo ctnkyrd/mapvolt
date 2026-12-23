@@ -72,19 +72,29 @@ internal static class StartPage
             .Append(state.Status)
             .Append("</strong>.</p>");
 
-        if (snapshot is null)
+        if (state.IsUnreadable)
+        {
+            html.Append(
+                "<p>The active revision cannot be read, so this server serves no layers. The log of the server says why.</p>"
+            );
+        }
+        else if (snapshot is null)
         {
             html.Append(
                 "<p>The server is starting. The configuration is not loaded yet. Reload this page in a few seconds.</p>"
             );
         }
-        else if (snapshot.Layers.Count + snapshot.Unavailable.Length == 0)
+        else if (snapshot.Layers.Count + snapshot.Unavailable.Length > 0)
         {
-            Start(html, hasDocument);
+            Layers(html, snapshot);
+        }
+        else if (snapshot.Revision > 0)
+        {
+            html.Append("<p>Revision ").Append(snapshot.Revision).Append(" has no layers.</p>");
         }
         else
         {
-            Layers(html, snapshot);
+            Start(html, hasDocument);
         }
 
         html.Append("<h2>Listening on</h2><ul>");

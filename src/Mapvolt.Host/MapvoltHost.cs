@@ -29,6 +29,12 @@ public static class MapvoltHost
     /// <summary>Environment variable that sets the listen address, like <c>--listen</c>.</summary>
     public const string ListenVariable = CommandLine.ListenVariable;
 
+    /// <summary>Environment variable that names the data directory, like <c>--data-dir</c>.</summary>
+    public const string DataDirectoryVariable = CommandLine.DataDirectoryVariable;
+
+    /// <summary>The data directory if neither the option nor the variable names one.</summary>
+    public const string DefaultDataDirectory = CommandLine.DefaultDataDirectory;
+
     // The WMS module accepts a query of 32 KB, and the request line adds the method, the path and the version.
     private const int LargestRequestLine = 40 * 1024;
     private const int LargestHeaders = 32 * 1024;
@@ -49,7 +55,11 @@ public static class MapvoltHost
 
     /// <summary>Creates the application. It is not started and has opened no port.</summary>
     /// <exception cref="ArgumentException">The command line is wrong, for example a listen address that is not <c>host:port</c>.</exception>
-    /// <exception cref="StartupRefusedException">The document cannot be read or has errors, or a source has no connection.</exception>
+    /// <exception cref="StartupRefusedException">
+    /// The document of <c>--config</c> cannot be read or has errors, or a source of it has no connection. The data
+    /// directory holds revisions and there is <c>--config</c>. Without it: another process holds the lock of the
+    /// directory, locks do nothing there, or it cannot be created or opened.
+    /// </exception>
     public static WebApplication Build(string[] args)
     {
         var line = CommandLine.Parse(args, Environment.GetEnvironmentVariable);
@@ -58,7 +68,22 @@ public static class MapvoltHost
             throw new ArgumentException($"The command '{line.Command}' does not start a server. Use serve.");
         }
 
-        var document = line.ConfigFile is { } file ? ConfigFile.Load(file) : Empty();
+        // Without --config this takes the lock of the data directory.
+        var choice = StartChoice.Make(line);
+        try
+        {
+            return Assemble(line, choice);
+        }
+        catch
+        {
+            choice.Dispose(); // a start that fails leaves the directory free
+            throw;
+        }
+    }
+
+    private static WebApplication Assemble(CommandLine line, StartChoice choice)
+    {
+        var document = choice.Document;
         var secrets = new Secrets(
             document.Sources.Select(s => ConnectionReference.Resolve(s.Connection)).OfType<string>()
         );
@@ -67,12 +92,12 @@ public static class MapvoltHost
         var limits = document.Server.Limits;
 
         var projection = new ClosedFormProjection();
-        var postgres = SourceSet.Create(document, stored: false, line.ConfigFile ?? "", source => new PostGisSources(
-            [source],
-            ConnectionReference.Resolve,
-            projection,
-            PostGisLimits.From(limits)
-        ));
+        var postgres = SourceSet.Create(
+            document,
+            stored: line.ConfigFile is null,
+            choice.Label,
+            source => new PostGisSources([source], ConnectionReference.Resolve, projection, PostGisLimits.From(limits))
+        );
         var slots = new CpuSlots();
         var budget = new MemoryBudget();
         // Long native calls must not take the threads that Kestrel needs.
@@ -109,6 +134,8 @@ public static class MapvoltHost
         builder.Services.AddSingleton<ILoggerProvider>(new LineLoggerProvider(secrets, Console.Out));
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = limits.Deadline + ShutdownGrace);
 
+        // By factory, so that the container releases the lock.
+        builder.Services.AddSingleton(_ => choice);
         builder.Services.AddSingleton(state);
         builder.Services.AddSingleton<ISnapshotProvider>(state);
         builder.Services.AddSingleton(outcome);
@@ -169,11 +196,11 @@ public static class MapvoltHost
             builder.Services.AddHostedService(services => new KeyFileService(services.GetRequiredService<KeyFile>()));
         }
 
-        if (line.ConfigFile is { } path)
+        if (line.ConfigFile is not null || choice.Revision > SnapshotLoader.NotStored)
         {
             builder.Services.AddSingleton<IHostedService>(services => new SnapshotLoader(
                 document,
-                path,
+                choice.Label,
                 services.GetRequiredService<IVectorSources>(),
                 projection,
                 state,
@@ -184,8 +211,13 @@ public static class MapvoltHost
                 Console.Error,
                 SnapshotLoader.RetryEvery,
                 TimeProvider.System,
-                services.GetService<KeyFile>()
+                services.GetService<KeyFile>(),
+                choice.Revision
             ));
+        }
+        else if (choice.IsUnreadable)
+        {
+            state.MarkUnreadable(); // alive, and never ready
         }
         else
         {
@@ -203,6 +235,13 @@ public static class MapvoltHost
         }
 
         var app = builder.Build();
+        // The container disposes what it was asked for, in reverse order. So the lock goes after everything that serves.
+        _ = app.Services.GetRequiredService<StartChoice>();
+        var told = app.Services.GetRequiredService<ILogger<StartChoice>>();
+        foreach (var (level, text) in choice.Lines)
+        {
+            told.Log(level, "{Line}", text);
+        }
         // Our own line about the open addresses, with the words that people and scripts look for. The framework's
         // line is dropped by the logger, because it passes the value filter (see LineLoggerProvider).
         var listening = app
@@ -229,7 +268,7 @@ public static class MapvoltHost
     }
 
     /// <summary>
-    /// The document, the command line and its two variables (<see cref="CommandLine"/>) are the only settings of the
+    /// The document, the command line and its variables (<see cref="CommandLine"/>) are the only settings of the
     /// server. The framework would also read other variables and <c>appsettings.json</c> beside the program, and follow
     /// changes of that file: they could open another address than <c>--listen</c>, believe every forwarded header or
     /// refuse the health check.
@@ -256,9 +295,4 @@ public static class MapvoltHost
         var slow = SlowClientRule.Default;
         server.Limits.MinResponseDataRate = new MinDataRate(slow.BytesPerSecond, slow.Grace);
     }
-
-    /// <summary>The defaults of section 1.2, from a document that says nothing but its version.</summary>
-    private static ConfigurationDocument Empty() =>
-        ConfigurationDocument.Parse("version: 1\n").Document
-        ?? throw new InvalidOperationException("The built-in empty document is refused by the configuration reader.");
 }

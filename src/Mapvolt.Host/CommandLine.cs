@@ -10,12 +10,14 @@ namespace Mapvolt.Host;
 /// <param name="Listen">The address as <c>host:port</c>.</param>
 /// <param name="KeyClient">The client of <c>key new</c>.</param>
 /// <param name="Init">What <c>init</c> is asked to do.</param>
+/// <param name="DataDirectory">The directory of revisions, as it was given.</param>
 internal sealed partial record CommandLine(
     CommandKind Command,
     string? ConfigFile,
     string Listen,
     string? KeyClient = null,
-    InitOptions? Init = null
+    InitOptions? Init = null,
+    string DataDirectory = CommandLine.DefaultDataDirectory
 )
 {
     /// <summary>A bare start listens on localhost only. The container image sets all addresses.</summary>
@@ -23,9 +25,11 @@ internal sealed partial record CommandLine(
 
     public const string ListenVariable = "MAPVOLT_LISTEN";
     public const string ConfigVariable = "MAPVOLT_CONFIG";
+    public const string DataDirectoryVariable = "MAPVOLT_DATA_DIR";
+    public const string DefaultDataDirectory = "/var/lib/mapvolt";
 
     public const string Usage = """
-        Usage: mapvolt [serve] [--config <file>] [--listen <host:port>]
+        Usage: mapvolt [serve] [--config <file>] [--data-dir <folder>] [--listen <host:port>]
                mapvolt init --source <env:NAME | file:/path> [--schema <name>] [--output <file>]
                mapvolt health [--listen <host:port>]
                mapvolt key new <client>
@@ -40,7 +44,8 @@ internal sealed partial record CommandLine(
                     Run it with docker exec, not docker run, so that the key is not in the log of the container.
 
         Options:
-          --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server has no layers.
+          --config <file>     The configuration document. Also MAPVOLT_CONFIG. Without it the server uses the active revision of --data-dir.
+          --data-dir <folder>  The directory of revisions. Also MAPVOLT_DATA_DIR. Default /var/lib/mapvolt. Not used with --config.
           --listen <host:port> The address to listen on. Also MAPVOLT_LISTEN. Default 127.0.0.1:8080.
           --source <ref>      For init: where the connection is. env:NAME reads a variable, file:/path reads a file.
           --schema <name>     For init: reads this schema only. Without it, all schemas.
@@ -64,6 +69,7 @@ internal sealed partial record CommandLine(
         var kind = CommandKind.Serve;
         string? config = null;
         string? listen = null;
+        string? data = null;
         var commandSeen = false;
         for (var i = 0; i < args.Length; i++)
         {
@@ -84,11 +90,13 @@ internal sealed partial record CommandLine(
                     var foreign =
                         config is not null ? "--config"
                         : listen is not null ? "--listen"
+                        : data is not null ? "--data-dir"
                         : null;
                     return InitOf(args[(i + 1)..], foreign);
-                // Only init has a text for it, as long as no command has this option.
-                case "--data-dir" when Array.IndexOf(args, "init", i + 1) is var at and >= 0:
-                    return InitOf(args[(at + 1)..], name);
+                case "--data-dir":
+                    const string Data = "--data-dir /var/lib/mapvolt";
+                    data = NonEmpty(ValueOnce(args, ref i, name, inline, data, Data)) ?? throw NeedsValue(name, Data);
+                    break;
                 case "key" when !commandSeen && inline is null:
                     return new CommandLine(CommandKind.KeyNew, null, DefaultListen, KeyClientOf(args[(i + 1)..]));
                 case "serve" or "health" when !commandSeen && inline is null:
@@ -104,7 +112,8 @@ internal sealed partial record CommandLine(
         var isFromOption = listen is not null;
         listen ??= NonEmpty(environment(ListenVariable)) ?? DefaultListen;
         CheckListen(listen, isFromOption);
-        return new CommandLine(kind, config, listen);
+        data ??= NonEmpty(environment(DataDirectoryVariable)) ?? DefaultDataDirectory;
+        return new CommandLine(kind, config, listen, DataDirectory: data);
     }
 
     /// <summary>An option is named only if it has the form of a name of an option.</summary>
@@ -141,16 +150,16 @@ internal sealed partial record CommandLine(
             switch (name)
             {
                 case "--source":
-                    source = InitValue(rest, ref i, name, inline, source, "--source env:CITY_DB");
+                    source = ValueOnce(rest, ref i, name, inline, source, "--source env:CITY_DB");
                     break;
                 case "--schema":
                     const string Schema = "--schema osm";
-                    schema = NonEmpty(InitValue(rest, ref i, name, inline, schema, Schema))
+                    schema = NonEmpty(ValueOnce(rest, ref i, name, inline, schema, Schema))
                         ?? throw NeedsValue(name, Schema);
                     break;
                 case "--output":
                     const string Output = "--output mapvolt.yaml";
-                    output = NonEmpty(InitValue(rest, ref i, name, inline, output, Output))
+                    output = NonEmpty(ValueOnce(rest, ref i, name, inline, output, Output))
                         ?? throw NeedsValue(name, Output);
                     if (output == "-")
                     {
@@ -187,10 +196,10 @@ internal sealed partial record CommandLine(
     }
 
     /// <summary>
-    /// The value of an option of <c>init</c>, which is given once. A next argument that starts with a hyphen is another
-    /// option, so the value was forgotten.
+    /// The value of an option that is given once. A next argument that starts with a hyphen is another option, so the
+    /// value was forgotten.
     /// </summary>
-    private static string InitValue(
+    private static string ValueOnce(
         string[] rest,
         ref int i,
         string name,
@@ -202,9 +211,14 @@ internal sealed partial record CommandLine(
         if (before is not null)
         {
             throw new ArgumentException(
-                name == "--schema"
-                    ? "--schema is given more than once. init reads one schema, or all of them without --schema. Give it once, or leave it out."
-                    : $"{name} is given more than once. init takes it once: remove all but one."
+                name switch
+                {
+                    "--schema" =>
+                        "--schema is given more than once. init reads one schema, or all of them without --schema. Give it once, or leave it out.",
+                    "--data-dir" =>
+                        "--data-dir is given more than once. A command takes one data directory: remove all but one.",
+                    _ => $"{name} is given more than once. init takes it once: remove all but one.",
+                }
             );
         }
 
