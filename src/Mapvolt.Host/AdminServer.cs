@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
@@ -166,7 +167,7 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
         context.Response.Headers["Mapvolt-Version"] = MapvoltHost.Version;
         try
         {
-            await SendAsync(context, Answer(context.Request)).ConfigureAwait(false);
+            await SendAsync(context, await AnswerAsync(context).ConfigureAwait(false)).ConfigureAwait(false);
         }
         catch (Exception error) when (!context.RequestAborted.IsCancellationRequested)
         {
@@ -179,16 +180,39 @@ internal sealed partial class AdminServer(StartChoice choice, AdminAnswers answe
         }
     }
 
-    private AdminAnswer Answer(HttpRequest request)
+    private async Task<AdminAnswer> AnswerAsync(HttpContext context)
     {
+        var request = context.Request;
         // No command has a body, and none is read.
         if (request.ContentLength > 0 || request.Headers.TransferEncoding.Count > 0)
         {
             return AdminAnswer.Error(413, "A command has no body.");
         }
         var path = HttpMethods.IsGet(request.Method) ? request.Path.Value : null;
-        return path == "/v1/status" ? answers.Status() : AdminAnswer.Error(404, "There is no such command.");
+        var ct = context.RequestAborted;
+        return path switch
+        {
+            "/v1/status" => answers.Status(),
+            "/v1/revisions" => await answers.HistoryAsync(ct).ConfigureAwait(false),
+            "/v1/revisions/active" => await answers.ShowAsync(null, ct).ConfigureAwait(false),
+            _ when NumberIn(path) is { } number => await answers.ShowAsync(number, ct).ConfigureAwait(false),
+            _ => AdminAnswer.Error(404, "There is no such command."),
+        };
     }
+
+    /// <summary>A number is all that is ever taken from a path.</summary>
+    private static long? NumberIn(string? path) =>
+        path is not null
+        && path.StartsWith("/v1/revisions/", StringComparison.Ordinal)
+        && long.TryParse(
+            path.AsSpan("/v1/revisions/".Length),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out var n
+        )
+        && n > 0
+            ? n
+            : null;
 
     private static async Task SendAsync(HttpContext context, AdminAnswer answer)
     {

@@ -14,7 +14,7 @@ internal static class Cli
     /// <summary>EX_USAGE: a typo is not the "valid with warnings" of <c>plan</c>, which will be 2.</summary>
     public const int WrongUse = 64;
 
-    /// <param name="draft">Where <c>init</c> writes its draft. Null: standard output, as bytes.</param>
+    /// <param name="draft">Where <c>init</c> and <c>show</c> write a document. Null: standard output, as bytes.</param>
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, Stream? draft = null)
     {
         CommandLine line;
@@ -47,8 +47,16 @@ internal static class Cli
                         PostGisSurvey.RunAsync
                     );
                 }
-            case CommandKind.Status:
+            case CommandKind.Status or CommandKind.History:
                 return await new AdminClient(line, output, error).RunAsync();
+            case CommandKind.Show:
+                // A terminal gets the text through output, with signs that nobody sees made visible.
+                await using (
+                    var bytes = draft is null && !Console.IsOutputRedirected ? null : draft ?? StandardOutput()
+                )
+                {
+                    return await new AdminClient(line, output, error).RunAsync(bytes);
+                }
             case CommandKind.Health:
                 return await HealthProbe.RunAsync(line, error);
             case CommandKind.KeyNew:
