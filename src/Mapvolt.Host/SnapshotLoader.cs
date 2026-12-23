@@ -64,6 +64,12 @@ internal sealed partial class SnapshotLoader(
     // What was said about each layer that does not fit. The silence of its source changes nothing about that.
     private readonly Dictionary<string, string> _misfits = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// For a state that has its snapshot already: the loop goes on from there and asks these layers, which did not get an
+    /// answer when it was compiled. Call it before <see cref="StartAsync"/>.
+    /// </summary>
+    public void Adopt(ImmutableArray<string> notChecked) => _unchecked = notChecked;
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         // The port is open when this fires, and not before.
@@ -172,7 +178,7 @@ internal sealed partial class SnapshotLoader(
         {
             var result = await SnapshotCompiler.CompileActiveAsync(
                 document,
-                revision,
+                before?.Revision ?? revision, // an adopted snapshot has the number already
                 sources,
                 projection,
                 ct,

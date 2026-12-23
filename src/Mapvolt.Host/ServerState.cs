@@ -5,7 +5,7 @@ using Mapvolt.Core;
 namespace Mapvolt.Host;
 
 /// <summary>
-/// The active snapshot and which sources are down. Swapping the snapshot is one reference assignment, so a request
+/// The snapshot of one configuration and which of its sources are down. Swapping the snapshot is one reference assignment, so a request
 /// sees either the old or the new one, never a mixture.
 /// </summary>
 /// <remarks>
@@ -38,8 +38,15 @@ internal sealed class ServerState : ISnapshotProvider
     private FrozenSet<string> _refused = FrozenSet<string>.Empty; // copied on each change, read without the lock
     private FrozenSet<string> _unsettled = FrozenSet<string>.Empty; // sources that are not working, same rules
     private Snapshot? _snapshot;
+    private volatile bool _closed;
 
     public Snapshot? Current => Volatile.Read(ref _snapshot);
+
+    /// <summary>The connections of its configuration are closed or about to be: no read may begin.</summary>
+    public bool IsClosed => _closed;
+
+    /// <summary>Called before the connections are closed.</summary>
+    public void Close() => _closed = true;
 
     /// <summary>The port is open and the active snapshot is loaded, also when it has no layers.</summary>
     public bool IsReady => Current is not null;

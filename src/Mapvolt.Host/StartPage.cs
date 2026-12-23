@@ -30,7 +30,8 @@ internal static class StartPage
         $"default-src 'none'; style-src 'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(Style)))}'; "
         + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    public static void Map(IEndpointRouteBuilder routes, ServerState state, string version, bool hasDocument)
+    /// <param name="active">The state of the active configuration, asked once for each request.</param>
+    public static void Map(IEndpointRouteBuilder routes, Func<ServerState> active, string version, bool hasDocument)
     {
         routes
             .MapMethods("/", [HttpMethods.Get, HttpMethods.Head], async context =>
@@ -41,7 +42,7 @@ internal static class StartPage
                 response.Headers.ContentSecurityPolicy = Policy;
                 response.Headers.XContentTypeOptions = "nosniff";
                 response.Headers["Referrer-Policy"] = "no-referrer";
-                var page = Encoding.UTF8.GetBytes(Write(context, state, version, hasDocument));
+                var page = Encoding.UTF8.GetBytes(Write(context, active(), version, hasDocument));
                 response.ContentLength = page.Length;
                 if (!HttpMethods.IsHead(context.Request.Method))
                 {
