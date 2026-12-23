@@ -130,7 +130,7 @@ internal sealed class ServerState : ISnapshotProvider
     public bool IsDegraded =>
         !_down.IsEmpty || Volatile.Read(ref _refused).Count > 0 || UnavailableLayers > 0 || Keys?.Problem is not null;
 
-    /// <summary>The active revision cannot be read. It stays so until a restart.</summary>
+    /// <summary>The active revision cannot be read, until a rollback or a restart.</summary>
     public bool IsUnreadable { get; private set; }
 
     /// <summary>Called before the port opens.</summary>
