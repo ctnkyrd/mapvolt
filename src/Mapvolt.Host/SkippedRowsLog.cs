@@ -55,7 +55,7 @@ internal sealed partial class SkippedRowsLog(IMapRenderer inner, ILogger<Skipped
 
     [LoggerMessage(
         LogLevel.Warning,
-        "Layer {Layer}: {Rows} could not be drawn and are missing on the map. Check the geometry of these rows in the table."
+        "Layer {Layer}: a map was drawn without {Rows} of the table. Look there for geometry that Mapvolt cannot draw: a TIN, triangle or polyhedral surface, damaged geometry, or a place far outside the area of the table's coordinate system."
     )]
     private partial void Skipped(string layer, string rows);
 }

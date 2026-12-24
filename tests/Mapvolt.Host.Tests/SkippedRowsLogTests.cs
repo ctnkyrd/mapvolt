@@ -79,7 +79,9 @@ public sealed class SkippedRowsLogTests
 
         var line = Assert.Single(Lines(output));
         Assert.Contains(
-            "Layer parcels: 12 rows could not be drawn and are missing on the map.",
+            "Layer parcels: a map was drawn without 12 rows of the table. Look there for geometry that Mapvolt "
+                + "cannot draw: a TIN, triangle or polyhedral surface, damaged geometry, or a place far outside the area "
+                + "of the table's coordinate system.",
             line,
             StringComparison.Ordinal
         );
