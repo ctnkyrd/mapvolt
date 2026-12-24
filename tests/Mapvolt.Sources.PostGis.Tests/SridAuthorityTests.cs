@@ -90,6 +90,27 @@ public sealed class SridAuthorityTests : IAsyncLifetime
         return table.Problem.Text;
     }
 
+    /// <summary><c>init</c> gets no warnings of an inspection, so the survey says this one by itself.</summary>
+    [Theory]
+    [InlineData(NoRow, true)]
+    [InlineData(NoRight, true)]
+    [InlineData(Systems + " INSERT INTO refsys.spatial_ref_sys VALUES (5254, 'EPSG', 5254);", false)]
+    public async Task A_survey_says_whether_the_SRID_of_a_table_was_checked(string systems, bool notChecked)
+    {
+        await CreateAsync(systems);
+        using var proxy = Proxy();
+
+        var survey = await Surveys.RunAsync(
+            new SurveyOptions("refsys"),
+            proxy.ConnectionString,
+            systems: new OtherSystems()
+        );
+
+        var table = Assert.Single(survey.Tables, t => t.Name == "zones");
+        Assert.NotNull(table.Facts);
+        Assert.Equal(notChecked, table.SridNotChecked);
+    }
+
     // ---- the real table ----
 
     [Fact]

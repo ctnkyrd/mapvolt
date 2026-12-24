@@ -47,7 +47,11 @@ public sealed record SurveyedTable(
     bool RowSecurity,
     string PostGisSchema,
     ImmutableArray<string> KeyCandidates
-);
+)
+{
+    /// <summary>With facts: <c>spatial_ref_sys</c> did not confirm that the SRID is the EPSG code of that number.</summary>
+    public bool SridNotChecked { get; init; }
+}
 
 /// <summary>The text is ours and never holds a message of the database. Only <c>OtherSrid</c> has an SRID.</summary>
 public sealed record TableProblem(TableProblemKind Kind, string Text, int? Srid = null);
