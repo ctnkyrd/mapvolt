@@ -85,9 +85,9 @@ internal static class LossWorld
 
     public static IEnumerable<string> Say(ClientLoss loss)
     {
-        var isPart = loss.Kind is LossKind.Crs or LossKind.Client;
+        var isPart = loss.Kind is LossKind.Client || (loss.Kind is LossKind.Crs && loss.Layer is null);
         Assert.Equal(isPart, loss.Layer is null);
-        Assert.Equal(isPart || loss.Kind is LossKind.Style or LossKind.Column, loss.Name is not null);
+        Assert.Equal(isPart || loss.Kind is LossKind.Crs or LossKind.Style or LossKind.Column, loss.Name is not null);
         Assert.Equal(loss.Kind is LossKind.Service or LossKind.Right, loss.Right != LayerRights.None);
         Assert.True(loss.Client is null || loss.Kind is LossKind.Right or LossKind.Client, $"{loss}");
         var kind = $"{loss.Kind}".ToLowerInvariant() + (isPart ? "" : $" {loss.Layer}");

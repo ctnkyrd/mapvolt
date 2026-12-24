@@ -18,7 +18,10 @@ public enum LossKind
 
 /// <summary>Something that a client could use before and cannot use after.</summary>
 /// <param name="Kind">What is lost.</param>
-/// <param name="Layer">Null for <see cref="LossKind.Crs"/> and <see cref="LossKind.Client"/>.</param>
+/// <param name="Layer">
+/// Null for <see cref="LossKind.Client"/> and for a <see cref="LossKind.Crs"/> that every layer loses. With a layer, a
+/// system is one that WFS offers for this layer alone.
+/// </param>
 /// <param name="Name">The system, client, style or column. Null for the other kinds.</param>
 /// <param name="Right">
 /// For a right and a service only: <see cref="LayerRights.Map"/> goes with WMS, <see cref="LayerRights.Features"/> with
@@ -62,6 +65,12 @@ public static class ClientLosses
                 .Select(c => new ClientLoss(LossKind.Crs, null, c.Id))
         );
 
+        // A published system is one of every layer. Its loss is said above, once, and no layer loses one that stays.
+        var published = before
+            .PublishedCrs.Concat(after.PublishedCrs)
+            .Select(c => c.Id)
+            .ToHashSet(StringComparer.Ordinal);
+
         string[] clients = [.. before.Clients.Order(StringComparer.Ordinal)];
         // Without clients in the new document keys are ignored: nobody loses a key, only rights.
         if (after.Clients.Count > 0)
@@ -91,7 +100,7 @@ public static class ClientLosses
                 continue;
             }
 
-            Compare(losses, was, layer, used, clients);
+            Compare(losses, was, layer, used, clients, published);
         }
 
         return losses.ToImmutable();
@@ -137,7 +146,8 @@ public static class ClientLosses
         Seen was,
         Seen now,
         LayerRights used,
-        string[] clients
+        string[] clients,
+        HashSet<string> published
     )
     {
         var name = was.Definition.Name;
@@ -160,10 +170,19 @@ public static class ClientLosses
             Names(LossKind.Style, was.Styles.Select(s => s.Name), now.Styles.Select(s => s.Name));
         }
 
-        // A layer that is off has no table facts, so only its properties can say its columns.
-        if (kept.HasFlag(LayerRights.Features) && was.Columns is { } columns && now.Columns is { } columnsNow)
+        if (kept.HasFlag(LayerRights.Features))
         {
-            Names(LossKind.Column, columns, columnsNow);
+            // Beside the published systems WFS offers the one of the table. WMS does not.
+            if (was.TableCrs is { } crs && now.TableCrs is { } crsNow && crs != crsNow && !published.Contains(crs))
+            {
+                losses.Add(new ClientLoss(LossKind.Crs, name, crs));
+            }
+
+            // A layer that is off has no table facts, so only its properties can say its columns.
+            if (was.Columns is { } columns && now.Columns is { } columnsNow)
+            {
+                Names(LossKind.Column, columns, columnsNow);
+            }
         }
 
         void Rights(LayerRights lost, string? client)
@@ -209,7 +228,9 @@ public static class ClientLosses
         var isMap = loss.Right == LayerRights.Map;
         return loss.Kind switch
         {
-            LossKind.Crs => $"coordinate system {name}",
+            LossKind.Crs => loss.Layer is null
+                ? $"coordinate system {name}"
+                : $"coordinate system {name} of {layer} (WFS)",
             LossKind.Client => $"client {name}: its keys stop working",
             // In quotes, because a name can be a verb: layer stops.
             LossKind.Layer => $"layer \"{layer}\"",
@@ -235,6 +256,9 @@ public static class ClientLosses
                     ? LayerRights.Features
                     : LayerRights.None
             );
+
+        /// <summary>Null: not known, because the layer is off and its document has no <c>srid</c>.</summary>
+        public string? TableCrs => Facts?.Crs.Id ?? (Definition.Srid is { } srid ? $"EPSG:{srid}" : null);
 
         /// <summary>Null: not known, because the layer is off and has no properties.</summary>
         public IEnumerable<string>? Columns => Definition.Properties ?? Facts?.Columns.Select(c => c.Name);
