@@ -378,6 +378,11 @@ internal sealed class SurveyRun(PostGisSource source, SurveyOptions options, Act
             at.RowSecurity,
             at.PostGisSchema,
             [.. candidates.Take(6)]
-        );
+        )
+        {
+            // Said here, because the warnings of the facts are dropped.
+            SridNotChecked =
+                facts?.Warnings.Any(w => InspectionWarnings.KindOf(w) == InspectionWarning.SridNotChecked) == true,
+        };
     }
 }
