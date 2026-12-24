@@ -108,6 +108,27 @@ public sealed class LimitTests
         world.AssertIdle();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_reader_leaves_room_to_transform_long_lines(bool sourceAsksForRoom)
+    {
+        // As above, with one line of 65,536 vertices in a chunk, and a projection that needs 1 MB more for its ring.
+        using var world = new World(container: 64_000_000);
+        var line = new double[2 * 65_536];
+        world.Source["parcels"] =
+        [
+            .. Enumerable.Range(0, 20).Select(i => new Row((UInt128)i, 0, GeometryKind.Line, line)),
+        ];
+        world.Source.ChunkRows = 1;
+        world.Source.BeforeDecode = () => Thread.Sleep(5);
+        world.Source.AsksForRoom = sourceAsksForRoom;
+        world.Projection.TransformsRings = true;
+
+        await world.BytesAsync(Request(100, 100, Parcel()));
+        world.AssertIdle();
+    }
+
     [Fact]
     public async Task A_share_used_by_others_is_busy_and_by_this_map_alone_a_limit()
     {

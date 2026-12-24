@@ -309,6 +309,12 @@ internal sealed class FakeProjection : IProjection
     /// <summary>Runs before each call for a map, with the system of the table.</summary>
     public Action<Crs>? OnPixels { get; set; }
 
+    /// <summary>
+    /// As a projection that has to transform: <see cref="ToPixels"/> holds room for the longest ring, two doubles per
+    /// vertex, while it makes the pixels.
+    /// </summary>
+    public bool TransformsRings { get; set; }
+
     /// <summary>The vertices that fail, in the numbers they come in.</summary>
     public Func<double, double, bool>? HasNoPlace { get; set; }
 
@@ -357,7 +363,19 @@ internal sealed class FakeProjection : IProjection
     )
     {
         OnPixels?.Invoke(from);
+        using var ring = TransformsRings ? memory.Rent(16 * LongestRing(batch)) : null;
         return new Pixels(batch, view, from.Id == Metres.Id ? 1 : 100_000, memory);
+    }
+
+    private static int LongestRing(GeometryBatch batch)
+    {
+        var starts = batch.FirstVertex;
+        var longest = 0;
+        for (var ring = 1; ring < starts.Length; ring++)
+        {
+            longest = Math.Max(longest, starts[ring] - starts[ring - 1]);
+        }
+        return longest;
     }
 
     private sealed class Pixels : PixelBatch
