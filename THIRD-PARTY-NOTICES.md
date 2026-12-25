@@ -25,6 +25,28 @@ repository holds theirs in `packaging/licenses/`, in a file named for the packag
 (`Npgsql-10.0.4.txt`). The script stops when the published version has no such file. Then read the licence of the new
 version, and rename the file (same text) or replace it (new text).
 
+## The PROJ library
+
+`native/proj` builds a library of its own, `libmapvolt_proj`, from the sources of PROJ and SQLite, which it downloads
+from their projects. Versions up to 0.1.0-alpha.5 of Mapvolt do not contain it. A build that has the file
+`libmapvolt_proj.so` or `libmapvolt_proj.dylib` beside `mapvolt.dll` contains all of this:
+
+| Part | Licence |
+|---|---|
+| PROJ 9.9.1 | MIT. Parts under Apache-2.0 (Dropbox, B. Savric, A5 contributors, S2 Geometry), BSD-3-Clause (Ecere Corporation), MIT (N. Lohmann and others, C. Karney, gl-matrix), the permission notice of LRUCache11 (S. Mohapatra), the notice of the California Institute of Technology, and GPL-3.0-or-later with the Bison exception (generated parser files) |
+| SQLite 3.55.0 | Public domain |
+| libstdc++ and libgcc of GCC 10, on Linux only | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 |
+| EPSG Geodetic Parameter Dataset 13.108, in `proj.db` | Owned by IOGP. EPSG Terms of Use, which forbid distribution of the data for profit; clause 6.3 says when it may be part of a commercial product |
+| Esri Projection Engine database, ArcGIS Pro 3.6, in `proj.db` | Apache-2.0, © Esri. Converted by PROJ |
+| IGNF registry 3.1.0 of 24 May 2019, in `proj.db` | Licence Ouverte / Open Licence, © IGN France. Converted by PROJ |
+| Nordic Transformations 1.0.w, in `proj.db` | CC BY 4.0, Nordic Geodetic Commission (NKG) and its members. Converted by PROJ |
+| IAU 2015 coordinate systems, in `proj.db` | From the report of the IAU Working Group, https://doi.org/10.1007/s10569-017-9805-5. Compiled by PROJ |
+
+The texts and the sources are in `packaging/licenses/proj-9.9.1/`. A release archive or image with the
+library holds them in `licenses/PROJ-9.9.1/`.
+
+## Tools of the tests
+
 The tests use further tools, which are installed by whoever runs them and are never part of a build:
 xunit.v3, csharpier, and the packages in the lock files of `tests/clients`.
 

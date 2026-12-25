@@ -10,6 +10,14 @@ archive holds the texts of them and of every package inside.
 Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.
 This software is based in part on the work of the Independent JPEG Group.
 
+A build that holds the file libmapvolt_proj (.so or .dylib) includes PROJ (https://proj.org), under the MIT licence with
+parts under others, and data of the EPSG Geodetic Parameter Dataset, version 13.108, owned by the International
+Association of Oil and Gas Producers, IOGP (https://epsg.org). That data is not covered by the Apache License of this
+product. It is subject to the EPSG Terms of Use (https://epsg.org/terms-of-use.html), which forbid distribution of
+the data for profit; clause 6.3 says when it may be part of a commercial product. The same file holds data of Esri, IGN
+France and the Nordic Geodetic Commission under their own licences. All texts are in the folder licenses/PROJ-9.9.1/ of
+a release archive or image with the file, and in packaging/licenses/proj-9.9.1/ of the source.
+
 OGC and OpenGIS are trademarks of the Open Geospatial Consortium. QGIS, GDAL, ArcGIS, GeoServer,
 Leaflet, OpenLayers, MapLibre and other product names belong to their owners. Using a name states a fact and
 does not imply endorsement.

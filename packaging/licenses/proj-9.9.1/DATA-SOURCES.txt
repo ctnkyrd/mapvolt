@@ -7,8 +7,8 @@ only names them.
 
 EPSG Geodetic Parameter Dataset, version 13.108 of 30 November 2026
   Owned by the International Association of Oil and Gas Producers, IOGP. https://epsg.org
-  EPSG Terms of Use, see EPSG-Terms-of-Use.txt. Distribution for profit is forbidden. Whoever passes the data on must
-  tell the recipient of these terms.
+  EPSG Terms of Use, see EPSG-Terms-of-Use.txt. They forbid distribution of the data for profit. Clause 6.3 says
+  when it may be part of a commercial product. Whoever passes the data on must tell the recipient of these terms.
   The text comes from the copy of the GeoTools project (its version of 7 July 2021), which names
   https://epsg.org/terms-of-use.html as its source. If the two differ, the text at that address counts.
 

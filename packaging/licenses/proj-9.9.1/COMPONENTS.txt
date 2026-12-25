@@ -4,18 +4,45 @@ libmapvolt_proj is PROJ, built from its source by the Mapvolt project, without c
 linked in (SQLite.txt). DATA-SOURCES.txt lists the data. The files below are named as in the source of PROJ.
 
 PROJ
-  Copyright by its authors, among them Gerald I. Evenden, Frank Warmerdam, Even Rouault, Thomas Knudsen, Kristian Evers,
-  Andrey Kiselev, Martin Desruisseaux, Martin Lambers, Martin Raspaud, Thomas Flemming, Andrea Antonell, Drazen Tutic,
-  Lovro Gradiser, Karsten Engsager, Lukasz Komsta, Google Inc., Open Geospatial Consortium Inc., SDFE, Brandon Jones,
-  Colin MacKenzie IV, Alan D. Snow, Hobu Inc, Marcus Elia, Toby C Wilkinson, Jonathan Hamberg, Javier Jimenez Shaw,
-  Pierre Louvart, Weston James Renoud. Terms as in COPYING.
+  Copyright by its authors. COPYRIGHT.txt lists every copyright notice in its folders src/ and include/. Terms as
+  in COPYING, except where a part below names others.
 
 src/projections/tmerc.cpp
   Based on procedures written by Knud Poder and Karsten Engsager, used by PROJ by permission of Reference Networks
   Division, Kort og Matrikelstyrelsen (KMS), Copenhagen, Denmark. Terms as in COPYING.
 
-src/geodesic.c
-  Copyright (c) Charles Karney (2012-2025) <karney@alum.mit.edu>. MIT/X11 License, terms as in COPYING.
+src/projections/vandg.cpp
+  Changes to handle +over are: Copyright 2011-2014 Morelli Informatik. Terms as in COPYING.
+
+src/geodesic.c, src/geodesic.h
+  Copyright (c) Charles Karney (2012-2025) <karney@alum.mit.edu>. MIT/X11 License, terms as in COPYING. They are the
+  C version of GeographicLib, https://geographiclib.sourceforge.io/.
+
+src/phi2.cpp, src/latitudes.cpp
+  A function in phi2.cpp is taken from GeographicLib by Charles Karney, MIT/X11 License, and a program of it made the
+  coefficients in latitudes.cpp.
+
+src/vec3.h
+  Derived from gl-matrix, https://github.com/toji/gl-matrix, and changed by the PROJ project.
+  Copyright (c) 2015-2021, Brandon Jones, Colin MacKenzie IV. MIT License, terms as in COPYING.
+
+src/strtod.cpp, src/quadtree.hpp, src/proj_json_streaming_writer.cpp and .hpp, one function in src/iso19111/io.cpp
+  From GDAL, https://gdal.org, and quadtree.hpp also from shapelib and MapServer. Copyright (c) 2006, Andrey Kiselev,
+  (c) 1999-2008, Frank Warmerdam, (c) 2008-2020, Even Rouault. Terms as in COPYING.
+
+src/memvfs.c
+  Derived from a file of SQLite, https://www.sqlite.org/src/doc/tip/ext/misc/memvfs.c. Its author disclaims copyright.
+
+src/projections/s2.cpp
+  Copyright (c) 2021, Marcus Elia, <marcus at geopi.pe>. Terms as in COPYING. Some functions are adapted from
+  S2 Geometry, https://github.com/google/s2geometry, files src/s2/s2coords.h and src/s2/util/math/vector.h, and changed
+  by the PROJ project. S2 Geometry is under the Apache License 2.0, see Apache-2.0.txt. Its file NOTICE says:
+
+    S2 Geometry Library
+    Copyright 2017 Google Inc.  All Rights Reserved.
+
+    This product includes software developed at
+    Google (https://www.google.com/).
 
 include/proj/nn.hpp
   Copyright (c) 2015 Dropbox, Inc. Apache License 2.0, see Apache-2.0.txt.
@@ -32,6 +59,7 @@ include/proj/internal/vendor/nlohmann/json.hpp, JSON for Modern C++ 3.9.1
   - Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>. MIT License.
   - Copyright (c) 2009 Florian Loitsch. MIT License.
   - Hedley, created by Evan Nemerson, dedicated to the public domain (CC0 1.0).
+  - A few lines taken from ranges-v3, which is under the Boost Software License 1.0. The file names no terms for them.
 
 libstdc++ and libgcc of GCC 10, only in the library for Linux
   Copyright (C) Free Software Foundation, Inc. GPL-3.0-or-later with the GCC Runtime Library Exception 3.1, which allows
@@ -87,18 +115,19 @@ The notices below are copied word for word.
   ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
----- src/projections/sch.cpp, as the copyright file of the Debian package quotes it ----
+---- src/projections/sch.cpp ----
 
   Copyright (c) 2015 California Institute of Technology.
   Government sponsorship acknowledged.
 
   NOTE:  The SCH coordinate system is a sensor aligned coordinate system
   developed at JPL for radar mapping missions. Details pertaining to the
-  coordinate system have been release in the public domain (see references above).
-  This code is an independent implementation of the SCH coordinate system
-  that conforms to the PROJ.4 conventions and uses the details presented in these
-  publicly released documents. All credit for the development of the coordinate
-  system and its use should be directed towards the original developers at JPL.
+  coordinate system have been release in the public domain (see references
+  above). This code is an independent implementation of the SCH coordinate
+  system that conforms to the PROJ.4 conventions and uses the details presented
+  in these publicly released documents. All credit for the development of the
+  coordinate system and its use should be directed towards the original
+  developers at JPL.
 
   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
