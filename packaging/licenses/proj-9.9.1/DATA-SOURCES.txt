@@ -1,0 +1,36 @@
+The data inside libmapvolt_proj, PROJ 9.9.1
+
+The library holds the database proj.db of PROJ. The PROJ project converted the data of the owners below into the SQL
+files from which proj.db is built. The form is changed from what the owners publish. The Mapvolt project changes
+nothing in these files. The versions below are those that proj.db itself states. No grid files are inside: proj.db
+only names them.
+
+EPSG Geodetic Parameter Dataset, version 13.108 of 30 November 2026
+  Owned by the International Association of Oil and Gas Producers, IOGP. https://epsg.org
+  EPSG Terms of Use, see EPSG-Terms-of-Use.txt. Distribution for profit is forbidden. Whoever passes the data on must
+  tell the recipient of these terms.
+  The text comes from the copy of the GeoTools project (its version of 7 July 2021), which names
+  https://epsg.org/terms-of-use.html as its source. If the two differ, the text at that address counts.
+
+Esri Projection Engine database, ArcGIS Pro 3.6 of 1 December 2025
+  Copyright (c) 2010-2026 Esri. The licence file of the project says:
+  Copyright (c) 2010-2018 Environmental Systems Research Institute, Inc.
+  Apache License 2.0, see Apache-2.0.txt. https://github.com/Esri/projection-engine-db-doc
+
+IGNF registry, version 3.1.0 of 24 May 2019
+  (c) IGN France. Licence Ouverte / Open Licence: https://www.etalab.gouv.fr/licence-ouverte-open-licence
+  Source: https://geodesie.ign.fr/
+
+Nordic Transformations, version 1.0.w of 13 February 2025
+  Credit: The Nordic Geodetic Commission (NKG) and its members, among them the Agency for Data Supply and Efficiency
+  of Denmark.
+  Creative Commons Attribution 4.0 International (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+  Source: https://github.com/NordicGeodesy/NordicTransformations
+
+IAU 2015 coordinate systems of the bodies of the solar system
+  Compiled by the PROJ project from: B. A. Archinal and others, Report of the IAU Working Group on Cartographic
+  Coordinates and Rotational Elements: 2015. Celestial Mechanics and Dynamical Astronomy, 2018.
+  https://doi.org/10.1007/s10569-017-9805-5
+
+Entries of the authorities PROJ, OGC and NRCAN, and the definition files of PROJ (proj.ini, ITRF2000, nad27 and others)
+  Part of the PROJ package, see COPYING.

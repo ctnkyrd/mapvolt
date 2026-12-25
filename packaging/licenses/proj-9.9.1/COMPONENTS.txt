@@ -1,0 +1,140 @@
+Parts of libmapvolt_proj with their own notices, PROJ 9.9.1
+
+libmapvolt_proj is PROJ, built from its source by the Mapvolt project, without curl and without libtiff. SQLite is
+linked in (SQLite.txt). DATA-SOURCES.txt lists the data. The files below are named as in the source of PROJ.
+
+PROJ
+  Copyright by its authors, among them Gerald I. Evenden, Frank Warmerdam, Even Rouault, Thomas Knudsen, Kristian Evers,
+  Andrey Kiselev, Martin Desruisseaux, Martin Lambers, Martin Raspaud, Thomas Flemming, Andrea Antonell, Drazen Tutic,
+  Lovro Gradiser, Karsten Engsager, Lukasz Komsta, Google Inc., Open Geospatial Consortium Inc., SDFE, Brandon Jones,
+  Colin MacKenzie IV, Alan D. Snow, Hobu Inc, Marcus Elia, Toby C Wilkinson, Jonathan Hamberg, Javier Jimenez Shaw,
+  Pierre Louvart, Weston James Renoud. Terms as in COPYING.
+
+src/projections/tmerc.cpp
+  Based on procedures written by Knud Poder and Karsten Engsager, used by PROJ by permission of Reference Networks
+  Division, Kort og Matrikelstyrelsen (KMS), Copenhagen, Denmark. Terms as in COPYING.
+
+src/geodesic.c
+  Copyright (c) Charles Karney (2012-2025) <karney@alum.mit.edu>. MIT/X11 License, terms as in COPYING.
+
+include/proj/nn.hpp
+  Copyright (c) 2015 Dropbox, Inc. Apache License 2.0, see Apache-2.0.txt.
+
+src/projections/patterson.cpp
+  Copyright (c) 2014 Bojan Savric. Apache License 2.0, see Apache-2.0.txt.
+
+src/projections/polyhedral.cpp, src/projections/polyhedral/snyder.h, src/sphere.h
+  Derived from A5, https://github.com/felixpalmer/a5, and changed by the PROJ project.
+  Copyright (c) A5 contributors. Apache License 2.0, see Apache-2.0.txt.
+
+include/proj/internal/vendor/nlohmann/json.hpp, JSON for Modern C++ 3.9.1
+  Copyright (c) 2013-2019 Niels Lohmann <http://nlohmann.me>. MIT License, terms as in COPYING. It contains:
+  - Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>. MIT License.
+  - Copyright (c) 2009 Florian Loitsch. MIT License.
+  - Hedley, created by Evan Nemerson, dedicated to the public domain (CC0 1.0).
+
+libstdc++ and libgcc of GCC 10, only in the library for Linux
+  Copyright (C) Free Software Foundation, Inc. GPL-3.0-or-later with the GCC Runtime Library Exception 3.1, which allows
+  a compiled program to have terms of its own: https://www.gnu.org/licenses/gcc-exception-3.1.html
+
+
+The notices below are copied word for word.
+
+---- src/projections/polyhedral/snyder.h, the part that is derived from DGGAL (BSD 3-Clause License) ----
+
+  Copyright (c) 2014-2025, Ecere Corporation
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+  3. Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+  FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+  COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+  BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+  POSSIBILITY OF SUCH DAMAGE.
+
+---- include/proj/internal/lru_cache.hpp (LRUCache11) ----
+
+  Copyright (c) 2012-22 SAURAV MOHAPATRA <mohaps@gmail.com>
+
+  Permission to use, copy, modify, and distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---- src/projections/sch.cpp, as the copyright file of the Debian package quotes it ----
+
+  Copyright (c) 2015 California Institute of Technology.
+  Government sponsorship acknowledged.
+
+  NOTE:  The SCH coordinate system is a sensor aligned coordinate system
+  developed at JPL for radar mapping missions. Details pertaining to the
+  coordinate system have been release in the public domain (see references above).
+  This code is an independent implementation of the SCH coordinate system
+  that conforms to the PROJ.4 conventions and uses the details presented in these
+  publicly released documents. All credit for the development of the coordinate
+  system and its use should be directed towards the original developers at JPL.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+  OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+  DEALINGS IN THE SOFTWARE.
+
+---- src/wkt1_generated_parser.c and .h, src/wkt2_generated_parser.c and .h, made by GNU Bison 3.5.1 ----
+
+  Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2020 Free Software Foundation,
+  Inc.
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+  As a special exception, you may create a larger work that contains
+  part or all of the Bison parser skeleton and distribute that work
+  under terms of your choice, so long as that work isn't itself a
+  parser generator using the skeleton or a modified version thereof
+  as a parser skeleton.  Alternatively, if you modify or redistribute
+  the parser skeleton itself, you may (at your option) remove this
+  special exception, which will cause the skeleton and the resulting
+  Bison output files to be licensed under the GNU General Public
+  License without this special exception.
+
+  This special exception was added by the Free Software Foundation in
+  version 2.2 of Bison.
