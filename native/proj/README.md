@@ -24,6 +24,9 @@ The compiler, CMake and SDK of macOS come from the runner and are not pinned. Th
 ## A new build
 
 1. Change `Proj.props`. The same version of PROJ gets a higher `MapvoltProjBuild`. A published file is never replaced.
+   A new version of PROJ needs its own folder `packaging/licenses/proj-<version>/`. `copyright.sh <unpacked PROJ>`
+   prints its `COPYRIGHT.txt`. `copyright.sh --origins <unpacked PROJ>` lists the lines that name another project or licence:
+   read them and the new files, and bring `COMPONENTS.txt` up to date.
 2. Start the workflow "Native PROJ" on `main` without `publish` and read the summary.
 3. Start it with `publish`. It builds again, so read the summary of this run before the approval. The last job waits for the owner, then publishes a pre-release `native-proj-<version>-<build>`.
 4. Pin the four checksums in a pull request that links the run.

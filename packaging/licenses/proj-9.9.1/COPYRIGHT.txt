@@ -1,0 +1,77 @@
+Copyright notices in the source of PROJ, proj-9.9.1
+
+Every distinct notice in src/ and include/, without src/apps, which is not in the library. Made by
+native/proj/copyright.sh of the Mapvolt project: word for word, only comment marks and line breaks are gone.
+COPYING holds the terms, COMPONENTS.txt the parts with other terms.
+
+@copyright Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>
+Changes to handle +over are: Copyright 2011-2014 Morelli Informatik
+Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2020 Free Software Foundation, Inc.
+Copyright (c) 1995, Gerald Evenden
+Copyright (c) 1999-2008, Frank Warmerdam
+Copyright (c) 2000, Frank Warmerdam
+Copyright (c) 2000, Frank Warmerdam <warmerdam@pobox.com>
+Copyright (c) 2001, Thomas Flemming, tf@ttqv.com
+Copyright (c) 2002, Frank Warmerdam
+Copyright (c) 2002, Frank Warmerdam <warmerdam@pobox.com>
+Copyright (c) 2003 Gerald I. Evenden
+Copyright (c) 2003, 2006 Gerald I. Evenden
+Copyright (c) 2004 Gerald I. Evenden
+Copyright (c) 2005, 2006, 2009 Gerald I. Evenden
+Copyright (c) 2006, Andrey Kiselev
+Copyright (c) 2008-2012, Even Rouault <even dot rouault at mines-paris dot org>
+Copyright (c) 2008-2020, Even Rouault <even dot rouault at spatialys.com>
+Copyright (c) 2009, Frank Warmerdam
+Copyright (c) 2010, Frank Warmerdam
+Copyright (c) 2011, 2012 Martin Lambers <marlam@marlam.de>
+Copyright (c) 2012 Martin Raspaud
+Copyright (c) 2012-22 SAURAV MOHAPATRA <mohaps@gmail.com>
+Copyright (c) 2013, Even Rouault <even dot rouault at mines-paris dot org>
+Copyright (c) 2013-2018 Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2013-2019 Niels Lohmann <http://nlohmann.me>.
+Copyright (c) 2014 Bojan Savric
+Copyright (c) 2014-2025, Ecere Corporation
+Copyright (c) 2015 California Institute of Technology. Government sponsorship acknowledged.
+Copyright (c) 2015 Dropbox, Inc.
+Copyright (c) 2016, 2017 Thomas Knudsen/SDFE
+Copyright (c) 2016, 2017, 2018 Thomas Knudsen / SDFE
+Copyright (c) 2016, 2017, 2018, Thomas Knudsen/SDFE
+Copyright (c) 2016, 2017, Thomas Knudsen / SDFE
+Copyright (c) 2016, Kristian Evers
+Copyright (c) 2016, SDFE http://www.sdfe.dk / Thomas Knudsen / Karsten Engsager
+Copyright (c) 2016, Thomas Knudsen / SDFE
+Copyright (c) 2017, Kristian Evers
+Copyright (c) 2017, Kristian Evers / SDFE
+Copyright (c) 2017, Lukasz Komsta
+Copyright (c) 2017, SDFE, http://www.sdfe.dk
+Copyright (c) 2017, Thomas Knudsen
+Copyright (c) 2018 Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2018, Even Rouault
+Copyright (c) 2018, Even Rouault <even dot rouault at spatialys dot com>
+Copyright (c) 2018, Even Rouault <even.rouault at spatialys.com>
+Copyright (c) 2018, Thomas Knudsen / SDFE
+Copyright (c) 2018-2024, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2019, Even Rouault <even dot rouault at spatialys dot com>
+Copyright (c) 2019, Even Rouault <even.rouault at spatialys.com>
+Copyright (c) 2019, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2019-2020, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2020 Kristian Evers
+Copyright (c) 2020, Even Rouault <even.rouault at spatialys.com>
+Copyright (c) 2020, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2021 Toby C Wilkinson
+Copyright (c) 2021, Alan D. Snow <alansnow21@gmail.com>
+Copyright (c) 2021, Even Rouault <even dot rouault at spatialys dot com>
+Copyright (c) 2021, Marcus Elia, <marcus at geopi.pe>
+Copyright (c) 2022, Even Rouault <even.rouault at spatialys.com>
+Copyright (c) 2022, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2023, Even Rouault <even dot rouault at spatialys dot com>
+Copyright (c) 2025 Javier Jimenez Shaw
+Copyright (c) 2025, Even Rouault, <even.rouault at spatialys.com>
+Copyright (c) 2026 Weston James Renoud
+Copyright (c) A5 contributors
+Copyright (c) Charles Karney (2012-2022) <karney@alum.mit.edu> and licensed under the MIT/X11 License. For more information, see https://geographiclib.sourceforge.io/
+Copyright (c) Charles Karney (2012-2025) <karney@alum.mit.edu> and licensed under the MIT/X11 License. For more information, see https://geographiclib.sourceforge.io/
+Copyright (c) Charles Karney (2015-2025) <karney@alum.mit.edu> and licensed under the MIT/X11 License. For more information, see https://geographiclib.sourceforge.io/
+Copyright (c) Charles Karney (2022) <karney@alum.mit.edu> and licensed under the MIT/X11 License. For more information, see https://geographiclib.sourceforge.io/
+The code is distributed under the MIT license, Copyright (c) 2009 Florian Loitsch.
+gl-matrix: Copyright (c) 2015-2021, Brandon Jones, Colin MacKenzie IV. https://github.com/toji/gl-matrix
