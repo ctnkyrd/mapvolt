@@ -23,6 +23,9 @@ public sealed class FeatureReader
 {
     private const long CountBytes = 1L << 20;
 
+    // A call to the projection cannot be stopped, and a chunk can hold millions of vertices.
+    private const int SliceVertices = 16_384;
+
     private readonly IVectorSources _sources;
     private readonly IProjection _projection;
     private readonly MemoryBudget _budget;
@@ -254,13 +257,34 @@ public sealed class FeatureReader
             using var copy = memory.Rent(stored.Length);
             stored.CopyTo(copy.Span);
             var xy = MemoryMarshal.Cast<byte, double>(copy.Span);
-            var failed = _projection.Transform(slot, request.Layer.Facts.Crs, request.Crs, xy);
+            var failed = TransformInSlices(slot, request.Layer.Facts.Crs, request.Crs, xy, ct);
             if (failed >= 0 && RowOf(shapes, failed) is var row && row < count)
             {
                 throw Unwritable(request.Layer, chunk, row, hasNoPlace: true);
             }
             writer.WriteBatch(chunk, count, shapes, xy, bytes);
         }
+    }
+
+    /// <summary>
+    /// The first vertex that failed, or -1. The token is looked at before each slice, so that the deadline can end the
+    /// work on a large chunk. Nothing is transformed after a slice with such a vertex: what comes later belongs to no row
+    /// before it, so no page is written with it.
+    /// </summary>
+    private int TransformInSlices(ICpuSlot slot, Crs from, Crs to, Span<double> xy, CancellationToken ct)
+    {
+        const int Numbers = 2 * SliceVertices;
+        for (var start = 0; start < xy.Length; start += Numbers)
+        {
+            ct.ThrowIfCancellationRequested();
+            var failed = _projection.Transform(slot, from, to, xy.Slice(start, Math.Min(Numbers, xy.Length - start)));
+            if (failed >= 0)
+            {
+                return (start / 2) + failed;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>
